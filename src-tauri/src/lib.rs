@@ -121,7 +121,15 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             config.min_width.unwrap_or(0.0) as u32,
             config.min_height.unwrap_or(0.0) as u32,
         );
-        window_state::fit(geometry, min, work_area(app))
+        let mut geometry = window_state::fit(geometry, min, work_area(app));
+        // A corner left on a display that is gone is dropped; the OS places the window.
+        if let (Some(x), Some(y)) = (geometry.x, geometry.y) {
+            if !window_state::on_screen(x, y, &monitor_areas(app)) {
+                geometry.x = None;
+                geometry.y = None;
+            }
+        }
+        geometry
     });
     // Managed before the window exists: its first `Resized` may arrive as
     // soon as it is built.
@@ -157,6 +165,13 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         builder = builder.decorations(false);
     }
     let window = builder.visible(false).build()?;
+    // A maximized window keeps opening where the OS puts it; the corner is
+    // only the restore position.
+    if let Some(geometry) = remembered.filter(|geometry| !geometry.maximized) {
+        if let (Some(x), Some(y)) = (geometry.x, geometry.y) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    }
     #[cfg(target_os = "windows")]
     let _ = set_startup_cloak(&window, true);
 
@@ -186,6 +201,24 @@ fn work_area(app: &tauri::App) -> Option<(u32, u32)> {
     (size.width > 0 && size.height > 0).then_some((size.width, size.height))
 }
 
+/// The work areas of every connected display as `(x, y, width, height)` in
+/// physical pixels.
+fn monitor_areas(app: &tauri::App) -> Vec<(i32, i32, u32, u32)> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let area = monitor.work_area();
+            (
+                area.position.x,
+                area.position.y,
+                area.size.width,
+                area.size.height,
+            )
+        })
+        .collect()
+}
+
 /// What a `Resized` event says about the window, for `WindowMemory`.
 fn observe(window: &tauri::Window) -> Option<Observation> {
     let size = window
@@ -195,6 +228,7 @@ fn observe(window: &tauri::Window) -> Option<Observation> {
     Some(Observation {
         width: size.width,
         height: size.height,
+        position: window.outer_position().ok().map(|p| (p.x, p.y)),
         minimized: window.is_minimized().ok()?,
         maximized: window.is_maximized().ok()?,
         fullscreen: window.is_fullscreen().ok()?,
@@ -360,7 +394,7 @@ pub fn run() {
                 return;
             };
             match event {
-                tauri::WindowEvent::Resized(_) => {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
                     if let Some(seen) = observe(window) {
                         memory.record(seen);
                     }

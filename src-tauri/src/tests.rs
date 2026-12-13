@@ -1846,7 +1846,9 @@ fn the_window_size_survives_a_restart_beside_the_theme() {
     let size = WindowGeometry {
         width: 1280,
         height: 720,
-        maximized: false,
+        x: Some(-300),
+        y: Some(50),
+        ..Default::default()
     };
 
     // Nothing saved, a damaged file, and a file from a build that only
@@ -1871,7 +1873,7 @@ fn the_window_size_survives_a_restart_beside_the_theme() {
     // leaves the file alone.
     std::fs::write(
         &path,
-        br#"{"theme":"dark","window":{"width":1280,"height":720},"from":"a later build"}"#,
+        br#"{"theme":"dark","window":{"width":1280,"height":720,"x":-300,"y":50},"from":"a later build"}"#,
     )
     .expect("write file with an unknown field");
     save_window_geometry_at(&path, size).expect("save size again");

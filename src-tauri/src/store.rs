@@ -862,7 +862,7 @@ struct Appearance {
 
 /// The main window's size, in the logical pixels `tauri.conf.json` measures
 /// it in, so a display with another scale factor gets the same apparent size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGeometry {
     pub width: u32,
@@ -871,6 +871,11 @@ pub struct WindowGeometry {
     /// size it restores to.
     #[serde(default)]
     pub maximized: bool,
+    /// Top-left corner of the ordinary window in physical screen pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
 }
 
 /// Serializes the read-modify-write of `appearance.json`: the theme arrives

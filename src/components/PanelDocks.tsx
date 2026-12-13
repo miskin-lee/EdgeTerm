@@ -17,6 +17,11 @@ import {
   PANEL_LABELS,
   type PanelDock,
 } from "../panelDock";
+import {
+  loadPanelWeights,
+  type PanelWeights,
+  savePanelWeights,
+} from "../panelSizes";
 import { type PanelName, useStore } from "../store";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Splitter } from "./Splitter";
@@ -248,9 +253,11 @@ export function DockArea({ dock, panels, size, render }: DockAreaProps) {
 
   // Splitters between panels share the dock out by weight (flex-grow), so
   // the split survives the dock being resized.
-  const [weights, setWeights] = useState<Partial<Record<PanelName, number>>>(
-    {},
-  );
+  const [weights, setWeights] = useState<PanelWeights>(loadPanelWeights);
+  useEffect(() => {
+    const timer = window.setTimeout(() => savePanelWeights(weights), 300);
+    return () => window.clearTimeout(timer);
+  }, [weights]);
   const resize = (a: PanelName, b: PanelName, delta: number) => {
     const element = ref.current;
     if (!element) return;
