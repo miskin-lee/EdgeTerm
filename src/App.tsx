@@ -43,6 +43,7 @@ import { SessionPanel } from "./components/panels/SessionPanel";
 import { applyFonts, symbolFallbacks } from "./fonts";
 import { commandHistory } from "./history";
 import type { PanelDock } from "./panelDock";
+import { loadDockSizes, saveDockSizes } from "./panelSizes";
 import { IS_WINDOWS } from "./platform";
 import { matchAppShortcut } from "./shortcuts";
 import { type PanelName, tabTitle, useActiveTab, useStore } from "./store";
@@ -150,10 +151,24 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quitPromptOpen, setQuitPromptOpen] = useState(false);
 
-  const [leftWidth, setLeftWidth] = useState(220);
-  const [rightWidth, setRightWidth] = useState(220);
-  const [bottomHeight, setBottomHeight] = useState(160);
+  const [initialSizes] = useState(loadDockSizes);
+  const [leftWidth, setLeftWidth] = useState(initialSizes.left);
+  const [rightWidth, setRightWidth] = useState(initialSizes.right);
+  const [bottomHeight, setBottomHeight] = useState(initialSizes.bottom);
   const [senderExpanded, setSenderExpanded] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () =>
+        saveDockSizes({
+          left: leftWidth,
+          right: rightWidth,
+          bottom: bottomHeight,
+        }),
+      300,
+    );
+    return () => window.clearTimeout(timer);
+  }, [leftWidth, rightWidth, bottomHeight]);
 
   // --- backend events -------------------------------------------------------
 
