@@ -66,6 +66,8 @@ function pendingSessionInfo(
 
 /** Tabs whose open_session call has not replied yet; see `connectSession`. */
 const pendingConnects = new Set<string>();
+/** In-flight controller creations keyed by id so concurrent callers await one setup. */
+const pendingControllers = new Map<string, Promise<TerminalController>>();
 
 /**
  * The history bucket a session's commands belong to, so suggestions can
@@ -93,76 +95,89 @@ export async function ensureController(
   const existing = getBaseController(id);
   if (existing) return existing;
 
-  const { TerminalController } = await import("./terminal");
-  // A second caller may have finished while this one waited for the module.
-  const raced = getBaseController(id);
-  if (raced) return raced;
+  const pending = pendingControllers.get(id);
+  if (pending) return pending;
 
-  const ownerId = route?.ownerId ?? id;
-  const state = useStore.getState();
-  const controller = new TerminalController(
-    id,
-    {
-      onData: (data) =>
-        void (route ? route.write(data) : api.writeSession(id, data)).catch(
-          () => undefined,
-        ),
-      onCommand: (command) =>
-        commandHistory.record(command, historyHost(ownerId)),
-      onCommandState: (activityState, kind) => {
-        const store = useStore.getState();
-        if (activityState === "running") store.markCommandStarted(ownerId, kind);
-        else if (activityState === "complete") {
-          store.markCommandCompleted(ownerId, kind);
-        } else store.clearCommandActivity(ownerId);
+  const creation = (async () => {
+    const { TerminalController } = await import("./terminal");
+    const raced = getBaseController(id);
+    if (raced) return raced;
+
+    const ownerId = route?.ownerId ?? id;
+    const state = useStore.getState();
+    const controller = new TerminalController(
+      id,
+      {
+        onData: (data) =>
+          void (route ? route.write(data) : api.writeSession(id, data)).catch(
+            () => undefined,
+          ),
+        onCommand: (command) =>
+          commandHistory.record(command, historyHost(ownerId)),
+        onCommandState: (activityState, kind) => {
+          const store = useStore.getState();
+          if (activityState === "running") store.markCommandStarted(ownerId, kind);
+          else if (activityState === "complete") {
+            store.markCommandCompleted(ownerId, kind);
+          } else store.clearCommandActivity(ownerId);
+        },
+        suggest: (input) => commandHistory.suggest(input, historyHost(ownerId)),
+        forgetSuggestion: (command) => commandHistory.remove(command),
+        onReconnect: () => void reconnectSession(ownerId),
+        onResize: (cols, rows) => {
+          if (route) return;
+          useStore.getState().setSize(id, cols, rows);
+          void api.resizeSession(id, cols, rows).catch(() => undefined);
+        },
       },
-      suggest: (input) => commandHistory.suggest(input, historyHost(ownerId)),
-      forgetSuggestion: (command) => commandHistory.remove(command),
-      onReconnect: () => void reconnectSession(ownerId),
-      onResize: (cols, rows) => {
-        if (route) return;
-        useStore.getState().setSize(id, cols, rows);
-        void api.resizeSession(id, cols, rows).catch(() => undefined);
-      },
-    },
-    state.bufferFontSize,
-    state.terminalScrollback,
-    state.theme,
-    fontStack(
-      "mono",
-      state.bufferFontFamily,
-      state.symbolFontFamilies,
-      state.systemMonoFamily,
-    ),
-  );
-  controller.setGutterMode(state.gutterMode);
-  controller.setCursor(state.cursorStyle, state.cursorBlink);
-  controller.setSuggestions(state.suggestionsEnabled);
-  controller.setRightClickAction(state.rightClickAction);
-  controller.setPasteWarning(state.pasteWarning);
-  controller.setCopyOnSelect(state.copyOnSelect);
-  controller.setProgramClipboard(state.programClipboard);
-  // A program's first clipboard write of the session asks (OSC 52); a later
-  // one replaces the text of a prompt still open.
-  controller.onConfirmClipboardWrite((text) =>
-    useStore.getState().setClipboardPrompt({ sessionId: id, text }),
-  );
-  // A paste that would submit several commands stops here and asks; App
-  // renders the dialog and pastes it once the user agrees.
-  controller.onConfirmPaste((text) =>
-    useStore.getState().setPastePrompt({ sessionId: id, text }),
-  );
-  setController(id, controller);
-  const profile = useStore.getState().tabs.find(
-    (tab) => tab.info.id === id,
-  )?.profile;
-  if (!route && (profile?.kind === "local" || profile?.kind === "ssh")) {
-    const { TmuxSession } = await import("./tmux");
-    if (getBaseController(id) === controller) {
-      setTmux(id, new TmuxSession(id, controller));
+      state.bufferFontSize,
+      state.terminalScrollback,
+      state.theme,
+      fontStack(
+        "mono",
+        state.bufferFontFamily,
+        state.symbolFontFamilies,
+        state.systemMonoFamily,
+      ),
+    );
+    controller.setGutterMode(state.gutterMode);
+    controller.setCursor(state.cursorStyle, state.cursorBlink);
+    controller.setSuggestions(state.suggestionsEnabled);
+    controller.setRightClickAction(state.rightClickAction);
+    controller.setPasteWarning(state.pasteWarning);
+    controller.setCopyOnSelect(state.copyOnSelect);
+    controller.setProgramClipboard(state.programClipboard);
+    // A program's first clipboard write of the session asks (OSC 52); a later
+    // one replaces the text of a prompt still open.
+    controller.onConfirmClipboardWrite((text) =>
+      useStore.getState().setClipboardPrompt({ sessionId: id, text }),
+    );
+    // A paste that would submit several commands stops here and asks; App
+    // renders the dialog and pastes it once the user agrees.
+    controller.onConfirmPaste((text) =>
+      useStore.getState().setPastePrompt({ sessionId: id, text }),
+    );
+    setController(id, controller);
+    const profile = useStore.getState().tabs.find(
+      (tab) => tab.info.id === id,
+    )?.profile;
+    if (!route && (profile?.kind === "local" || profile?.kind === "ssh")) {
+      const { TmuxSession } = await import("./tmux");
+      if (getBaseController(id) === controller) {
+        setTmux(id, new TmuxSession(id, controller));
+      }
+    }
+    return controller;
+  })();
+
+  pendingControllers.set(id, creation);
+  try {
+    return await creation;
+  } finally {
+    if (pendingControllers.get(id) === creation) {
+      pendingControllers.delete(id);
     }
   }
-  return controller;
 }
 
 /**
@@ -295,9 +310,36 @@ async function connectSession(
   getController(id)?.setEncoding(profile.encoding);
   getController(id)?.setBackspace(profile.backspace);
 
+  let initialSize: { cols: number; rows: number } | null = null;
+  if (!isFileSession(profile.kind)) {
+    initialSize = getBaseController(id)?.fit() ?? null;
+    // When `openSession` runs from an async continuation (such as after saving
+    // a profile in SessionDialog), React commits `<TerminalHost>` on the next
+    // turn rather than synchronously inside `addTab`. Yield once when the
+    // workspace is mounted so the pane attaches and measures before opening
+    // the PTY (issue #134).
+    if (
+      !initialSize &&
+      typeof document !== "undefined" &&
+      Boolean(document.querySelector(".workspace"))
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (!useStore.getState().tabs.some((item) => item.info.id === id)) {
+        disposeController(id);
+        return null;
+      }
+      initialSize = getBaseController(id)?.fit() ?? null;
+    }
+    if (initialSize) {
+      useStore.getState().setSize(id, initialSize.cols, initialSize.rows);
+    }
+  }
+
   pendingConnects.add(id);
   try {
-    const outcome = await api.openSession(profile, id);
+    const outcome = initialSize
+      ? await api.openSession(profile, id, initialSize)
+      : await api.openSession(profile, id);
 
     // The user may close the optimistic tab while SSH is still negotiating.
     // In that case close the newly-created backend session immediately.
@@ -323,10 +365,16 @@ async function connectSession(
     connectedStore.updateTabInfo(id, info);
     connectedStore.applyState(id, "connected");
 
-    // The pane was fitted while the backend was still connecting, so its
-    // first resize command could not be delivered. Re-send the current size.
+    // Re-fit and sync dimensions once connected, covering any layout change
+    // while the handshake was in flight.
     if (!isFileSession(info.kind)) {
-      void api.resizeSession(id, tab.cols, tab.rows).catch(() => undefined);
+      const fitted = getBaseController(id)?.fit();
+      const cols = fitted?.cols ?? tab.cols;
+      const rows = fitted?.rows ?? tab.rows;
+      if (fitted) {
+        connectedStore.setSize(id, cols, rows);
+      }
+      void api.resizeSession(id, cols, rows).catch(() => undefined);
     }
     return id;
   } catch (e) {

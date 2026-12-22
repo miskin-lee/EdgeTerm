@@ -195,4 +195,54 @@ describe("clearing the screen in the normal buffer", () => {
     expect(row(controller, 0)).toBe("alice@server:~$ vim");
     expect(controller.term.buffer.active.baseY).toBe(0);
   });
+
+  it("erases every viewport row in place when ED 2 arrives inside a DECSTBM scroll region (ConPTY cls, issue #134)", async () => {
+    const controller = createController(5);
+    const rows = controller.term.rows;
+    for (let i = 1; i <= rows + 10; i += 1) {
+      await write(controller, `line ${i}\r\n`);
+    }
+    const beforeFirst = lineMetadata(controller).first;
+    const beforeBaseY = controller.term.buffer.active.baseY;
+
+    await write(controller, "\x1b[2;10r\x1b[H\x1b[2J");
+
+    const buf = controller.term.buffer.active;
+    const top = buf.viewportY;
+    expect(buf.baseY).toBe(beforeBaseY);
+    expect(lineMetadata(controller).first).toBe(beforeFirst);
+    for (let i = 0; i < rows; i += 1) {
+      expect(row(controller, top + i)).toBe("");
+    }
+
+    await write(controller, "\x1b[rprompt> \x1b[H\x1b[2J");
+    expect(lineMetadata(controller).first).toBeGreaterThan(beforeFirst);
+  });
+
+  it("applies gutter visibility before fitting on attach and re-fits when gutter mode changes", () => {
+    const controller = createController();
+    controller.setGutterMode("off");
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    let gutterHiddenDuringAttachFit = false;
+    const fitSpy = vi.spyOn(controller, "fit").mockImplementation(() => {
+      const gutter = root.querySelector(".term-gutter");
+      gutterHiddenDuringAttachFit = Boolean(
+        gutter?.classList.contains("is-hidden"),
+      );
+      return { cols: 120, rows: 36 };
+    });
+
+    controller.attach(root);
+    expect(gutterHiddenDuringAttachFit).toBe(true);
+    expect(fitSpy).toHaveBeenCalledTimes(1);
+
+    controller.setGutterMode("both");
+    expect(fitSpy).toHaveBeenCalledTimes(2);
+
+    fitSpy.mockRestore();
+    expect(controller.fit()).toBeNull();
+    root.remove();
+  });
 });

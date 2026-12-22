@@ -13,9 +13,10 @@ vi.mock("../api", async (importOriginal) => ({
 }));
 
 import * as api from "../api";
-import { ensureController } from "../actions";
+import { ensureController, openSession } from "../actions";
 import { useStore } from "../store";
 import { allControllers, disposeController, getController } from "../terminalRegistry";
+import { getTmux } from "../tmuxRegistry";
 import type { SessionProfile } from "../types";
 import { SessionDialog } from "./SessionDialog";
 import { TabStrip } from "./TabStrip";
@@ -212,5 +213,67 @@ describe("tab session commands", () => {
     const tabs = useStore.getState().tabs;
     expect(tabs[tabs.length - 1]).toMatchObject({ state: "error", message: "Error: connection refused" });
     expect(api.closeSession).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates concurrent ensureController calls so all callers await tmux wiring", async () => {
+    act(() => addTab("concurrent", { ...profile, kind: "local" }));
+    const [first, second] = await act(async () =>
+      Promise.all([
+        ensureController("concurrent"),
+        ensureController("concurrent"),
+      ]),
+    );
+    expect(first).toBe(second);
+    expect(getTmux("concurrent")).toBeDefined();
+  });
+
+  it("passes the fitted terminal size to open_session when a workspace is mounted", async () => {
+    const workspace = document.createElement("div");
+    workspace.className = "workspace";
+    container.append(workspace);
+
+    vi.mocked(api.openSession).mockImplementationOnce(async (settings, id, size) => {
+      expect(size).toEqual({ cols: 132, rows: 43 });
+      return {
+        status: "connected",
+        info: {
+          id,
+          profileId: null,
+          name: settings.name,
+          kind: settings.kind,
+          protocol: "shell",
+          address: "powershell.exe",
+          color: null,
+          supportsRemoteFiles: false,
+        },
+      };
+    });
+
+    const originalSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: TimerHandler, ms?: number) => {
+        const latestTab = useStore.getState().tabs.at(-1);
+        const ctrl = latestTab ? getController(latestTab.info.id) : undefined;
+        if (ctrl) {
+          vi.spyOn(ctrl, "fit").mockReturnValue({ cols: 132, rows: 43 });
+        }
+        return originalSetTimeout(fn, ms);
+      }) as typeof setTimeout);
+
+    const openedId = await act(async () =>
+      openSession({
+        id: "",
+        name: "PowerShell",
+        kind: "local",
+        shell: "powershell.exe",
+      }),
+    );
+    timeoutSpy.mockRestore();
+
+    expect(openedId).not.toBeNull();
+    const openedTab = useStore.getState().tabs.find((t) => t.info.id === openedId);
+    expect(openedTab).toMatchObject({ cols: 132, rows: 43, state: "connected" });
+    expect(api.resizeSession).toHaveBeenCalledWith(openedId, 132, 43);
   });
 });

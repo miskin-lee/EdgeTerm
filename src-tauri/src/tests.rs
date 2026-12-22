@@ -1785,6 +1785,50 @@ fn portable_mode_requires_a_data_directory_next_to_the_executable() {
 }
 
 #[test]
+fn portable_webview_data_dir_stays_out_of_env_and_respects_user_overrides() {
+    use std::ffi::OsStr;
+
+    let data = Path::new("/portable/EdgeTerm/data");
+    assert_eq!(crate::portable_webview_data_dir(None, None), None);
+    assert_eq!(
+        crate::portable_webview_data_dir(Some(data), None),
+        Some(data.join("webview"))
+    );
+    assert_eq!(
+        crate::portable_webview_data_dir(Some(data), Some(OsStr::new(""))),
+        Some(data.join("webview"))
+    );
+    assert_eq!(
+        crate::portable_webview_data_dir(Some(data), Some(OsStr::new(r"D:\Custom\WebView2"))),
+        None
+    );
+}
+
+#[test]
+fn terminal_sizes_default_to_80x24_and_clamp_to_pty_bounds() {
+    use crate::session::{clamp_terminal_size, initial_terminal_size, DEFAULT_COLS, DEFAULT_ROWS};
+
+    assert_eq!(
+        initial_terminal_size(None, None),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(
+        initial_terminal_size(Some(120), None),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(
+        initial_terminal_size(Some(0), Some(40)),
+        (DEFAULT_COLS, DEFAULT_ROWS)
+    );
+    assert_eq!(initial_terminal_size(Some(132), Some(43)), (132, 43));
+    assert_eq!(clamp_terminal_size(1, 0), (2, 1));
+    assert_eq!(
+        clamp_terminal_size(u16::MAX, u16::MAX),
+        (i16::MAX as u16, i16::MAX as u16)
+    );
+}
+
+#[test]
 fn the_startup_theme_survives_a_restart_and_defaults_to_dark() {
     let dir = temp_dir("appearance");
     let path = dir.join("appearance.json");

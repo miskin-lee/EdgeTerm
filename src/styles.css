@@ -2548,7 +2548,6 @@ textarea:focus {
   position: relative; /* anchors the completion popup */
   flex: 1;
   min-width: 0;
-  padding-left: 6px;
 }
 
 /* IDE-style completion popup: history commands matching the typed input,
@@ -2679,6 +2678,7 @@ textarea:focus {
 
 .term-host .xterm {
   height: 100%;
+  padding-left: 6px;
 }
 
 /* xterm's stylesheet gives the viewport a hard-coded black background.

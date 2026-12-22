@@ -638,13 +638,27 @@ export class TerminalController {
     // so top showed nothing until its next refresh (issue #32). The handler
     // falls through so xterm still erases.
     this.term.parser.registerCsiHandler({ final: "J" }, (params) => {
-      const normal = this.term.buffer.active.type === "normal";
+      const buf = this.term.buffer.active;
+      const normal = buf.type === "normal";
       const mode = params[0];
       if (mode === 2) {
-        // The alternate screen has no scrollback to push to, and a program
-        // erasing inside a scroll region there expects the plain erase.
-        this.term.options.scrollOnEraseInDisplay = normal && !this.shellClearing;
-        if (normal) this.screenCleared();
+        // xterm's `scrollOnEraseInDisplay` shifts only `[scrollTop..scrollBottom]`,
+        // leaving rows outside an active DECSTBM scroll region uncleared on `cls`
+        // (issue #134). Only scroll-push when the scroll region spans the screen.
+        const inner = (
+          buf as unknown as {
+            _buffer?: { scrollTop?: number; scrollBottom?: number };
+          }
+        )._buffer;
+        const fullScrollRegion =
+          typeof inner?.scrollTop === "number" &&
+          typeof inner?.scrollBottom === "number"
+            ? inner.scrollTop === 0 && inner.scrollBottom === this.term.rows - 1
+            : true;
+        const scrollToHistory =
+          normal && fullScrollRegion && !this.shellClearing;
+        this.term.options.scrollOnEraseInDisplay = scrollToHistory;
+        if (normal) this.screenCleared(scrollToHistory);
       } else if (mode === 3 && normal) {
         this.shellClearing = true;
         this.scrollbackErased();
@@ -965,6 +979,7 @@ export class TerminalController {
     if (this.root && this.gutter && this.host) {
       root.replaceChildren(this.gutter, this.host, this.transferNotice);
       this.root = root;
+      this.applyGutterMode();
       this.fit();
       return;
     }
@@ -995,8 +1010,10 @@ export class TerminalController {
     // terminal that was shown before it was attached loads it here.
     if (this.visible) this.loadWebgl();
 
-    this.fit();
+    // Size the gutter before measuring `.term-host`, so `fit()` sees the host
+    // width the chosen gutter mode actually leaves it.
     this.applyGutterMode();
+    this.fit();
   }
 
   /**
@@ -1128,7 +1145,13 @@ export class TerminalController {
   }
 
   fit(): { cols: number; rows: number } | null {
-    if (!this.host || this.host.clientWidth === 0) return null;
+    if (
+      !this.host ||
+      this.host.clientWidth === 0 ||
+      this.host.clientHeight === 0
+    ) {
+      return null;
+    }
     try {
       if (this.remoteSize) {
         const size = this.fitAddon.proposeDimensions();
@@ -1509,7 +1532,7 @@ export class TerminalController {
    * erase drops the buffer; every other one keeps it, because xterm is about
    * to push the screen into the scrollback rather than wipe it.
    */
-  private screenCleared() {
+  private screenCleared(scrolledToHistory: boolean) {
     if (this.commandRunning) this.commandOutputAdvanced = true;
     if (this.shellClearing) {
       this.clearBufferAndMetadata();
@@ -1517,7 +1540,7 @@ export class TerminalController {
     }
     // The typed input is about to leave the screen with everything else.
     this.dropAnchor();
-    this.followScrollTrim();
+    if (scrolledToHistory) this.followScrollTrim();
   }
 
   /**
@@ -1589,7 +1612,7 @@ export class TerminalController {
     this.gutterMode = mode;
     this.applyGutterMode();
     this.invalidateGutter();
-    this.syncGutter();
+    if (!this.fit()) this.syncGutter();
   }
 
   setSuggestions(enabled: boolean) {

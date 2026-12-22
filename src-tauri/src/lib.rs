@@ -86,6 +86,22 @@ fn reveal_main_window(window: &tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
+/// Where WebView2 keeps its profile in portable mode (`data/webview`), unless
+/// `WEBVIEW2_USER_DATA_FOLDER` is already set in the outer environment.
+/// Passed to `WebviewWindowBuilder::data_directory` rather than injected into
+/// `std::env`, so shells and programs started inside EdgeTerm never inherit
+/// EdgeTerm's WebView2 profile folder (issue #134).
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn portable_webview_data_dir(
+    portable_data_dir: Option<&std::path::Path>,
+    env_override: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    if env_override.is_some_and(|value| !value.is_empty()) {
+        return None;
+    }
+    portable_data_dir.map(|dir| dir.join("webview"))
+}
+
 /// Build the main window from `tauri.conf.json` (`create: false` there keeps
 /// Tauri from creating it first), at the size it had when it last changed
 /// (`store::startup_window`, maximized again if it was) rather than the
@@ -163,6 +179,13 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         builder = builder.decorations(false);
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = portable_webview_data_dir(
+        store::portable_data_dir().as_deref(),
+        std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").as_deref(),
+    ) {
+        builder = builder.data_directory(dir);
     }
     let window = builder.visible(false).build()?;
     // A maximized window keeps opening where the OS puts it; the corner is
@@ -333,21 +356,9 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // In portable mode the WebView2 profile must travel with the data
-    // directory as well — localStorage holds the frontend preferences.  The
-    // WebView2 loader reads this variable and it takes precedence over the
-    // user data folder wry passes, so it must be set before the webview is
-    // created; an already-set variable is the user's and is left alone.
-    #[cfg(target_os = "windows")]
-    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-        if let Some(dir) = store::portable_data_dir() {
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("webview"));
-        }
-    }
-    // Linux + NVIDIA Wayland startup crash: same spirit as the block above —
-    // detect the crashing combination before GTK/WebKit are initialised and
-    // inject the escape variable ourselves. See the module docs for the
-    // upstream tickets.
+    // Linux + NVIDIA Wayland startup crash: detect the crashing combination
+    // before GTK/WebKit are initialised and inject the escape variable
+    // ourselves. See the module docs for the upstream tickets.
     #[cfg(target_os = "linux")]
     nvidia_quirk::apply();
     let builder = tauri::Builder::default();

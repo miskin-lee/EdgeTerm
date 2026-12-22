@@ -550,6 +550,7 @@ async fn connect_hop(
 pub async fn connect(
     profile: &SessionProfile,
     jumps: &[SessionProfile],
+    size: (u16, u16),
     prompter: &AuthPrompter<'_>,
 ) -> Result<ConnectOutcome<SshConnection>> {
     let Transport { handle, hops } = match connect_handle(profile, jumps, prompter).await? {
@@ -563,7 +564,9 @@ pub async fn connect(
         hops: Some(hops),
     };
 
-    Ok(ConnectOutcome::Ready(open_shell(transport, profile).await?))
+    Ok(ConnectOutcome::Ready(
+        open_shell(transport, profile, size).await?,
+    ))
 }
 
 /// Requests one interactive shell — a channel with a PTY on it — of an
@@ -571,10 +574,19 @@ pub async fn connect(
 async fn open_shell(
     transport: SessionTransport,
     profile: &SessionProfile,
+    (cols, rows): (u16, u16),
 ) -> Result<SshConnection> {
     let channel = transport.handle.channel_open_session().await?;
     channel
-        .request_pty(true, "xterm-256color", 80, 24, 0, 0, &[])
+        .request_pty(
+            true,
+            "xterm-256color",
+            u32::from(cols),
+            u32::from(rows),
+            0,
+            0,
+            &[],
+        )
         .await?;
     // Servers may ignore environment requests, but those that accept them let
     // modern CLI applications select their 24-bit color output automatically.
@@ -1785,7 +1797,7 @@ mod tests {
 
         // A shell through the tunnel: what the shell prints comes back. The
         // marker is computed so the echoed command line cannot match it.
-        let mut conn = match connect(&target, std::slice::from_ref(&jump), &prompter)
+        let mut conn = match connect(&target, std::slice::from_ref(&jump), (80, 24), &prompter)
             .await
             .expect("connect through the jump host")
         {
@@ -1855,10 +1867,15 @@ mod tests {
         // A target the jump host cannot reach is reported as such.
         let mut unreachable = target.clone();
         unreachable.port = Some(1);
-        let error = connect(&unreachable, std::slice::from_ref(&jump), &prompter)
-            .await
-            .err()
-            .expect("port 1 is closed");
+        let error = connect(
+            &unreachable,
+            std::slice::from_ref(&jump),
+            (80, 24),
+            &prompter,
+        )
+        .await
+        .err()
+        .expect("port 1 is closed");
         assert!(error.to_string().contains("jump host"), "{error}");
     }
 
@@ -2063,6 +2080,7 @@ mod tests {
     struct ShellServer {
         logins: Arc<Mutex<usize>>,
         sessions: Arc<Mutex<usize>>,
+        pty_sizes: Arc<Mutex<Vec<(u32, u32)>>>,
     }
 
     impl russh::server::Handler for ShellServer {
@@ -2088,13 +2106,14 @@ mod tests {
             &mut self,
             channel: russh::ChannelId,
             _term: &str,
-            _cols: u32,
-            _rows: u32,
+            cols: u32,
+            rows: u32,
             _pix_width: u32,
             _pix_height: u32,
             _modes: &[(russh::Pty, u32)],
             session: &mut russh::server::Session,
         ) -> std::result::Result<(), Self::Error> {
+            self.pty_sizes.lock().push((cols, rows));
             session.channel_success(channel)
         }
 
@@ -2155,12 +2174,17 @@ mod tests {
 
         let transport = transport_to(address, file.path()).await;
         let handle = transport.handle.clone();
-        let shell = open_shell(transport, &profile)
+        let mut shell = open_shell(transport, &profile, (132, 43))
             .await
             .expect("open the shell");
+        assert!(matches!(
+            shell.channel.wait().await,
+            Some(ChannelMsg::Success)
+        ));
 
         assert_eq!(*server.logins.lock(), 1, "the login happened once");
         assert_eq!(*server.sessions.lock(), 1, "one shell channel was opened");
+        assert_eq!(*server.pty_sizes.lock(), vec![(132, 43)]);
         assert!(!handle.is_closed(), "the shell keeps its connection alive");
 
         drop(shell);

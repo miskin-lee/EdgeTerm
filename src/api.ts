@@ -146,10 +146,12 @@ export const clearCommandHistory = () =>
 export const openSession = (
   profile: SessionProfile,
   sessionId: string,
+  size?: { cols: number; rows: number },
 ) =>
   invoke<OpenSessionOutcome>("open_session", {
     profile,
     sessionId,
+    ...(size ? { cols: size.cols, rows: size.rows } : {}),
   });
 
 /** Records the key from a reported change as the host's only known key. */

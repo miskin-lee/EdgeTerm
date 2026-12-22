@@ -245,19 +245,22 @@ export function TerminalHost({
     const element = ref.current;
     if (!element) return;
 
+    const observer = new ResizeObserver(() => {
+      getBaseController(id)?.fit();
+    });
+    observer.observe(element);
+
     // The terminal already exists by the time a session is open; this only
     // waits when the xterm module is still on its way (see ensureController).
     let live = true;
     void ensureController(id).then((controller) => {
       if (!live) return;
       controller.attach(element);
+      const host = element.querySelector(".term-host");
+      if (host) observer.observe(host);
       setTerminal(controller);
     });
 
-    const observer = new ResizeObserver(() => {
-      getBaseController(id)?.fit();
-    });
-    observer.observe(element);
     return () => {
       live = false;
       observer.disconnect();

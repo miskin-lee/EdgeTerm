@@ -315,8 +315,11 @@ impl Telnet {
     }
 
     /// Records the terminal size; returns the report to send when the server
-    /// asked for it (NAWS).
+    /// asked for it (NAWS) and the dimensions actually changed.
     pub fn resize(&mut self, cols: u16, rows: u16) -> Vec<u8> {
+        if self.cols == cols && self.rows == rows {
+            return Vec::new();
+        }
         self.cols = cols;
         self.rows = rows;
         let mut out = Vec::new();
@@ -687,6 +690,7 @@ pub fn spawn(
     id: String,
     stream: TcpStream,
     port: u16,
+    size: (u16, u16),
     mut rx: UnboundedReceiver<SessionCommand>,
     recorder: Option<Recorder>,
     mut login: Option<AutoLogin>,
@@ -694,7 +698,7 @@ pub fn spawn(
     tauri::async_runtime::spawn(async move {
         let (mut reader, mut writer) = stream.into_split();
         let mut pump = OutputPump::new(app.clone(), id.clone(), recorder);
-        let mut telnet = Telnet::new(80, 24);
+        let mut telnet = Telnet::new(size.0, size.1);
         let mut buf = vec![0u8; 16 * 1024];
         // Set when the frontend asked for the close; see `emit_state`.
         let mut close_requested = false;
@@ -993,6 +997,10 @@ mod tests {
         assert_eq!(
             r.reply,
             vec![IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE]
+        );
+        assert!(
+            t.resize(120, 40).is_empty(),
+            "an unchanged size does not send a duplicate NAWS report"
         );
         assert_eq!(
             t.resize(255, 50),

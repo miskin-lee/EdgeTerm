@@ -27,6 +27,25 @@ use crate::model::{DirListing, FileEntry, SessionInfo, SessionKind, SessionProfi
 pub const EVENT_OUTPUT: &str = "session:output";
 pub const EVENT_STATE: &str = "session:state";
 
+pub const DEFAULT_COLS: u16 = 80;
+pub const DEFAULT_ROWS: u16 = 24;
+
+/// Clamps terminal dimensions to xterm.js and Win32 ConPTY `COORD` bounds
+/// (`2..=i16::MAX` columns, `1..=i16::MAX` rows).
+pub fn clamp_terminal_size(cols: u16, rows: u16) -> (u16, u16) {
+    let max = i16::MAX as u16;
+    (cols.clamp(2, max), rows.clamp(1, max))
+}
+
+/// Resolves the initial PTY / terminal dimensions for `open_session`, falling
+/// back to `80x24` when the pane has not been measured yet.
+pub fn initial_terminal_size(cols: Option<u16>, rows: Option<u16>) -> (u16, u16) {
+    match (cols, rows) {
+        (Some(cols), Some(rows)) if cols > 0 && rows > 0 => clamp_terminal_size(cols, rows),
+        _ => (DEFAULT_COLS, DEFAULT_ROWS),
+    }
+}
+
 pub enum SftpRequest {
     Home,
     List {
@@ -133,6 +152,16 @@ pub struct SessionManager {
 impl SessionManager {
     pub fn insert(&self, handle: SessionHandle) {
         self.sessions.lock().insert(handle.info.id.clone(), handle);
+    }
+
+    pub fn set_owner_thread(&self, id: &str, owner_thread: std::thread::JoinHandle<()>) {
+        let mut guard = self.sessions.lock();
+        if let Some(handle) = guard.get_mut(id) {
+            handle.owner_thread = Some(owner_thread);
+            return;
+        }
+        drop(guard);
+        let _ = owner_thread.join();
     }
 
     pub fn remove(&self, id: &str) -> Option<SessionHandle> {

@@ -231,6 +231,8 @@ pub async fn open_session(
     // The frontend mints the id so it can have a terminal listening before the
     // first byte of output arrives.
     session_id: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
 ) -> Result<OpenSessionOutcome> {
     // A profile may arrive by id (from the tree) or inline (quick connect).
     let profile = if !profile.id.is_empty() {
@@ -248,8 +250,22 @@ pub async fn open_session(
     } else {
         session_id
     };
+    let size = session::initial_terminal_size(cols, rows);
     let (tx, rx) = mpsc::unbounded_channel();
     let info = session::make_info(&id, &profile);
+    let encoding = session::encoding::terminal_encoding(&profile);
+    // Register the handle before any reader thread starts pumping bytes: on
+    // Windows ConPTY (`PSEUDOCONSOLE_INHERIT_CURSOR`) conhost immediately emits
+    // `\x1b[6n` and blocks VT/resize setup until xterm's `write_session` reply
+    // lands back on the session handle (issue #134).
+    let register_handle = |tx: mpsc::UnboundedSender<SessionCommand>| {
+        state.sessions.insert(SessionHandle {
+            info: info.clone(),
+            tx,
+            encoding,
+            owner_thread: None,
+        });
+    };
     // The recording a terminal profile asked for. Opened right before the
     // session starts producing output — after an SSH handshake, so a
     // refused key or a wrong password leaves no empty file behind.
@@ -260,49 +276,60 @@ pub async fn open_session(
         Recorder::start(&id, &profile).map(Some)
     };
 
-    let owner_thread = match profile.kind {
+    match profile.kind {
         SessionKind::Ftp => {
             let connect_profile = profile.clone();
             let conn = tokio::task::spawn_blocking(move || session::ftp::connect(&connect_profile))
                 .await
                 .map_err(|e| AppError::new(format!("ftp connection task failed: {e}")))??;
-            session::ftp::spawn(app.clone(), id.clone(), conn, rx)?;
-            None
+            register_handle(tx);
+            if let Err(error) = session::ftp::spawn(app.clone(), id.clone(), conn, rx) {
+                state.sessions.remove(&id);
+                return Err(error);
+            }
         }
         SessionKind::Local => {
             let recorder = start_recording()?;
-            session::local::spawn(app.clone(), id.clone(), &profile, rx, recorder)?;
-            None
+            register_handle(tx);
+            if let Err(error) =
+                session::local::spawn(app.clone(), id.clone(), &profile, size, rx, recorder)
+            {
+                state.sessions.remove(&id);
+                return Err(error);
+            }
         }
         SessionKind::Serial => {
             let recorder = start_recording()?;
-            Some(session::serial::spawn(
-                app.clone(),
-                id.clone(),
-                &profile,
-                rx,
-                recorder,
-            )?)
+            register_handle(tx);
+            match session::serial::spawn(app.clone(), id.clone(), &profile, rx, recorder) {
+                Ok(owner_thread) => state.sessions.set_owner_thread(&id, owner_thread),
+                Err(error) => {
+                    state.sessions.remove(&id);
+                    return Err(error);
+                }
+            }
         }
         SessionKind::Telnet => {
             let stream = session::telnet::connect(&profile).await?;
             let recorder = start_recording()?;
+            register_handle(tx);
             session::telnet::spawn(
                 app.clone(),
                 id.clone(),
                 stream,
                 profile.port.unwrap_or(session::telnet::DEFAULT_PORT),
+                size,
                 rx,
                 recorder,
                 session::telnet::AutoLogin::new(&profile, std::time::Instant::now()),
             );
-            None
         }
         SessionKind::Ssh => {
             let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
             let conn = match session::ssh::connect(
                 &profile,
                 &state.store.jump_chain(&profile)?,
+                size,
                 &prompter,
             )
             .await?
@@ -316,8 +343,8 @@ pub async fn open_session(
                 }
             };
             let recorder = start_recording()?;
+            register_handle(tx);
             session::ssh::spawn(app.clone(), id.clone(), conn, rx, recorder);
-            None
         }
         SessionKind::Sftp => {
             let prompter = AuthPrompter::ui(&app, &state.auth_prompts, &id);
@@ -335,17 +362,11 @@ pub async fn open_session(
                     return Ok(OpenSessionOutcome::HostKeyChanged { change });
                 }
             };
+            register_handle(tx);
             session::ssh::spawn_sftp(app.clone(), id.clone(), conn, rx);
-            None
         }
-    };
+    }
 
-    state.sessions.insert(SessionHandle {
-        info: info.clone(),
-        tx,
-        encoding: session::encoding::terminal_encoding(&profile),
-        owner_thread,
-    });
     Ok(OpenSessionOutcome::Connected { info })
 }
 
@@ -430,6 +451,7 @@ pub async fn write_session_binary(
 
 #[tauri::command]
 pub fn resize_session(state: State<'_, AppState>, id: String, cols: u16, rows: u16) -> Result<()> {
+    let (cols, rows) = session::clamp_terminal_size(cols, rows);
     state
         .sessions
         .send(&id, SessionCommand::Resize { cols, rows })

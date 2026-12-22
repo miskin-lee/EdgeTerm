@@ -49,14 +49,16 @@ pub fn spawn(
     app: AppHandle,
     id: String,
     profile: &SessionProfile,
+    size: (u16, u16),
     mut rx: UnboundedReceiver<SessionCommand>,
     recorder: Option<Recorder>,
 ) -> Result<()> {
+    let (initial_cols, initial_rows) = size;
     let pty = native_pty_system();
     let pair = pty
         .openpty(PtySize {
-            rows: 24,
-            cols: 80,
+            rows: initial_rows,
+            cols: initial_cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -139,6 +141,7 @@ pub fn spawn(
     std::thread::Builder::new()
         .name(format!("edgeterm-pty-ctl-{id}"))
         .spawn(move || {
+            let (mut current_cols, mut current_rows) = (initial_cols, initial_rows);
             while let Some(cmd) = rx.blocking_recv() {
                 match cmd {
                     SessionCommand::Write(data) => {
@@ -158,12 +161,19 @@ pub fn spawn(
                         }
                     }
                     SessionCommand::Resize { cols, rows } => {
-                        let _ = master.resize(PtySize {
-                            rows,
-                            cols,
-                            pixel_width: 0,
-                            pixel_height: 0,
-                        });
+                        if (cols, rows) != (current_cols, current_rows)
+                            && master
+                                .resize(PtySize {
+                                    rows,
+                                    cols,
+                                    pixel_width: 0,
+                                    pixel_height: 0,
+                                })
+                                .is_ok()
+                        {
+                            current_cols = cols;
+                            current_rows = rows;
+                        }
                     }
                     SessionCommand::QueryCwd { reply } => {
                         let _ = reply.send(cwd::local_shell_cwd(master.as_ref(), child.as_ref()));
@@ -217,5 +227,32 @@ mod tests {
         assert_eq!(login_flag(&argv(&["/usr/bin/python3"]), true), None);
         assert_eq!(login_flag(&argv(&["/bin/zsh"]), false), None);
         assert_eq!(login_flag(&argv(&["wsl.exe"]), false), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_pty_starts_with_the_requested_dimensions() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::Read;
+
+        let pty = native_pty_system();
+        let pair = pty
+            .openpty(PtySize {
+                rows: 43,
+                cols: 132,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", "stty size"]);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn stty");
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().expect("clone reader");
+        let mut output = String::new();
+        reader.read_to_string(&mut output).expect("read pty output");
+        let _ = child.wait();
+        assert_eq!(output.trim(), "43 132");
     }
 }
