@@ -26,7 +26,7 @@ import { useDialogDrag } from "./useDialogDrag";
 import {
   colorForSession,
   DEFAULT_SERIAL_BAUD_RATE,
-  defaultPort as protocolDefaultPort,
+  defaultPort,
   isFileSession,
   isSshTransport,
   randomSessionColor,
@@ -52,7 +52,7 @@ const BLANK: SessionProfile = {
   id: "",
   name: "",
   kind: "ssh",
-  port: protocolDefaultPort("ssh"),
+  port: defaultPort("ssh"),
   auth: "password",
   baudRate: DEFAULT_SERIAL_BAUD_RATE,
   dataBits: 8,
@@ -66,9 +66,6 @@ const RAW_TEXT_INPUT = {
   autoCorrect: "off",
   spellCheck: false,
 } as const;
-
-const defaultPort = (kind: SessionKind, current?: number | null) =>
-  current ?? protocolDefaultPort(kind) ?? current;
 
 /**
  * Protocol picker entries. FTP and SFTP share one "(S)FTP" choice, and SSH
@@ -164,11 +161,22 @@ function jumpHostChoices(
 }
 
 const describeJumpHost = (p: SessionProfile) =>
-  `${p.name} — ${p.username ?? ""}@${p.host ?? ""}:${p.port ?? protocolDefaultPort(p.kind)}`;
+  `${p.name} — ${p.username ?? ""}@${p.host ?? ""}:${p.port ?? defaultPort(p.kind)}`;
 
 function validateProfile(profile: SessionProfile): string | null {
   if (profile.locale && !LOCALE_NAME.test(profile.locale)) {
     return "Locale must be a locale name such as en_US.UTF-8 or C.UTF-8.";
+  }
+  if (defaultPort(profile.kind) !== undefined) {
+    const port = profile.port;
+    if (
+      port == null ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      return "Port must be a whole number between 1 and 65535.";
+    }
   }
   if (profile.kind !== "serial") return null;
 
@@ -225,6 +233,7 @@ export function SessionDialog({
     if (initial) {
       return {
         ...initial,
+        port: initial.port ?? defaultPort(initial.kind) ?? null,
         color: initial.color ?? colorForSession(initial.id || initial.name),
       };
     }
@@ -238,7 +247,7 @@ export function SessionDialog({
       ...BLANK,
       kind,
       groupId: initialGroup?.id,
-      port: defaultPort(kind),
+      port: defaultPort(kind) ?? null,
       color: randomSessionColor(),
     };
   });
@@ -281,8 +290,11 @@ export function SessionDialog({
     return "shell";
   };
 
-  const normalized = (): SessionProfile => ({
+  const normalized = (): SessionProfile => {
+    const fallbackPort = defaultPort(profile.kind);
+    return {
     ...profile,
+    port: fallbackPort !== undefined ? (profile.port ?? fallbackPort) : null,
     // Telnet has no authentication method of its own: a username and
     // password are typed at the server's prompts (issue #89), and the SSH
     // form's key settings are not kept. The store drops a password saved
@@ -323,7 +335,8 @@ export function SessionDialog({
     recordDir: isFileSession(profile.kind)
       ? null
       : profile.recordDir?.trim() || null,
-  });
+    };
+  };
 
   // One line under the title saying what the form connects to as it is filled
   // in, so the header always names the target rather than repeating the mode.
@@ -523,6 +536,29 @@ export function SessionDialog({
       </div>
     </>
   );
+
+  const renderPortField = () => {
+    const fallback = defaultPort(profile.kind);
+    return (
+      <label className="session-field">
+        <span className="session-field-label">Port</span>
+        {/* Text rather than a number input: clearing with Backspace or Delete
+            leaves the field empty instead of snapping back to the default
+            port (#117), no spinner is drawn, and nothing but digits gets in. */}
+        <input
+          {...RAW_TEXT_INPUT}
+          type="text"
+          inputMode="numeric"
+          value={profile.port?.toString() ?? ""}
+          placeholder={fallback?.toString() ?? ""}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/\D/g, "").slice(0, 5);
+            patch({ port: digits ? Number(digits) : null });
+          }}
+        />
+      </label>
+    );
+  };
 
   // The authentication block shared by SSH and SFTP: they ride the same
   // transport, so both offer password, public-key, and ssh-agent auth with the
@@ -732,13 +768,11 @@ export function SessionDialog({
                         role="radio"
                         aria-checked={active}
                         className={`protocol-option${active ? " is-active" : ""}`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (active) return;
                           patch({
                             kind: target,
-                            port: defaultPort(
-                              target,
-                              profile.kind === target ? profile.port : null,
-                            ),
+                            port: defaultPort(target) ?? null,
                             // Groups belong to one category; FTP and SFTP share
                             // theirs, so the choice survives switching between
                             // them but is cleared across categories.
@@ -747,8 +781,8 @@ export function SessionDialog({
                               groupCategory(target)
                                 ? profile.groupId
                                 : null,
-                          })
-                        }
+                          });
+                        }}
                       >
                         <span className="protocol-option-icon">
                           <Icon name={option.icon} />
@@ -882,19 +916,21 @@ export function SessionDialog({
                     {(["ssh", "telnet"] as SessionKind[]).map((sub) => (
                       <button
                         key={sub}
+                        type="button"
                         className={`kind-option${profile.kind === sub ? " is-active" : ""}`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (profile.kind === sub) return;
                           patch({
                             kind: sub,
                             // Swap the default port when it is still the old
-                            // default; keep a custom port untouched. The group
-                            // survives — SSH and Telnet share one category.
+                            // default; keep a custom or cleared port untouched.
+                            // The group survives — SSH and Telnet share one category.
                             port:
                               profile.port === defaultPort(profile.kind)
-                                ? defaultPort(sub)
+                                ? (defaultPort(sub) ?? null)
                                 : profile.port,
-                          })
-                        }
+                          });
+                        }}
                       >
                         {sub === "ssh" ? "SSH" : "Telnet"}
                       </button>
@@ -914,22 +950,7 @@ export function SessionDialog({
                   />
                 </label>
 
-                <label className="session-field">
-                  <span className="session-field-label">Port</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={profile.port ?? protocolDefaultPort(profile.kind)}
-                    onChange={(event) =>
-                      patch({
-                        port:
-                          Number(event.target.value) ||
-                          protocolDefaultPort(profile.kind),
-                      })
-                    }
-                  />
-                </label>
+                {renderPortField()}
 
                 {profile.kind === "ssh" ? (
                   <>
@@ -1028,19 +1049,21 @@ export function SessionDialog({
                     {(["sftp", "ftp"] as SessionKind[]).map((sub) => (
                       <button
                         key={sub}
+                        type="button"
                         className={`kind-option${profile.kind === sub ? " is-active" : ""}`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (profile.kind === sub) return;
                           patch({
                             kind: sub,
                             // Swap the default port when it is still the old
-                            // default; keep a custom port untouched. The group
-                            // survives — FTP and SFTP share one category.
+                            // default; keep a custom or cleared port untouched.
+                            // The group survives — FTP and SFTP share one category.
                             port:
                               profile.port === defaultPort(profile.kind)
-                                ? defaultPort(sub)
+                                ? (defaultPort(sub) ?? null)
                                 : profile.port,
-                          })
-                        }
+                          });
+                        }}
                       >
                         {sub === "sftp" ? "SFTP (over SSH)" : "FTP"}
                       </button>
@@ -1062,22 +1085,7 @@ export function SessionDialog({
                   />
                 </label>
 
-                <label className="session-field">
-                  <span className="session-field-label">Port</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={profile.port ?? protocolDefaultPort(profile.kind)}
-                    onChange={(event) =>
-                      patch({
-                        port:
-                          Number(event.target.value) ||
-                          protocolDefaultPort(profile.kind),
-                      })
-                    }
-                  />
-                </label>
+                {renderPortField()}
 
                 <label className="session-field">
                   <span className="session-field-label">Username</span>
