@@ -47,7 +47,11 @@ import { loadDockSizes, saveDockSizes } from "./panelSizes";
 import { IS_WINDOWS } from "./platform";
 import { matchAppShortcut } from "./shortcuts";
 import { type PanelName, tabTitle, useActiveTab, useStore } from "./store";
-import { allControllers, getController } from "./terminalRegistry";
+import {
+  allControllers,
+  canAutoFocusTerminal,
+  getController,
+} from "./terminalRegistry";
 import { getTmux } from "./tmuxRegistry";
 import {
   isFileSession,
@@ -151,6 +155,32 @@ export default function App() {
   const [fontSettingsOpen, setFontSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quitPromptOpen, setQuitPromptOpen] = useState(false);
+
+  const modalOpen =
+    updater.state.phase !== "idle" ||
+    dialog !== null ||
+    closingTabs.length > 0 ||
+    quitPromptOpen ||
+    pastePrompt !== null ||
+    clipboardPrompt !== null ||
+    authPrompt !== null ||
+    hostKeyPrompt !== null ||
+    sshConfigImport !== null ||
+    fontSettingsOpen ||
+    shortcutsOpen ||
+    aboutOpen;
+  const wasModalOpen = useRef(modalOpen);
+
+  // Modal dialogs (such as SSH password prompts) pull focus into their fields
+  // and drop it to <body> when they disable on submit or unmount; once the
+  // last modal closes, return unclaimed focus to the active terminal (#118).
+  useEffect(() => {
+    const closed = wasModalOpen.current && !modalOpen;
+    wasModalOpen.current = modalOpen;
+    if (!closed || !canAutoFocusTerminal()) return;
+    const id = useStore.getState().activeId;
+    if (id) getController(id)?.focus();
+  }, [modalOpen]);
 
   const [initialSizes] = useState(loadDockSizes);
   const [leftWidth, setLeftWidth] = useState(initialSizes.left);

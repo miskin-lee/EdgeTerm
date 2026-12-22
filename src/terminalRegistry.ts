@@ -30,3 +30,20 @@ export function disposeController(id: string) {
 export function allControllers(): TerminalController[] {
   return [...registry.values()];
 }
+
+/**
+ * True when no modal dialog is on screen and keyboard focus is not held by
+ * another interactive control (a panel filter, Sender's composer, the search
+ * box, …), so a newly connected or uncovered terminal may claim focus.
+ */
+export function canAutoFocusTerminal(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector(".dialog-backdrop")) return false;
+  const active = document.activeElement;
+  return (
+    !active ||
+    active === document.body ||
+    active === document.documentElement ||
+    Boolean(active.closest(".xterm"))
+  );
+}

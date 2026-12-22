@@ -15,7 +15,10 @@ import { IS_MAC } from "../platform";
 import { chordLabel, type ShortcutCommand } from "../shortcuts";
 import { useStore, type Tab } from "../store";
 import type { TerminalController } from "../terminal";
-import { getBaseController } from "../terminalRegistry";
+import {
+  canAutoFocusTerminal,
+  getBaseController,
+} from "../terminalRegistry";
 import { useTmux } from "../useTmux";
 import { isFileSession } from "../types";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
@@ -319,12 +322,31 @@ export function TerminalHost({
   }, [visible, terminal]);
 
   // Keys go to the active tab of the active pane; a tab shown in another
-  // pane stays visible without taking them.
+  // pane stays visible without taking them. Never steal focus from a modal
+  // dialog (such as an SSH password prompt that opened during handshake).
   useEffect(() => {
     if (!terminal || !focused) return;
-    const frame = requestAnimationFrame(() => terminal.focus());
+    const frame = requestAnimationFrame(() => {
+      if (!document.querySelector(".dialog-backdrop")) terminal.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [focused, terminal]);
+
+  // Completing a handshake after a password prompt or reconnect control
+  // unmounted leaves focus on <body>; claim it for the newly connected
+  // terminal unless another control or modal dialog holds focus (issue #118).
+  const prevState = useRef(tab.state);
+  useEffect(() => {
+    const connected =
+      prevState.current !== "connected" && tab.state === "connected";
+    prevState.current = tab.state;
+    if (!connected || !terminal || !focused) return;
+    if (canAutoFocusTerminal()) terminal.focus();
+    const frame = requestAnimationFrame(() => {
+      if (canAutoFocusTerminal()) terminal.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, tab.state, terminal]);
 
   return (
     <>
