@@ -3,6 +3,15 @@ import { useSyncExternalStore } from "react";
 import * as api from "./api";
 import { useStore } from "./store";
 
+export interface FilerTransferItem {
+  id: string;
+  name: string;
+  transferred: number;
+  total: number;
+  status: "queued" | "running" | "complete" | "error" | "cancelled";
+  error?: string;
+}
+
 export interface FilerTransferState {
   // Sync is an editor save sent back to the server; stage is the temporary
   // download needed by a Windows/Linux drag out; copy is a local file drop.
@@ -13,23 +22,61 @@ export interface FilerTransferState {
   bytesPerSecond: number;
   status: "running" | "complete" | "error" | "cancelled";
   cancellable: boolean;
+  items: FilerTransferItem[];
+}
+
+export interface FilerQueueJob {
+  name: string;
+  run: (transfer: FilerTransfer) => Promise<void>;
+}
+
+interface PendingQueueEntry {
+  itemId: string;
+  job: FilerQueueJob;
+}
+
+interface ActiveQueue {
+  kind: FilerTransferState["kind"];
+  cancellable: boolean;
+  pending: PendingQueueEntry[];
+  errors: string[];
+  completedAny: boolean;
+  callbacks: Array<() => void>;
 }
 
 interface ActivityState {
   working: boolean;
   error: string | null;
   transfer: FilerTransferState | null;
+  refreshVersion: number;
 }
 
-const EMPTY: ActivityState = { working: false, error: null, transfer: null };
+const EMPTY: ActivityState = {
+  working: false,
+  error: null,
+  transfer: null,
+  refreshVersion: 0,
+};
 const activities = new Map<string, FilerActivity>();
 const syncs = new Map<string, FilerTransfer>();
+let nextItemSerial = 0;
+
+function formatQueueError(
+  name: string,
+  error: unknown,
+  includeName: boolean,
+): string {
+  const text = String(error);
+  if (!includeName || text.startsWith(`${name}:`)) return text;
+  return `${name}: ${text}`;
+}
 
 /** One Filer source: an SSH session id, or "" for the local filesystem. */
 export class FilerActivity {
   private state = EMPTY;
   private listeners = new Set<() => void>();
   private current: FilerTransfer | null = null;
+  private queue: ActiveQueue | null = null;
   private clearTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private workSerial = 0;
@@ -49,6 +96,35 @@ export class FilerActivity {
     for (const listener of this.listeners) listener();
   }
   setError = (error: string | null) => this.update({ error });
+
+  isConnected() {
+    return (
+      !this.disposed &&
+      (!this.source ||
+        useStore
+          .getState()
+          .tabs.some(
+            (tab) => tab.info.id === this.source && tab.state === "connected",
+          ))
+    );
+  }
+
+  /**
+   * Whether `enqueue` can accept `kind` right now. Upload and local-copy
+   * batches accept additional files while a queue of the same kind is
+   * already running; other transfers require the channel to be idle.
+   */
+  canAcceptTransfer(kind: FilerTransferState["kind"]) {
+    if (!this.isConnected()) return false;
+    const active = this.state.transfer;
+    if (!active || active.status !== "running") return true;
+    if (active.kind === "sync") return true;
+    return (
+      (kind === "upload" || kind === "copy") &&
+      this.queue !== null &&
+      this.queue.kind === kind
+    );
+  }
 
   /** Only the latest directory request may finish the current busy state. */
   beginWork() {
@@ -72,13 +148,9 @@ export class FilerActivity {
       this,
       cancellable ? api.newTransferId() : undefined,
     );
-    if (
-      this.disposed ||
-      (this.source && !useStore.getState().tabs.some(
-        (tab) => tab.info.id === this.source && tab.state === "connected",
-      ))
-    ) return transfer;
+    if (!this.isConnected()) return transfer;
     this.stopTimer();
+    this.queue = null;
     this.current = transfer;
     this.update({
       transfer: {
@@ -89,10 +161,202 @@ export class FilerActivity {
         bytesPerSecond: 0,
         status: "running",
         cancellable,
+        items: [],
       },
     });
     return transfer;
   }
+
+  /**
+   * Queues one or more items to transfer sequentially, or appends them to an
+   * active upload / local-copy queue so extra drops and file-picker choices
+   * join the running batch instead of being rejected or overwriting it.
+   */
+  enqueue(
+    kind: FilerTransferState["kind"],
+    cancellable: boolean,
+    jobs: FilerQueueJob[],
+    onSettled?: () => void,
+  ): boolean {
+    if (jobs.length === 0 || !this.canAcceptTransfer(kind)) return false;
+
+    const entries: PendingQueueEntry[] = jobs.map((job) => ({
+      itemId: `filer-item-${++nextItemSerial}`,
+      job,
+    }));
+    const newItems: FilerTransferItem[] = entries.map((entry) => ({
+      id: entry.itemId,
+      name: entry.job.name,
+      transferred: 0,
+      total: 0,
+      status: "queued",
+    }));
+
+    if (
+      this.queue &&
+      this.queue.kind === kind &&
+      this.state.transfer?.status === "running"
+    ) {
+      this.queue.pending.push(...entries);
+      if (onSettled) this.queue.callbacks.push(onSettled);
+      this.update({
+        transfer: {
+          ...this.state.transfer,
+          items: [...this.state.transfer.items, ...newItems],
+        },
+      });
+      return true;
+    }
+
+    this.stopTimer();
+    const queue: ActiveQueue = {
+      kind,
+      cancellable,
+      pending: [...entries],
+      errors: [],
+      completedAny: false,
+      callbacks: onSettled ? [onSettled] : [],
+    };
+    this.queue = queue;
+    this.update({ error: null });
+    void this.runQueue(queue, newItems);
+    return true;
+  }
+
+  private async runQueue(
+    queue: ActiveQueue,
+    initialItems: FilerTransferItem[],
+  ) {
+    let seeded = false;
+    while (queue.pending.length > 0) {
+      if (this.queue !== queue || !this.isConnected()) return;
+      const next = queue.pending.shift()!;
+      const transfer = new FilerTransfer(
+        this,
+        queue.cancellable ? api.newTransferId() : undefined,
+        next.itemId,
+      );
+      this.current = transfer;
+      const baseItems = seeded
+        ? (this.state.transfer?.items ?? initialItems)
+        : initialItems;
+      seeded = true;
+      const items = baseItems.map((item) =>
+        item.id === next.itemId ? { ...item, status: "running" as const } : item,
+      );
+      this.update({
+        transfer: {
+          kind: queue.kind,
+          name: next.job.name,
+          transferred: 0,
+          total: 0,
+          bytesPerSecond: 0,
+          status: "running",
+          cancellable: queue.cancellable,
+          items,
+        },
+      });
+
+      try {
+        await next.job.run(transfer);
+        if (
+          this.queue !== queue ||
+          !this.owns(transfer) ||
+          transfer.cancelled ||
+          !this.isConnected()
+        ) {
+          return;
+        }
+        queue.completedAny = true;
+        this.finishQueueItem(next.itemId, "complete");
+      } catch (err) {
+        if (
+          this.queue !== queue ||
+          !this.owns(transfer) ||
+          transfer.cancelled ||
+          !this.isConnected()
+        ) {
+          return;
+        }
+        const multi = (this.state.transfer?.items.length ?? 0) > 1;
+        queue.errors.push(formatQueueError(next.job.name, err, multi));
+        this.finishQueueItem(next.itemId, "error", String(err));
+      }
+    }
+
+    if (this.queue !== queue) return;
+    this.queue = null;
+    this.current = null;
+    const current = this.state.transfer;
+    if (!current) return;
+
+    const hasErrors = queue.errors.length > 0;
+    const finalStatus: FilerTransferState["status"] = hasErrors
+      ? "error"
+      : "complete";
+    const errorSummary = hasErrors
+      ? queue.errors.length === 1
+        ? queue.errors[0]
+        : `${queue.errors[0]} (+${queue.errors.length - 1} more failed)`
+      : undefined;
+
+    const finished: FilerTransferState = {
+      ...current,
+      status: finalStatus,
+      transferred:
+        finalStatus === "complete" && current.total > 0
+          ? current.total
+          : current.transferred,
+    };
+    const refresh =
+      (queue.kind === "upload" || queue.kind === "copy") && queue.completedAny;
+    this.update({
+      ...(errorSummary === undefined ? {} : { error: errorSummary }),
+      ...(refresh ? { refreshVersion: this.state.refreshVersion + 1 } : {}),
+      transfer: finished,
+    });
+    for (const callback of queue.callbacks) callback();
+    this.scheduleClear(finished);
+  }
+
+  private finishQueueItem(
+    itemId: string,
+    status: "complete" | "error",
+    error?: string,
+  ) {
+    const current = this.state.transfer;
+    if (!current) return;
+    const items = current.items.map((item) => {
+      if (item.id !== itemId) return item;
+      return {
+        ...item,
+        status,
+        transferred:
+          status === "complete" && item.total > 0
+            ? item.total
+            : item.transferred,
+        ...(error === undefined ? {} : { error }),
+      };
+    });
+    this.update({ transfer: { ...current, items } });
+  }
+
+  removeQueuedItem = (itemId: string) => {
+    const activeQueue = this.queue;
+    const current = this.state.transfer;
+    if (!activeQueue || !current) return;
+    const index = activeQueue.pending.findIndex(
+      (entry) => entry.itemId === itemId,
+    );
+    if (index < 0) return;
+    activeQueue.pending.splice(index, 1);
+    this.update({
+      transfer: {
+        ...current,
+        items: current.items.filter((item) => item.id !== itemId),
+      },
+    });
+  };
 
   owns(transfer: FilerTransfer) {
     return !this.disposed && this.current === transfer;
@@ -106,8 +370,20 @@ export class FilerActivity {
     bytesPerSecond: number,
   ) {
     if (!this.running(transfer) || !this.state.transfer) return;
+    const current = this.state.transfer;
+    const items = transfer.itemId
+      ? current.items.map((item) =>
+          item.id === transfer.itemId
+            ? {
+                ...item,
+                transferred: progress.transferred,
+                total: progress.total,
+              }
+            : item,
+        )
+      : current.items;
     this.update({
-      transfer: { ...this.state.transfer, ...progress, bytesPerSecond },
+      transfer: { ...current, ...progress, bytesPerSecond, items },
     });
   }
   finish(
@@ -117,38 +393,93 @@ export class FilerActivity {
   ) {
     if (!this.owns(transfer) || !this.state.transfer) return;
     const current = this.state.transfer;
+    const finished: FilerTransferState = {
+      ...current,
+      status,
+      transferred:
+        status === "complete" && current.total > 0
+          ? current.total
+          : current.transferred,
+    };
     this.update({
       ...(error === undefined ? {} : { error }),
-      transfer: {
-        ...current,
-        status,
-        transferred:
-          status === "complete" && current.total > 0
-            ? current.total
-            : current.transferred,
-      },
+      transfer: finished,
     });
-    this.stopTimer();
-    this.clearTimer = setTimeout(
-      () => {
-        this.clearTimer = null;
-        if (this.owns(transfer)) this.update({ transfer: null });
-      },
-      status === "error" ? 3000 : 1800,
-    );
+    this.scheduleClear(finished);
   }
-  cancelTransfer = () => this.current?.cancel();
+  cancelTransfer = () => {
+    const activeQueue = this.queue;
+    if (activeQueue) {
+      this.queue = null;
+      activeQueue.pending.length = 0;
+      const activeTransfer = this.current;
+      if (activeTransfer && !activeTransfer.cancelled) {
+        activeTransfer.cancelled = true;
+        if (activeTransfer.started && activeTransfer.transferId) {
+          void api.cancelTransfer(activeTransfer.transferId).catch(() => {});
+        }
+      }
+      this.current = null;
+      const current = this.state.transfer;
+      if (current) {
+        const items = current.items.map((item) =>
+          item.status === "running" || item.status === "queued"
+            ? { ...item, status: "cancelled" as const }
+            : item,
+        );
+        const finished: FilerTransferState = {
+          ...current,
+          status: "cancelled",
+          items,
+        };
+        const refresh =
+          (activeQueue.kind === "upload" || activeQueue.kind === "copy") &&
+          activeQueue.completedAny;
+        this.update({
+          ...(refresh
+            ? { refreshVersion: this.state.refreshVersion + 1 }
+            : {}),
+          transfer: finished,
+        });
+        this.scheduleClear(finished);
+      }
+      return;
+    }
+    this.current?.cancel();
+  };
 
   /** Disconnect/close invalidates every pending callback, even if IPC never returns. */
   clear(dispose = false) {
     this.workSerial += 1;
-    this.current?.cancel();
+    if (this.queue) {
+      this.queue.pending.length = 0;
+      this.queue = null;
+    }
+    if (this.current && !this.current.cancelled) {
+      this.current.cancelled = true;
+      if (this.current.started && this.current.transferId) {
+        void api.cancelTransfer(this.current.transferId).catch(() => {});
+      }
+    }
     this.current = null;
     this.stopTimer();
     if (this.state.working || this.state.error || this.state.transfer) {
-      this.update(EMPTY);
+      this.update({ ...EMPTY, refreshVersion: this.state.refreshVersion });
     }
     this.disposed = dispose;
+  }
+
+  private scheduleClear(expected: FilerTransferState) {
+    this.stopTimer();
+    this.clearTimer = setTimeout(
+      () => {
+        this.clearTimer = null;
+        if (!this.disposed && this.state.transfer === expected) {
+          this.update({ transfer: null });
+        }
+      },
+      expected.status === "error" ? 3000 : 1800,
+    );
   }
   private stopTimer() {
     if (this.clearTimer !== null) clearTimeout(this.clearTimer);
@@ -159,12 +490,13 @@ export class FilerActivity {
 /** Callbacks belong to one transfer, so late output cannot update its replacement. */
 export class FilerTransfer {
   cancelled = false;
+  started = false;
   private samples = [{ time: performance.now(), transferred: 0 }];
-  private started = false;
 
   constructor(
     private activity: FilerActivity,
-    private transferId?: string,
+    readonly transferId?: string,
+    readonly itemId?: string,
   ) {}
 
   /** Marks the IPC copy as started and supplies its cancellation id. */
@@ -175,12 +507,11 @@ export class FilerTransfer {
   }
 
   get active() {
-    const source = this.activity.source;
-    const connected = !source ||
-      useStore.getState().tabs.some(
-        (tab) => tab.info.id === source && tab.state === "connected",
-      );
-    return !this.cancelled && this.activity.owns(this) && connected;
+    return (
+      !this.cancelled &&
+      this.activity.owns(this) &&
+      this.activity.isConnected()
+    );
   }
   check = () => {
     if (!this.active) {
@@ -193,21 +524,24 @@ export class FilerTransfer {
     const latest = samples[samples.length - 1];
     if (progress.transferred < latest.transferred) {
       samples.splice(0, samples.length, {
-        time: now, transferred: progress.transferred,
+        time: now,
+        transferred: progress.transferred,
       });
     } else if (
-      progress.transferred !== latest.transferred || now - latest.time >= 250
+      progress.transferred !== latest.transferred ||
+      now - latest.time >= 250
     ) {
       samples.push({ time: now, transferred: progress.transferred });
     }
     while (samples.length > 2 && samples[1].time <= now - 1000) samples.shift();
     const elapsedSeconds = (now - samples[0].time) / 1000;
-    const rate = elapsedSeconds > 0
-      ? Math.max(
-          0,
-          (progress.transferred - samples[0].transferred) / elapsedSeconds,
-        )
-      : 0;
+    const rate =
+      elapsedSeconds > 0
+        ? Math.max(
+            0,
+            (progress.transferred - samples[0].transferred) / elapsedSeconds,
+          )
+        : 0;
     this.activity.progress(this, progress, rate);
   };
   complete = () => {
@@ -240,10 +574,11 @@ export const filerActivity = (source: string) => {
 export function useFilerActivity(source: string) {
   const activity = filerActivity(source);
   const state = useSyncExternalStore(activity.subscribe, activity.getSnapshot);
-  const busy = state.working || (
-    state.transfer?.status === "running" && state.transfer.kind !== "sync"
-  );
-  return { activity, ...state, busy };
+  const busy =
+    state.working ||
+    (state.transfer?.status === "running" && state.transfer.kind !== "sync");
+  const canUpload = !state.working && activity.canAcceptTransfer("upload");
+  return { activity, ...state, busy, canUpload };
 }
 
 // The panel may be hidden or moved to another dock. Its transfers and cleanup
@@ -263,9 +598,11 @@ useStore.subscribe((state) => {
 });
 
 export const remoteEditActivity = (event: api.RemoteEditEvent) => {
-  const connected = useStore.getState().tabs.some(
-    (tab) => tab.info.id === event.sessionId && tab.state === "connected",
-  );
+  const connected = useStore
+    .getState()
+    .tabs.some(
+      (tab) => tab.info.id === event.sessionId && tab.state === "connected",
+    );
   if (!connected) return;
   const activity = filerActivity(event.sessionId);
   const key = `${event.sessionId}:${event.remotePath}`;

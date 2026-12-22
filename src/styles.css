@@ -5198,7 +5198,8 @@ textarea:focus {
   margin: -3px -4px -3px 0;
 }
 
-.filer-transfer-track.is-indeterminate .filer-transfer-bar {
+.filer-transfer-track.is-indeterminate .filer-transfer-bar,
+.filer-transfer-item-track.is-indeterminate .filer-transfer-item-bar {
   width: 35%;
   animation: filer-transfer-indeterminate 1s ease-in-out infinite;
 }
@@ -5211,6 +5212,130 @@ textarea:focus {
   to {
     transform: translateX(300%);
   }
+}
+
+/* Per-file progress list when transferring multiple items (issue #133). */
+.filer-transfer-items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 120px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--row-separator);
+  overflow-y: auto;
+}
+
+.filer-transfer-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 3px;
+}
+
+.filer-transfer-item-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-faint);
+}
+
+.filer-transfer-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-faint);
+  opacity: 0.45;
+}
+
+.filer-transfer-item.is-running .filer-transfer-dot {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.filer-transfer-item.is-complete .filer-transfer-item-state,
+.filer-transfer-item.is-complete .filer-transfer-item-value {
+  color: var(--green);
+}
+
+.filer-transfer-item.is-error .filer-transfer-item-state,
+.filer-transfer-item.is-error .filer-transfer-item-value {
+  color: var(--red);
+}
+
+.filer-transfer-item-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filer-transfer-item.is-running .filer-transfer-item-name {
+  color: var(--fg);
+}
+
+.filer-transfer-item.is-queued .filer-transfer-item-name,
+.filer-transfer-item.is-cancelled .filer-transfer-item-name {
+  color: var(--fg-faint);
+}
+
+.filer-transfer-item-value {
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: calc(var(--panel-font-size) - 2px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.filer-transfer-item.is-running .filer-transfer-item-value {
+  color: var(--fg);
+}
+
+.filer-transfer-item-remove {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: -2px -2px -2px 0;
+}
+
+.filer-transfer-item-track {
+  grid-column: 2 / -1;
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--row-separator);
+}
+
+.filer-transfer-item-bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 80ms linear;
+}
+
+.filer-transfer-item.is-complete .filer-transfer-item-bar {
+  background: var(--green);
+}
+
+.filer-transfer-item.is-error .filer-transfer-item-bar {
+  background: var(--red);
+}
+
+.filer-transfer-item.is-cancelled .filer-transfer-item-bar {
+  background: var(--fg-faint);
+}
+
+.filer-drop-hint {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--row-separator);
 }
 
 .about-link {

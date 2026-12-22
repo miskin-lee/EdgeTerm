@@ -30,7 +30,6 @@ import {
 import {
   EMPTY_SELECTION,
   batchCollisions,
-  batchItemName,
   clickMode,
   replacePrompt,
   selectEntry,
@@ -189,8 +188,16 @@ export function FilerPanel() {
   );
   const [selection, setSelection] = useState<FileSelection>(EMPTY_SELECTION);
   const source = sshFiles ? tab!.info.id : LOCAL_SOURCE;
-  const { activity, busy, error, transfer } = useFilerActivity(source);
-  const { setError, cancelTransfer } = activity;
+  const {
+    activity,
+    busy,
+    canUpload,
+    error,
+    refreshVersion,
+    transfer,
+    working,
+  } = useFilerActivity(source);
+  const { setError, cancelTransfer, removeQueuedItem } = activity;
   const [creating, setCreating] = useState<NewEntryDraft | null>(null);
   const [toolbarMenu, setToolbarMenu] = useState<{
     kind: "upload" | "sort";
@@ -209,6 +216,9 @@ export function FilerPanel() {
   const [dragOut, setDragOut] = useState<DragOutState | null>(null);
   const [showSize, setShowSize] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const transferListRef = useRef<HTMLDivElement>(null);
+  const activityRef = useRef(activity);
+  activityRef.current = activity;
   const remoteIdRef = useRef(remoteId);
   const sourceRef = useRef(source);
   sourceRef.current = source;
@@ -386,6 +396,19 @@ export function FilerPanel() {
     if (target !== null) void load(target);
   }, [filerTarget, load]);
 
+  // Refreshes the open folder when an upload or local-copy queue settles,
+  // even if the Filer was hidden or redocked while the batch was running.
+  const seenRefresh = useRef({ source, version: refreshVersion });
+  useEffect(() => {
+    if (seenRefresh.current.source !== source) {
+      seenRefresh.current = { source, version: refreshVersion };
+      return;
+    }
+    if (seenRefresh.current.version === refreshVersion) return;
+    seenRefresh.current = { source, version: refreshVersion };
+    if (pathRef.current) void load(pathRef.current, true);
+  }, [source, refreshVersion, load]);
+
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
@@ -395,6 +418,15 @@ export function FilerPanel() {
     observer.observe(panel);
     return () => observer.disconnect();
   }, []);
+
+  const runningItemId =
+    transfer?.items.find((item) => item.status === "running")?.id ?? null;
+  useEffect(() => {
+    if (!runningItemId) return;
+    transferListRef.current
+      ?.querySelector<HTMLElement>(".filer-transfer-item.is-running")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [runningItemId]);
 
   const goUp = async () => {
     if (!path) return;
@@ -442,10 +474,9 @@ export function FilerPanel() {
    * about names already there, so the batch is checked first: a clash with a
    * link or with the other kind stops it before anything is sent, and names
    * that would be replaced or merged into are confirmed once for the batch.
-   * A failure or a cancel stops the rest; the error line names the entry.
    */
   const downloadMany = async (picked: FileEntry[]) => {
-    const sessionId = remoteId;
+    const sessionId = remoteIdRef.current;
     if (!sessionId || picked.length === 0 || busyRef.current) return;
     const parent = await openDialog({
       directory: true,
@@ -453,6 +484,7 @@ export function FilerPanel() {
       title: `Download ${picked.length} items into…`,
     });
     if (typeof parent !== "string") return;
+    if (remoteIdRef.current !== sessionId || busyRef.current) return;
     setError(null);
     let present: FileEntry[];
     try {
@@ -482,33 +514,28 @@ export function FilerPanel() {
       });
       if (!confirmed) return;
     }
+    if (remoteIdRef.current !== sessionId) return;
 
-    let transfer: FilerTransfer | undefined;
-    let current = picked[0];
-    try {
-      for (const [index, entry] of picked.entries()) {
-        transfer?.check();
-        current = entry;
+    activityRef.current.enqueue(
+      "download",
+      true,
+      picked.map((entry) => {
         const target = joinLocal(parent, entry.name);
-        transfer = activity.beginTransfer(
-          "download",
-          batchItemName(entry.name, index, picked.length),
-          true,
-        );
-        transfer.check();
-        await downloadRemoteEntry(
-          sessionId,
-          entry.path,
-          target,
-          entry.isDir,
-          transfer.progress,
-          transfer.start(),
-        );
-      }
-      transfer?.complete();
-    } catch (e) {
-      transfer?.fail(`${current.name}: ${e}`);
-    }
+        return {
+          name: entry.name,
+          run: async (activeTransfer) => {
+            await downloadRemoteEntry(
+              sessionId,
+              entry.path,
+              target,
+              entry.isDir,
+              activeTransfer.progress,
+              activeTransfer.start(),
+            );
+          },
+        };
+      }),
+    );
   };
 
   /** Downloads what is selected: alone through its own dialog, else as a batch. */
@@ -517,38 +544,38 @@ export function FilerPanel() {
     else void downloadMany(picked);
   };
 
-  const uploadPaths = async (localPaths: string[]) => {
-    if (!remoteId || !path || busyRef.current || localPaths.length === 0) {
-      return;
-    }
-    const destination = path;
-    setError(null);
-    let transfer: FilerTransfer | undefined;
-    try {
-      for (const localPath of localPaths) {
-        transfer?.check();
+  /**
+   * Queues one or more local files or folders to upload sequentially into the
+   * folder currently open (issue #133). Additional drops or picker selections
+   * while an upload is running append to the active queue so every item's
+   * status and progress remain visible.
+   */
+  const uploadPaths = (localPaths: string[]) => {
+    const sessionId = remoteIdRef.current;
+    const destination = pathRef.current;
+    if (!sessionId || !destination || localPaths.length === 0) return;
+    activityRef.current.enqueue(
+      "upload",
+      true,
+      localPaths.map((localPath) => {
         const name = localFileName(localPath);
-        transfer = activity.beginTransfer("upload", name, true);
-        transfer.check();
-        const isDirectory = await api.localIsDirectory(localPath);
-        transfer.check();
-        await uploadLocalEntry(
-          remoteId,
-          localPath,
-          joinRemote(destination, name),
-          isDirectory,
-          transfer.progress,
-          transfer.start(),
-        );
-      }
-      transfer?.complete();
-      await load(destination);
-    } catch (e) {
-      if (transfer?.active) {
-        transfer.fail(e);
-        await load(destination, true);
-      }
-    }
+        return {
+          name,
+          run: async (activeTransfer) => {
+            const isDirectory = await api.localIsDirectory(localPath);
+            activeTransfer.check();
+            await uploadLocalEntry(
+              sessionId,
+              localPath,
+              joinRemote(destination, name),
+              isDirectory,
+              activeTransfer.progress,
+              activeTransfer.start(),
+            );
+          },
+        };
+      }),
+    );
   };
 
   /**
@@ -556,50 +583,49 @@ export function FilerPanel() {
    * on screen, the way dropping on a file manager works: uploading needs a
    * remote session, and this is the local half of the same gesture.
    */
-  const copyPaths = async (sources: string[]) => {
+  const copyPaths = (sources: string[]) => {
+    const destination = pathRef.current;
     if (
       remoteIdRef.current ||
       offlineReasonRef.current ||
-      !path ||
-      busyRef.current ||
+      !destination ||
+      destination === api.LOCAL_DRIVES_ROOT ||
       sources.length === 0
     ) {
       return;
     }
-    const destination = path;
-    setError(null);
+    const targetActivity = activityRef.current;
     let skipped = 0;
-    let transfer: FilerTransfer | undefined;
-    try {
-      for (const source of sources) {
-        transfer?.check();
-        transfer = activity.beginTransfer("copy", localFileName(source));
-        const summary = await api.localCopyInto(
-          source, destination, transfer.progress,
-        );
-        transfer.check();
-        if (summary.files === 0 && summary.skipped > 0) skipped += 1;
-      }
-      transfer?.complete();
-      await load(destination);
-      if (skipped > 0) {
-        setError(
-          skipped === sources.length
-            ? "Already in this folder"
-            : `${skipped} of ${sources.length} items were already in this folder`,
-        );
-      }
-    } catch (e) {
-      if (transfer?.active) {
-        transfer.fail(e);
-        await load(destination, true);
-      }
-    }
+    targetActivity.enqueue(
+      "copy",
+      false,
+      sources.map((itemPath) => ({
+        name: localFileName(itemPath),
+        run: async (activeTransfer) => {
+          const summary = await api.localCopyInto(
+            itemPath,
+            destination,
+            activeTransfer.progress,
+          );
+          activeTransfer.check();
+          if (summary.files === 0 && summary.skipped > 0) skipped += 1;
+        },
+      })),
+      () => {
+        if (skipped > 0) {
+          targetActivity.setError(
+            skipped === sources.length
+              ? "Already in this folder"
+              : `${skipped} of ${sources.length} items were already in this folder`,
+          );
+        }
+      },
+    );
   };
 
   dropFilesRef.current = (paths) => {
-    if (remoteId) void uploadPaths(paths);
-    else void copyPaths(paths);
+    if (remoteIdRef.current) uploadPaths(paths);
+    else copyPaths(paths);
   };
 
   const updateDragOut = (next: DragOutState | null) => {
@@ -625,7 +651,12 @@ export function FilerPanel() {
     if (!remoteIdRef.current && pathRef.current === api.LOCAL_DRIVES_ROOT) {
       return { accept: false, reason: "Open a drive to copy files into" };
     }
-    if (busyRef.current) {
+    const currentActivity = activityRef.current;
+    const kind = remoteIdRef.current ? "upload" : "copy";
+    if (
+      currentActivity.getSnapshot().working ||
+      !currentActivity.canAcceptTransfer(kind)
+    ) {
       return {
         accept: false,
         reason: "Busy — wait for the current transfer to finish",
@@ -889,20 +920,30 @@ export function FilerPanel() {
     };
   }, []);
 
+  const canDrop = remote
+    ? canUpload
+    : !offline && !working && activity.canAcceptTransfer("copy");
   useEffect(() => {
-    if (busy) setDragOver(null);
-  }, [busy]);
+    if (!canDrop) setDragOver(null);
+  }, [canDrop]);
 
   const upload = async () => {
-    if (!remoteId) return;
-    const picked = await openDialog({ multiple: true });
-    await uploadPaths(pickedPaths(picked));
+    if (!remoteIdRef.current) return;
+    const picked = await openDialog({
+      multiple: true,
+      title: "Select files to upload",
+    });
+    uploadPaths(pickedPaths(picked));
   };
 
   const uploadFolder = async () => {
-    if (!remoteId) return;
-    const picked = await openDialog({ directory: true, multiple: true });
-    await uploadPaths(pickedPaths(picked));
+    if (!remoteIdRef.current) return;
+    const picked = await openDialog({
+      directory: true,
+      multiple: true,
+      title: "Select folders to upload",
+    });
+    uploadPaths(pickedPaths(picked));
   };
 
   const removeEntry = async (entry: FileEntry) => {
@@ -1112,13 +1153,13 @@ export function FilerPanel() {
           {
             label: "Upload Files…",
             icon: "cloud-upload" as const,
-            disabled: busy || !path,
+            disabled: !canUpload || !path,
             action: () => void upload(),
           },
           {
             label: "Upload Folder…",
             icon: "cloud-upload" as const,
-            disabled: busy || !path,
+            disabled: !canUpload || !path,
             action: () => void uploadFolder(),
           },
         ]
@@ -1168,19 +1209,32 @@ export function FilerPanel() {
     }
   };
 
+  const multiTransfer = Boolean(transfer && transfer.items.length > 1);
+  const completedItems = transfer
+    ? transfer.items.filter((item) => item.status === "complete").length
+    : 0;
   const transferPercent = transfer
     ? transfer.status === "complete"
       ? 100
-      : transfer.total > 0
-        ? Math.min(
-            100,
-            Math.round((transfer.transferred / transfer.total) * 100),
-          )
-        : null
+      : transfer.status !== "running" && multiTransfer
+        ? Math.round((completedItems / transfer.items.length) * 100)
+        : transfer.total > 0
+          ? Math.min(
+              100,
+              Math.round((transfer.transferred / transfer.total) * 100),
+            )
+          : null
     : null;
   const transferLabel = transfer
     ? TRANSFER_LABELS[transfer.kind][transfer.status]
     : "";
+  const transferHeading = transfer
+    ? formatTransferHeading(transfer, transferLabel)
+    : "";
+  const totalBatchBytes =
+    multiTransfer && transfer
+      ? transfer.items.reduce((sum, item) => sum + item.transferred, 0)
+      : 0;
 
   const remoteTitle = (label: string) =>
     remote ? label : `${label} (connected SSH sessions only)`;
@@ -1259,7 +1313,7 @@ export function FilerPanel() {
           aria-label="Upload files or folders"
           aria-haspopup="menu"
           aria-expanded={toolbarMenu?.kind === "upload"}
-          disabled={!remote || busy || !path}
+          disabled={!remote || !canUpload || !path}
         >
           <Icon name="cloud-upload" />
         </button>
@@ -1476,7 +1530,7 @@ export function FilerPanel() {
           <div
             className={`filer-transfer is-${transfer.status}`}
             role="progressbar"
-            aria-label={`${transferLabel}: ${transfer.name}`}
+            aria-label={transferHeading}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={transferPercent ?? undefined}
@@ -1487,8 +1541,8 @@ export function FilerPanel() {
             }
           >
             <div className="filer-transfer-label">
-              <span className="filer-transfer-name" title={transfer.name}>
-                {transferLabel}: {transfer.name}
+              <span className="filer-transfer-name" title={transferHeading}>
+                {transferHeading}
               </span>
               <span className="filer-transfer-value">
                 {transfer.status === "error"
@@ -1503,7 +1557,7 @@ export function FilerPanel() {
                 <button
                   className="panel-action filer-action filer-transfer-cancel"
                   onClick={cancelTransfer}
-                  title="Cancel"
+                  title={multiTransfer ? "Cancel remaining transfers" : "Cancel"}
                   aria-label={`Cancel: ${transfer.name}`}
                 >
                   <Icon name="close" />
@@ -1523,14 +1577,126 @@ export function FilerPanel() {
               />
             </div>
             <div className="filer-transfer-meta">
-              <span>
-                {formatFileSize(transfer.transferred)}
-                {transfer.total > 0 && ` / ${formatFileSize(transfer.total)}`}
-              </span>
-              <span title="Transfer speed">
-                {formatFileSize(transfer.bytesPerSecond)}/s
-              </span>
+              {multiTransfer && transfer.status !== "running" ? (
+                <>
+                  <span>{formatFileSize(totalBatchBytes)}</span>
+                  <span>
+                    {completedItems}/{transfer.items.length} completed
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {formatFileSize(transfer.transferred)}
+                    {transfer.total > 0 && ` / ${formatFileSize(transfer.total)}`}
+                  </span>
+                  <span title="Transfer speed">
+                    {formatFileSize(transfer.bytesPerSecond)}/s
+                  </span>
+                </>
+              )}
             </div>
+            {multiTransfer && (
+              <div
+                ref={transferListRef}
+                className="filer-transfer-items"
+                role="list"
+                aria-label="Transfer items"
+              >
+                {transfer.items.map((item) => {
+                  const itemPercent =
+                    item.status === "complete"
+                      ? 100
+                      : item.total > 0
+                        ? Math.min(
+                            100,
+                            Math.round((item.transferred / item.total) * 100),
+                          )
+                        : null;
+                  return (
+                    <div
+                      key={item.id}
+                      role="listitem"
+                      className={`filer-transfer-item is-${item.status}`}
+                      title={
+                        item.error ? `${item.name}\n${item.error}` : item.name
+                      }
+                    >
+                      <span
+                        className="filer-transfer-item-state"
+                        aria-hidden="true"
+                      >
+                        {item.status === "complete" ? (
+                          <Icon name="check" />
+                        ) : item.status === "error" ? (
+                          <Icon name="error" />
+                        ) : (
+                          <span className="filer-transfer-dot" />
+                        )}
+                      </span>
+                      <span className="filer-transfer-item-name">
+                        {item.name}
+                      </span>
+                      <span className="filer-transfer-item-value">
+                        {item.status === "queued"
+                          ? "Waiting"
+                          : item.status === "error"
+                            ? "Failed"
+                            : item.status === "cancelled"
+                              ? "Cancelled"
+                              : itemPercent === null
+                                ? item.transferred > 0
+                                  ? formatFileSize(item.transferred)
+                                  : "0%"
+                                : `${itemPercent}%`}
+                      </span>
+                      {item.status === "queued" &&
+                        transfer.status === "running" &&
+                        transfer.cancellable && (
+                          <button
+                            className="panel-action filer-action filer-transfer-item-remove"
+                            onClick={() => removeQueuedItem(item.id)}
+                            title="Remove from queue"
+                            aria-label={`Remove ${item.name} from queue`}
+                          >
+                            <Icon name="close" />
+                          </button>
+                        )}
+                      <span
+                        className={`filer-transfer-item-track${item.status === "running" && itemPercent === null ? " is-indeterminate" : ""}`}
+                      >
+                        <span
+                          className="filer-transfer-item-bar"
+                          style={
+                            item.status === "queued"
+                              ? { width: "0%" }
+                              : itemPercent === null
+                                ? undefined
+                                : { width: `${itemPercent}%` }
+                          }
+                        />
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {dragOver?.accept && (
+              <div className="filer-drop-hint filer-drop-message">
+                {remote
+                  ? transfer.status === "running" && transfer.kind === "upload"
+                    ? "Drop files or folders to add to upload queue"
+                    : "Drop files or folders to upload"
+                  : transfer.status === "running" && transfer.kind === "copy"
+                    ? "Drop files or folders to add to copy queue"
+                    : "Drop files or folders to copy here"}
+              </div>
+            )}
+            {dragOver?.reason && (
+              <div className="filer-drop-hint filer-drop-blocked">
+                {dragOver.reason}
+              </div>
+            )}
           </div>
         ) : dragOver?.accept ? (
           <span className="filer-drop-message">
@@ -1590,6 +1756,30 @@ const TRANSFER_LABELS: Record<
     cancelled: "Drag cancelled",
   },
 };
+
+function formatTransferHeading(
+  transfer: TransferState,
+  label: string,
+): string {
+  const total = transfer.items.length;
+  if (total <= 1) return `${label}: ${transfer.name}`;
+  const done = transfer.items.filter(
+    (item) => item.status === "complete",
+  ).length;
+  if (transfer.status === "running") {
+    const running = transfer.items.findIndex(
+      (item) => item.status === "running",
+    );
+    const step = (running >= 0 ? running : done) + 1;
+    return `${label} (${step}/${total}): ${transfer.name}`;
+  }
+  if (transfer.status === "complete") {
+    return `${label}: ${total} items`;
+  }
+  return done > 0
+    ? `${label} (${done}/${total} done)`
+    : `${label}: ${total} items`;
+}
 
 type FilerEntryKind = "directory" | "file" | "symlink";
 
