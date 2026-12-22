@@ -19,6 +19,15 @@ import {
 } from "../../filerActivity";
 import * as api from "../../api";
 import {
+  downloadRemoteEntry,
+  formatFileSize,
+  joinLocal,
+  joinRemote,
+  localFileName,
+  remoteParent,
+  uploadLocalEntry,
+} from "../../filePaths";
+import {
   EMPTY_SELECTION,
   batchCollisions,
   batchItemName,
@@ -183,15 +192,16 @@ export function FilerPanel() {
   const { activity, busy, error, transfer } = useFilerActivity(source);
   const { setError, cancelTransfer } = activity;
   const [creating, setCreating] = useState<NewEntryDraft | null>(null);
-  const [uploadMenu, setUploadMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  // ContextMenu closes itself on any outside mousedown, so by the time the
-  // upload button's click fires the menu is already gone; remember whether it
-  // was open so the button toggles instead of reopening.
-  const uploadMenuWasOpen = useRef(false);
-  const [sortMenu, setSortMenu] = useState<{ x: number; y: number } | null>(null);
-  const sortMenuWasOpen = useRef(false);
+  const [toolbarMenu, setToolbarMenu] = useState<{
+    kind: "upload" | "sort";
+    x: number;
+    y: number;
+  } | null>(null);
+  // ContextMenu closes itself on any outside mousedown, so by the time a
+  // toolbar button's click fires the menu is already gone; remember which
+  // dropdown was open so mouse clicks toggle cleanly without breaking
+  // keyboard clicks (which have no preceding mousedown and detail === 0).
+  const toolbarMenuWasOpen = useRef<"upload" | "sort" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FileEntry | null>(null);
   const [openWithApps, setOpenWithApps] = useState<string[]>(loadOpenWithApps);
@@ -228,6 +238,21 @@ export function FilerPanel() {
   busyRef.current = busy;
 
   const closeMenu = useCallback(() => setMenu(null), []);
+  const closeToolbarMenu = useCallback(() => setToolbarMenu(null), []);
+  const toggleToolbarMenu = (
+    kind: "upload" | "sort",
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    if (event.detail > 0 && toolbarMenuWasOpen.current === kind) {
+      toolbarMenuWasOpen.current = null;
+      return;
+    }
+    toolbarMenuWasOpen.current = null;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setToolbarMenu((current) =>
+      current?.kind === kind ? null : { kind, x: rect.left, y: rect.bottom + 2 },
+    );
+  };
 
   const changeSort = (next: FileSort) => {
     lastSort = next;
@@ -397,23 +422,14 @@ export function FilerPanel() {
     const transfer = activity.beginTransfer("download", entry.name, true);
     try {
       transfer.check();
-      if (entry.isDir) {
-        await api.sftpDownloadDirectory(
-          remoteId,
-          entry.path,
-          target,
-          transfer.progress,
-          transfer.start(),
-        );
-      } else {
-        await api.sftpDownload(
-          remoteId,
-          entry.path,
-          target,
-          transfer.progress,
-          transfer.start(),
-        );
-      }
+      await downloadRemoteEntry(
+        remoteId,
+        entry.path,
+        target,
+        entry.isDir,
+        transfer.progress,
+        transfer.start(),
+      );
       transfer.complete();
     } catch (e) {
       transfer.fail(e);
@@ -480,23 +496,14 @@ export function FilerPanel() {
           true,
         );
         transfer.check();
-        if (entry.isDir) {
-          await api.sftpDownloadDirectory(
-            sessionId,
-            entry.path,
-            target,
-            transfer.progress,
-            transfer.start(),
-          );
-        } else {
-          await api.sftpDownload(
-            sessionId,
-            entry.path,
-            target,
-            transfer.progress,
-            transfer.start(),
-          );
-        }
+        await downloadRemoteEntry(
+          sessionId,
+          entry.path,
+          target,
+          entry.isDir,
+          transfer.progress,
+          transfer.start(),
+        );
       }
       transfer?.complete();
     } catch (e) {
@@ -525,23 +532,14 @@ export function FilerPanel() {
         transfer.check();
         const isDirectory = await api.localIsDirectory(localPath);
         transfer.check();
-        if (isDirectory) {
-          await api.sftpUploadDirectory(
-            remoteId,
-            localPath,
-            joinRemote(destination, name),
-            transfer.progress,
-            transfer.start(),
-          );
-        } else {
-          await api.sftpUpload(
-            remoteId,
-            localPath,
-            joinRemote(destination, name),
-            transfer.progress,
-            transfer.start(),
-          );
-        }
+        await uploadLocalEntry(
+          remoteId,
+          localPath,
+          joinRemote(destination, name),
+          isDirectory,
+          transfer.progress,
+          transfer.start(),
+        );
       }
       transfer?.complete();
       await load(destination);
@@ -710,23 +708,14 @@ export function FilerPanel() {
     let failure: string | null = null;
     try {
       transfer.check();
-      if (entry.isDir) {
-        await api.sftpDownloadDirectory(
-          sessionId,
-          entry.path,
-          destination,
-          transfer.progress,
-          transfer.start(),
-        );
-      } else {
-        await api.sftpDownload(
-          sessionId,
-          entry.path,
-          destination,
-          transfer.progress,
-          transfer.start(),
-        );
-      }
+      await downloadRemoteEntry(
+        sessionId,
+        entry.path,
+        destination,
+        entry.isDir,
+        transfer.progress,
+        transfer.start(),
+      );
       transfer.complete();
     } catch (e) {
       failure = transfer.cancelled
@@ -767,23 +756,14 @@ export function FilerPanel() {
     try {
       const staged = await api.dragStagingPath(entry.name);
       transfer.check();
-      if (entry.isDir) {
-        await api.sftpDownloadDirectory(
-          sessionId,
-          entry.path,
-          staged,
-          transfer.progress,
-          transfer.start(),
-        );
-      } else {
-        await api.sftpDownload(
-          sessionId,
-          entry.path,
-          staged,
-          transfer.progress,
-          transfer.start(),
-        );
-      }
+      await downloadRemoteEntry(
+        sessionId,
+        entry.path,
+        staged,
+        entry.isDir,
+        transfer.progress,
+        transfer.start(),
+      );
       transfer.complete();
       if (pointerHeld.current) {
         await handToSystem(entry, [staged]);
@@ -1269,19 +1249,16 @@ export function FilerPanel() {
           <Icon name="new-folder" />
         </button>
         <button
-          className={`panel-action filer-action${uploadMenu ? " is-open" : ""}`}
+          className={`panel-action filer-action${toolbarMenu?.kind === "upload" ? " is-open" : ""}`}
           onMouseDown={() => {
-            uploadMenuWasOpen.current = uploadMenu !== null;
+            toolbarMenuWasOpen.current =
+              toolbarMenu?.kind === "upload" ? "upload" : null;
           }}
-          onClick={(event) => {
-            if (uploadMenuWasOpen.current) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            setUploadMenu({ x: rect.left, y: rect.bottom + 2 });
-          }}
+          onClick={(event) => toggleToolbarMenu("upload", event)}
           title={remoteTitle("Upload files or folders")}
           aria-label="Upload files or folders"
           aria-haspopup="menu"
-          aria-expanded={uploadMenu !== null}
+          aria-expanded={toolbarMenu?.kind === "upload"}
           disabled={!remote || busy || !path}
         >
           <Icon name="cloud-upload" />
@@ -1309,21 +1286,16 @@ export function FilerPanel() {
           <Icon name="refresh" />
         </button>
         <button
-          className={`panel-action filer-action${sortMenu ? " is-open" : ""}`}
+          className={`panel-action filer-action${toolbarMenu?.kind === "sort" ? " is-open" : ""}`}
           onMouseDown={() => {
-            sortMenuWasOpen.current = sortMenu !== null;
+            toolbarMenuWasOpen.current =
+              toolbarMenu?.kind === "sort" ? "sort" : null;
           }}
-          onClick={(event) => {
-            // Keyboard clicks have no mousedown; don't reuse the last mouse
-            // press's state, and allow Enter/Space to close the menu too.
-            if (event.detail > 0 && sortMenuWasOpen.current) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            setSortMenu(sortMenu ? null : { x: rect.left, y: rect.bottom + 2 });
-          }}
+          onClick={(event) => toggleToolbarMenu("sort", event)}
           title={`Sort by ${FILE_SORT_LABELS[sort.key]} (${sort.direction}); folders first`}
           aria-label="Sort files"
           aria-haspopup="menu"
-          aria-expanded={sortMenu !== null}
+          aria-expanded={toolbarMenu?.kind === "sort"}
         >
           <Icon name="sort-precedence" />
         </button>
@@ -1337,31 +1309,27 @@ export function FilerPanel() {
           <Icon name="trash" />
         </button>
       </div>
-      {uploadMenu && (
+      {toolbarMenu && (
         <ContextMenu
-          x={uploadMenu.x}
-          y={uploadMenu.y}
-          items={[
-            {
-              label: "Upload files…",
-              icon: "cloud-upload",
-              action: () => void upload(),
-            },
-            {
-              label: "Upload folder…",
-              icon: "cloud-upload",
-              action: () => void uploadFolder(),
-            },
-          ]}
-          onClose={() => setUploadMenu(null)}
-        />
-      )}
-      {sortMenu && (
-        <ContextMenu
-          x={sortMenu.x}
-          y={sortMenu.y}
-          items={sortItems()}
-          onClose={() => setSortMenu(null)}
+          x={toolbarMenu.x}
+          y={toolbarMenu.y}
+          items={
+            toolbarMenu.kind === "upload"
+              ? [
+                  {
+                    label: "Upload files…",
+                    icon: "cloud-upload",
+                    action: () => void upload(),
+                  },
+                  {
+                    label: "Upload folder…",
+                    icon: "cloud-upload",
+                    action: () => void uploadFolder(),
+                  },
+                ]
+              : sortItems()
+          }
+          onClose={closeToolbarMenu}
         />
       )}
 
@@ -1514,8 +1482,8 @@ export function FilerPanel() {
             aria-valuenow={transferPercent ?? undefined}
             aria-valuetext={
               transfer.total > 0
-                ? `${formatBytes(transfer.transferred)} of ${formatBytes(transfer.total)} at ${formatBytes(transfer.bytesPerSecond)} per second`
-                : `${formatBytes(transfer.transferred)} at ${formatBytes(transfer.bytesPerSecond)} per second`
+                ? `${formatFileSize(transfer.transferred)} of ${formatFileSize(transfer.total)} at ${formatFileSize(transfer.bytesPerSecond)} per second`
+                : `${formatFileSize(transfer.transferred)} at ${formatFileSize(transfer.bytesPerSecond)} per second`
             }
           >
             <div className="filer-transfer-label">
@@ -1528,7 +1496,7 @@ export function FilerPanel() {
                   : transfer.status === "cancelled"
                     ? "Cancelled"
                     : transferPercent === null
-                      ? formatBytes(transfer.transferred)
+                      ? formatFileSize(transfer.transferred)
                       : `${transferPercent}%`}
               </span>
               {transfer.status === "running" && transfer.cancellable && (
@@ -1556,11 +1524,11 @@ export function FilerPanel() {
             </div>
             <div className="filer-transfer-meta">
               <span>
-                {formatBytes(transfer.transferred)}
-                {transfer.total > 0 && ` / ${formatBytes(transfer.total)}`}
+                {formatFileSize(transfer.transferred)}
+                {transfer.total > 0 && ` / ${formatFileSize(transfer.total)}`}
               </span>
               <span title="Transfer speed">
-                {formatBytes(transfer.bytesPerSecond)}/s
+                {formatFileSize(transfer.bytesPerSecond)}/s
               </span>
             </div>
           </div>
@@ -1679,27 +1647,6 @@ function appDisplayName(app: string): string {
   return base.replace(/\.(app|exe)$/i, "");
 }
 
-function remoteParent(path: string): string {
-  if (path === "/" || !path.includes("/")) return "/";
-  const trimmed = path.replace(/\/+$/, "");
-  const cut = trimmed.lastIndexOf("/");
-  return cut <= 0 ? "/" : trimmed.slice(0, cut);
-}
-
-function joinRemote(base: string, name: string): string {
-  if (base.endsWith("/")) return `${base}${name}`;
-  return `${base}/${name}`;
-}
-
-function localFileName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? "upload.bin";
-}
-
-function joinLocal(base: string, name: string): string {
-  const separator = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-  return `${base.replace(/[\\/]+$/, "")}${separator}${name}`;
-}
-
 function pickedPaths(picked: string | string[] | null): string[] {
   if (Array.isArray(picked)) return picked;
   return typeof picked === "string" ? [picked] : [];
@@ -1738,7 +1685,7 @@ function entryTitle(entry: FileEntry): string {
  * the target path, while a local listing follows it to the target.
  */
 function formatEntrySize(entry: FileEntry): string {
-  return entry.isDir || entry.isSymlink ? "" : formatBytes(entry.size);
+  return entry.isDir || entry.isSymlink ? "" : formatFileSize(entry.size);
 }
 
 function formatEntrySummary(entries: FileEntry[]): string {
@@ -1765,16 +1712,4 @@ function formatDate(seconds: number | null): string {
   const d = new Date(seconds * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = units[0];
-  for (let index = 1; index < units.length && value >= 1024; index++) {
-    value /= 1024;
-    unit = units[index];
-  }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${unit}`;
 }

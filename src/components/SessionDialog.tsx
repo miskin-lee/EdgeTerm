@@ -25,6 +25,8 @@ import {
 import { useDialogDrag } from "./useDialogDrag";
 import {
   colorForSession,
+  DEFAULT_SERIAL_BAUD_RATE,
+  defaultPort as protocolDefaultPort,
   isFileSession,
   isSshTransport,
   randomSessionColor,
@@ -50,9 +52,9 @@ const BLANK: SessionProfile = {
   id: "",
   name: "",
   kind: "ssh",
-  port: 22,
+  port: protocolDefaultPort("ssh"),
   auth: "password",
-  baudRate: 115200,
+  baudRate: DEFAULT_SERIAL_BAUD_RATE,
   dataBits: 8,
   stopBits: 1,
   parity: "none",
@@ -66,13 +68,7 @@ const RAW_TEXT_INPUT = {
 } as const;
 
 const defaultPort = (kind: SessionKind, current?: number | null) =>
-  kind === "ssh" || kind === "sftp"
-    ? (current ?? 22)
-    : kind === "ftp"
-      ? (current ?? 21)
-      : kind === "telnet"
-        ? (current ?? 23)
-        : current;
+  current ?? protocolDefaultPort(kind) ?? current;
 
 /**
  * Protocol picker entries. FTP and SFTP share one "(S)FTP" choice, and SSH
@@ -168,7 +164,7 @@ function jumpHostChoices(
 }
 
 const describeJumpHost = (p: SessionProfile) =>
-  `${p.name} — ${p.username ?? ""}@${p.host ?? ""}:${p.port ?? 22}`;
+  `${p.name} — ${p.username ?? ""}@${p.host ?? ""}:${p.port ?? protocolDefaultPort(p.kind)}`;
 
 function validateProfile(profile: SessionProfile): string | null {
   if (profile.locale && !LOCALE_NAME.test(profile.locale)) {
@@ -339,7 +335,7 @@ export function SessionDialog({
     if (profile.kind === "serial") {
       const port = profile.portName?.trim();
       return port
-        ? `${name} · ${port} · ${profile.baudRate ?? 115200} baud`
+        ? `${name} · ${port} · ${profile.baudRate ?? DEFAULT_SERIAL_BAUD_RATE} baud`
         : `${name} · no port selected`;
     }
     const host = profile.host?.trim();
@@ -924,12 +920,12 @@ export function SessionDialog({
                     type="number"
                     min={1}
                     max={65535}
-                    value={profile.port ?? (profile.kind === "ssh" ? 22 : 23)}
+                    value={profile.port ?? protocolDefaultPort(profile.kind)}
                     onChange={(event) =>
                       patch({
                         port:
                           Number(event.target.value) ||
-                          (profile.kind === "ssh" ? 22 : 23),
+                          protocolDefaultPort(profile.kind),
                       })
                     }
                   />
@@ -1072,12 +1068,12 @@ export function SessionDialog({
                     type="number"
                     min={1}
                     max={65535}
-                    value={profile.port ?? (profile.kind === "sftp" ? 22 : 21)}
+                    value={profile.port ?? protocolDefaultPort(profile.kind)}
                     onChange={(event) =>
                       patch({
                         port:
                           Number(event.target.value) ||
-                          (profile.kind === "sftp" ? 22 : 21),
+                          protocolDefaultPort(profile.kind),
                       })
                     }
                   />

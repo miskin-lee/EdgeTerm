@@ -1585,6 +1585,7 @@ export class TerminalController {
   }
 
   setGutterMode(mode: GutterMode) {
+    if (this.gutterMode === mode) return;
     this.gutterMode = mode;
     this.applyGutterMode();
     this.invalidateGutter();

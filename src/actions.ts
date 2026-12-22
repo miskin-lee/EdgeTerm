@@ -11,7 +11,13 @@ import {
   setController,
 } from "./terminalRegistry";
 import { getTmux, setTmux } from "./tmuxRegistry";
-import { isFileSession, type SessionInfo, type SessionProfile } from "./types";
+import {
+  DEFAULT_SERIAL_BAUD_RATE,
+  defaultPort,
+  isFileSession,
+  type SessionInfo,
+  type SessionProfile,
+} from "./types";
 
 /**
  * Line written into a terminal when its session ends, however it ended. The
@@ -34,21 +40,13 @@ function pendingSessionInfo(
 
   let protocol: string;
   let address: string;
-  if (profile.kind === "ssh") {
-    protocol = "ssh";
-    address = `${profile.host || "localhost"}:${profile.port ?? 22}`;
-  } else if (profile.kind === "telnet") {
-    protocol = "telnet";
-    address = `${profile.host || "localhost"}:${profile.port ?? 23}`;
-  } else if (profile.kind === "sftp") {
-    protocol = "sftp";
-    address = `${profile.host || "localhost"}:${profile.port ?? 22}`;
-  } else if (profile.kind === "ftp") {
-    protocol = "ftp";
-    address = `${profile.host || "localhost"}:${profile.port ?? 21}`;
+  const fallbackPort = defaultPort(profile.kind);
+  if (fallbackPort !== undefined) {
+    protocol = profile.kind;
+    address = `${profile.host || "localhost"}:${profile.port ?? fallbackPort}`;
   } else if (profile.kind === "serial") {
     protocol = "serial";
-    address = `${profile.portName || "-"}@${profile.baudRate ?? 115_200}`;
+    address = `${profile.portName || "-"}@${profile.baudRate ?? DEFAULT_SERIAL_BAUD_RATE}`;
   } else {
     protocol = "shell";
     address = profile.shell || "default shell";
@@ -101,6 +99,7 @@ export async function ensureController(
   if (raced) return raced;
 
   const ownerId = route?.ownerId ?? id;
+  const state = useStore.getState();
   const controller = new TerminalController(
     id,
     {
@@ -110,11 +109,12 @@ export async function ensureController(
         ),
       onCommand: (command) =>
         commandHistory.record(command, historyHost(ownerId)),
-      onCommandState: (state, kind) => {
+      onCommandState: (activityState, kind) => {
         const store = useStore.getState();
-        if (state === "running") store.markCommandStarted(ownerId, kind);
-        else if (state === "complete") store.markCommandCompleted(ownerId, kind);
-        else store.clearCommandActivity(ownerId);
+        if (activityState === "running") store.markCommandStarted(ownerId, kind);
+        else if (activityState === "complete") {
+          store.markCommandCompleted(ownerId, kind);
+        } else store.clearCommandActivity(ownerId);
       },
       suggest: (input) => commandHistory.suggest(input, historyHost(ownerId)),
       forgetSuggestion: (command) => commandHistory.remove(command),
@@ -125,21 +125,23 @@ export async function ensureController(
         void api.resizeSession(id, cols, rows).catch(() => undefined);
       },
     },
-    useStore.getState().bufferFontSize,
-    useStore.getState().terminalScrollback,
-    useStore.getState().theme,
+    state.bufferFontSize,
+    state.terminalScrollback,
+    state.theme,
     fontStack(
       "mono",
-      useStore.getState().bufferFontFamily,
-      useStore.getState().symbolFontFamilies,
-      useStore.getState().systemMonoFamily,
+      state.bufferFontFamily,
+      state.symbolFontFamilies,
+      state.systemMonoFamily,
     ),
   );
-  controller.setSuggestions(useStore.getState().suggestionsEnabled);
-  controller.setRightClickAction(useStore.getState().rightClickAction);
-  controller.setPasteWarning(useStore.getState().pasteWarning);
-  controller.setCopyOnSelect(useStore.getState().copyOnSelect);
-  controller.setProgramClipboard(useStore.getState().programClipboard);
+  controller.setGutterMode(state.gutterMode);
+  controller.setCursor(state.cursorStyle, state.cursorBlink);
+  controller.setSuggestions(state.suggestionsEnabled);
+  controller.setRightClickAction(state.rightClickAction);
+  controller.setPasteWarning(state.pasteWarning);
+  controller.setCopyOnSelect(state.copyOnSelect);
+  controller.setProgramClipboard(state.programClipboard);
   // A program's first clipboard write of the session asks (OSC 52); a later
   // one replaces the text of a prompt still open.
   controller.onConfirmClipboardWrite((text) =>

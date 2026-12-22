@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api";
 import { groupPath } from "../sessionGroups";
 import { useStore } from "../store";
-import type { SshConfigEntry, SshConfigPreview } from "../types";
+import { defaultPort, type SshConfigEntry, type SshConfigPreview } from "../types";
 import { endDialogAttention, requestDialogAttention } from "./dialogAttention";
 import { Icon } from "./icons";
 
@@ -16,7 +16,7 @@ const basename = (path: string) => path.split(/[\\/]/).pop() || path;
 
 /** `user@host`, with the port when it is not the default. */
 const target = (entry: SshConfigEntry) =>
-  `${entry.username}@${entry.host}${entry.port === 22 ? "" : `:${entry.port}`}`;
+  `${entry.username}@${entry.host}${entry.port === defaultPort("ssh") ? "" : `:${entry.port}`}`;
 
 function authLabel(entry: SshConfigEntry): string {
   if (entry.auth === "publicKey" && entry.privateKeyPath) {

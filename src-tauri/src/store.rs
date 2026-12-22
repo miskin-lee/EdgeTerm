@@ -433,19 +433,9 @@ impl Store {
         self.credentials.lock().remove(id);
         self.profiles.lock().retain(|p| p.id != id);
         self.persist()?;
-
-        let removed_commands = {
-            let mut commands = self.sender_commands.lock();
-            let before = commands.len();
-            commands.retain(
-                |command| !matches!(&command.scope, CommandScope::Profile { id: scoped } if scoped == id),
-            );
-            commands.len() != before
-        };
-        if removed_commands {
-            self.persist_sender_commands()?;
-        }
-        Ok(())
+        self.prune_scoped_commands(
+            |scope| !matches!(scope, CommandScope::Profile { id: scoped } if scoped == id),
+        )
     }
 
     pub fn list_groups(&self) -> Vec<SessionGroup> {
@@ -540,20 +530,11 @@ impl Store {
             self.persist()?;
         }
 
-        let removed_commands = {
-            let mut commands = self.sender_commands.lock();
-            let before = commands.len();
-            commands.retain(|command| match &command.scope {
-                CommandScope::Group { id } => !removed_groups.contains(id),
-                CommandScope::Profile { id } => !removed_profiles.contains(id),
-                CommandScope::Global | CommandScope::Kind { .. } => true,
-            });
-            commands.len() != before
-        };
-        if removed_commands {
-            self.persist_sender_commands()?;
-        }
-        Ok(())
+        self.prune_scoped_commands(|scope| match scope {
+            CommandScope::Group { id } => !removed_groups.contains(id),
+            CommandScope::Profile { id } => !removed_profiles.contains(id),
+            CommandScope::Global | CommandScope::Kind { .. } => true,
+        })
     }
 
     pub fn list_sender_commands(&self) -> Vec<SavedCommand> {
@@ -786,62 +767,44 @@ impl Store {
         Ok(summary)
     }
 
+    fn prune_scoped_commands(&self, mut keep: impl FnMut(&CommandScope) -> bool) -> Result<()> {
+        let removed = {
+            let mut commands = self.sender_commands.lock();
+            let before = commands.len();
+            commands.retain(|command| keep(&command.scope));
+            commands.len() != before
+        };
+        if removed {
+            self.persist_sender_commands()?;
+        }
+        Ok(())
+    }
+
     // --- persistence ----------------------------------------------------------
 
     fn persist(&self) -> Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| AppError::new("config directory has no parent"))?;
-        std::fs::create_dir_all(parent)?;
-
-        let profiles = serde_json::to_string_pretty(&*self.profiles.lock())?;
-        write_owner_only(&self.path, &profiles)?;
+        write_json_pretty(&self.path, &*self.profiles.lock())?;
         self.persist_credentials()
     }
 
     fn persist_credentials(&self) -> Result<()> {
         let plaintext = serde_json::to_vec(&*self.credentials.lock())?;
         let envelope = seal_credentials(&self.vault_key, &plaintext)?;
-        write_owner_only(
-            &self.credentials_path,
-            &serde_json::to_string_pretty(&envelope)?,
-        )
+        write_json_pretty(&self.credentials_path, &envelope)
     }
 
     fn persist_groups(&self) -> Result<()> {
-        let parent = self
-            .groups_path
-            .parent()
-            .ok_or_else(|| AppError::new("config directory has no parent"))?;
-        std::fs::create_dir_all(parent)?;
-
-        let groups = serde_json::to_string_pretty(&*self.groups.lock())?;
-        write_owner_only(&self.groups_path, &groups)
+        write_json_pretty(&self.groups_path, &*self.groups.lock())
     }
 
     fn persist_sender_commands(&self) -> Result<()> {
-        let parent = self
-            .sender_commands_path
-            .parent()
-            .ok_or_else(|| AppError::new("config directory has no parent"))?;
-        std::fs::create_dir_all(parent)?;
-
-        let commands = serde_json::to_string_pretty(&*self.sender_commands.lock())?;
-        write_owner_only(&self.sender_commands_path, &commands)
+        write_json_pretty(&self.sender_commands_path, &*self.sender_commands.lock())
     }
 
     fn persist_command_history(&self) -> Result<()> {
-        let parent = self
-            .command_history_path
-            .parent()
-            .ok_or_else(|| AppError::new("config directory has no parent"))?;
-        std::fs::create_dir_all(parent)?;
-
         // Compact JSON: unlike the other stores this file is rewritten on
         // every executed command, so keep the write as small as possible.
-        let entries = serde_json::to_string(&*self.command_history.lock())?;
-        write_owner_only(&self.command_history_path, &entries)
+        write_json_compact(&self.command_history_path, &*self.command_history.lock())
     }
 }
 
@@ -943,11 +906,23 @@ fn read_appearance(path: &Path) -> Appearance {
 }
 
 fn write_appearance(path: &Path, appearance: &Appearance) -> Result<()> {
+    write_json_pretty(path, appearance)
+}
+
+fn write_json_pretty<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    write_json_text(path, &serde_json::to_string_pretty(value)?)
+}
+
+fn write_json_compact<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    write_json_text(path, &serde_json::to_string(value)?)
+}
+
+fn write_json_text(path: &Path, contents: &str) -> Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| AppError::new("config directory has no parent"))?;
     std::fs::create_dir_all(parent)?;
-    write_owner_only(path, &serde_json::to_string_pretty(appearance)?)
+    write_owner_only(path, contents)
 }
 
 /// Whether `path` carries the data-file extension (`.edgeterm`, any case).

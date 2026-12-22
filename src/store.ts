@@ -35,7 +35,7 @@ import {
 } from "./shortcuts";
 import type { CursorStyle, GutterMode, RightClickAction } from "./terminal";
 import { disposeController, getController } from "./terminalRegistry";
-import { THEME_LABELS } from "./types";
+import { rootSessionId, THEME_LABELS } from "./types";
 import type {
   AuthPrompt,
   HostKeyChange,
@@ -157,75 +157,80 @@ const DEFAULT_PANELS: Record<PanelName, boolean> = {
   sender: false,
 };
 
-const PANEL_FONT_SIZE_KEY = "edgeterm.panelFontSize";
-const BUFFER_FONT_SIZE_KEY = "edgeterm.bufferFontSize";
-const PANEL_FONT_FAMILY_KEY = "edgeterm.panelFontFamily";
-const BUFFER_FONT_FAMILY_KEY = "edgeterm.bufferFontFamily";
-const TERMINAL_SCROLLBACK_KEY = "edgeterm.terminalScrollback";
-const GUTTER_MODE_KEY = "edgeterm.gutterMode";
-const PANELS_KEY = "edgeterm.panels";
-const PANEL_DOCKS_KEY = "edgeterm.panelDocks";
-const THEME_KEY = "edgeterm.theme";
-const SUGGESTIONS_KEY = "edgeterm.suggestions";
-const RIGHT_CLICK_KEY = "edgeterm.rightClick";
-const SHORTCUTS_KEY = "edgeterm.shortcuts";
-const CURSOR_STYLE_KEY = "edgeterm.cursorStyle";
-const CURSOR_BLINK_KEY = "edgeterm.cursorBlink";
-const PASTE_WARNING_KEY = "edgeterm.pasteWarning";
-const COPY_ON_SELECT_KEY = "edgeterm.copyOnSelect";
-const PROGRAM_CLIPBOARD_KEY = "edgeterm.programClipboard";
+const STORAGE_KEYS = {
+  panelFontSize: "edgeterm.panelFontSize",
+  bufferFontSize: "edgeterm.bufferFontSize",
+  panelFontFamily: "edgeterm.panelFontFamily",
+  bufferFontFamily: "edgeterm.bufferFontFamily",
+  terminalScrollback: "edgeterm.terminalScrollback",
+  gutterMode: "edgeterm.gutterMode",
+  panels: "edgeterm.panels",
+  panelDocks: "edgeterm.panelDocks",
+  theme: "edgeterm.theme",
+  suggestions: "edgeterm.suggestions",
+  rightClick: "edgeterm.rightClick",
+  shortcuts: "edgeterm.shortcuts",
+  cursorStyle: "edgeterm.cursorStyle",
+  cursorBlink: "edgeterm.cursorBlink",
+  pasteWarning: "edgeterm.pasteWarning",
+  copyOnSelect: "edgeterm.copyOnSelect",
+  programClipboard: "edgeterm.programClipboard",
+} as const;
 
-// On by default: a paste that would run several commands is confirmed first
-// (see `TerminalController.paste`). Only an explicit "off" turns it off, so a
-// storage failure keeps the guard rather than dropping it.
-const loadPasteWarning = (): boolean => {
+const readStorage = (key: string): string | null => {
   try {
-    return localStorage.getItem(PASTE_WARNING_KEY) !== "off";
+    return localStorage.getItem(key);
   } catch {
-    return true;
+    return null;
   }
 };
 
-// On by default on Windows / Linux, where the people who asked for it come
-// from PuTTY, MobaXterm and Xshell and pair it with a right click that
-// pastes (issue #66). Off on macOS: no Mac terminal but iTerm2 does it, and
-// a clipboard replaced by merely selecting something surprises everyone
-// who is not used to it.
+const writeStorage = (key: string, value: string | null) => {
+  try {
+    if (value === null || value === "") localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Settings still apply for this run when storage is unavailable.
+  }
+};
+
+const readJsonStorage = <T>(
+  key: string,
+  parse: (raw: unknown) => T | null,
+  fallback: () => T,
+): T => {
+  const stored = readStorage(key);
+  if (stored) {
+    try {
+      const parsed = parse(JSON.parse(stored));
+      if (parsed !== null) return parsed;
+    } catch {
+      // Fall back to defaults when stored JSON is malformed.
+    }
+  }
+  return fallback();
+};
+
+// On by default: only an explicit "off" disables multi-line paste confirmation.
+const loadPasteWarning = (): boolean =>
+  readStorage(STORAGE_KEYS.pasteWarning) !== "off";
+
+// On by default on Windows / Linux (PuTTY/Xshell convention), off on macOS.
 const defaultCopyOnSelect = (): boolean => !IS_MAC;
 
 const loadCopyOnSelect = (): boolean => {
-  try {
-    const stored = localStorage.getItem(COPY_ON_SELECT_KEY);
-    return stored === "on" || stored === "off"
-      ? stored === "on"
-      : defaultCopyOnSelect();
-  } catch {
-    return defaultCopyOnSelect();
-  }
+  const stored = readStorage(STORAGE_KEYS.copyOnSelect);
+  return stored === "on" || stored === "off"
+    ? stored === "on"
+    : defaultCopyOnSelect();
 };
 
-// Ask by default (WindTerm): anything on the far end of a session can send
-// OSC 52, and the clipboard is what the user pastes into the next shell.
-const loadProgramClipboard = (): ProgramClipboardMode => {
-  try {
-    return (
-      parseProgramClipboardMode(localStorage.getItem(PROGRAM_CLIPBOARD_KEY)) ??
-      "ask"
-    );
-  } catch {
-    return "ask";
-  }
-};
+const loadProgramClipboard = (): ProgramClipboardMode =>
+  parseProgramClipboardMode(readStorage(STORAGE_KEYS.programClipboard)) ??
+  "ask";
 
-// Opt-in: command capture and the completion popup stay off until the user
-// enables them in the Edit menu.
-const loadSuggestionsEnabled = (): boolean => {
-  try {
-    return localStorage.getItem(SUGGESTIONS_KEY) === "on";
-  } catch {
-    return false;
-  }
-};
+const loadSuggestionsEnabled = (): boolean =>
+  readStorage(STORAGE_KEYS.suggestions) === "on";
 
 // The parse* helpers validate a stored or imported value and return null for
 // anything unknown, so both localStorage and a data file get the same checks.
@@ -243,31 +248,17 @@ const parseRightClickAction = (value: unknown): RightClickAction | null =>
   value === "menu" || value === "copyPaste" ? value : null;
 
 /**
- * Where a right click goes by default: the console convention on Windows and
- * Linux — copy the selection, or paste when there is none — which is what
- * conhost, PuTTY, Xshell and SecureCRT all do, and the users of those arrive
- * expecting it (issue #63 reported it missing while it was only unset).
- * Edit → Right Click switches to the context menu.
- *
- * macOS terminals have no such convention, so the value is pinned to the menu
- * there: a stored or imported `copyPaste` never applies and the menu doesn't
- * offer it.
+ * Windows and Linux default to console copy-or-paste on right click (issue
+ * #63); macOS pins right click to the context menu.
  */
 const defaultRightClickAction = (): RightClickAction =>
   IS_MAC ? "menu" : "copyPaste";
 
-const loadRightClickAction = (): RightClickAction => {
-  if (IS_MAC) return "menu";
-  try {
-    return (
-      parseRightClickAction(localStorage.getItem(RIGHT_CLICK_KEY)) ??
-      defaultRightClickAction()
-    );
-  } catch {
-    // Use the default when storage is unavailable.
-    return defaultRightClickAction();
-  }
-};
+const loadRightClickAction = (): RightClickAction =>
+  IS_MAC
+    ? "menu"
+    : (parseRightClickAction(readStorage(STORAGE_KEYS.rightClick)) ??
+      defaultRightClickAction());
 
 /** Fills fields missing from `value` with `base`; null if it is no object. */
 const parsePanels = (
@@ -284,73 +275,33 @@ const parsePanels = (
   };
 };
 
-export const loadTheme = (): ThemeMode => {
-  try {
-    return parseTheme(localStorage.getItem(THEME_KEY)) ?? "dark";
-  } catch {
-    // Use the default when storage is unavailable.
-    return "dark";
-  }
-};
+export const loadTheme = (): ThemeMode =>
+  parseTheme(readStorage(STORAGE_KEYS.theme)) ?? "dark";
 
-const loadPanels = (): Record<PanelName, boolean> => {
-  try {
-    const stored = localStorage.getItem(PANELS_KEY);
-    if (stored) {
-      const panels = parsePanels(JSON.parse(stored), DEFAULT_PANELS);
-      if (panels) return panels;
-    }
-  } catch {
-    // Use the defaults when storage is unavailable or malformed.
-  }
-  return { ...DEFAULT_PANELS };
-};
+const loadPanels = (): Record<PanelName, boolean> =>
+  readJsonStorage(
+    STORAGE_KEYS.panels,
+    (raw) => parsePanels(raw, DEFAULT_PANELS),
+    () => ({ ...DEFAULT_PANELS }),
+  );
 
-const savePanels = (panels: Record<PanelName, boolean>) => {
-  try {
-    localStorage.setItem(PANELS_KEY, JSON.stringify(panels));
-  } catch {
-    // The setting still applies for this run when storage is unavailable.
-  }
-};
+const savePanels = (panels: Record<PanelName, boolean>) =>
+  writeStorage(STORAGE_KEYS.panels, JSON.stringify(panels));
 
-const loadPanelDocks = (): PanelDocks => {
-  try {
-    const stored = localStorage.getItem(PANEL_DOCKS_KEY);
-    if (stored) {
-      const docks = parsePanelDocks(JSON.parse(stored));
-      if (docks) return docks;
-    }
-  } catch {
-    // Use the defaults when storage is unavailable or malformed.
-  }
-  return defaultPanelDocks();
-};
+const loadPanelDocks = (): PanelDocks =>
+  readJsonStorage(STORAGE_KEYS.panelDocks, parsePanelDocks, defaultPanelDocks);
 
-// Only a layout that differs from the default is stored, like the shortcut
-// overrides, so a later change of the default reaches untouched installs.
-const savePanelDocks = (docks: PanelDocks) => {
-  try {
-    if (samePanelDocks(docks, defaultPanelDocks())) {
-      localStorage.removeItem(PANEL_DOCKS_KEY);
-    } else {
-      localStorage.setItem(PANEL_DOCKS_KEY, JSON.stringify(docks));
-    }
-  } catch {
-    // The setting still applies for this run when storage is unavailable.
-  }
-};
+// Only a layout that differs from the default is stored, like shortcut overrides.
+const savePanelDocks = (docks: PanelDocks) =>
+  writeStorage(
+    STORAGE_KEYS.panelDocks,
+    samePanelDocks(docks, defaultPanelDocks()) ? null : JSON.stringify(docks),
+  );
 
-const loadGutterMode = (): GutterMode => {
-  try {
-    return parseGutterMode(localStorage.getItem(GUTTER_MODE_KEY)) ?? "both";
-  } catch {
-    // Use the default when storage is unavailable.
-    return "both";
-  }
-};
+const loadGutterMode = (): GutterMode =>
+  parseGutterMode(readStorage(STORAGE_KEYS.gutterMode)) ?? "both";
 
-const normalizeFontSize = (
+const normalizeClampedInt = (
   value: number,
   range: { min: number; max: number; default: number },
 ) => {
@@ -358,138 +309,49 @@ const normalizeFontSize = (
   return Math.min(range.max, Math.max(range.min, Math.round(value)));
 };
 
-const loadFontSize = (
+const loadClampedInt = (
   key: string,
   range: { min: number; max: number; default: number },
 ) => {
-  try {
-    const stored = localStorage.getItem(key);
-    return stored === null
-      ? range.default
-      : normalizeFontSize(Number(stored), range);
-  } catch {
-    return range.default;
-  }
-};
-
-const saveFontSize = (key: string, value: number) => {
-  try {
-    localStorage.setItem(key, String(value));
-  } catch {
-    // Font settings still work for this run when storage is unavailable.
-  }
+  const stored = readStorage(key);
+  return stored === null
+    ? range.default
+    : normalizeClampedInt(Number(stored), range);
 };
 
 /**
  * A font family is stored as the bare family name, empty meaning "whatever
- * the platform default stack picks". Only the name is kept: the fallbacks
- * come from `fonts.ts`, which is the single place that knows them.
+ * the platform default stack picks".
  */
 const normalizeFontFamily = (value: unknown): string =>
   typeof value === "string" ? value.trim().slice(0, 100) : "";
 
-const loadFontFamily = (key: string): string => {
-  try {
-    return normalizeFontFamily(localStorage.getItem(key));
-  } catch {
-    return "";
-  }
-};
-
-const saveFontFamily = (key: string, value: string) => {
-  try {
-    if (value) localStorage.setItem(key, value);
-    else localStorage.removeItem(key);
-  } catch {
-    // Font settings still work for this run when storage is unavailable.
-  }
-};
-
-const normalizeScrollback = (value: number) => {
-  if (!Number.isFinite(value)) return TERMINAL_SCROLLBACK.default;
-  return Math.min(
-    TERMINAL_SCROLLBACK.max,
-    Math.max(TERMINAL_SCROLLBACK.min, Math.round(value)),
-  );
-};
-
-const loadScrollback = () => {
-  try {
-    const stored = localStorage.getItem(TERMINAL_SCROLLBACK_KEY);
-    return stored === null
-      ? TERMINAL_SCROLLBACK.default
-      : normalizeScrollback(Number(stored));
-  } catch {
-    return TERMINAL_SCROLLBACK.default;
-  }
-};
-
-const saveScrollback = (value: number) => {
-  try {
-    localStorage.setItem(TERMINAL_SCROLLBACK_KEY, String(value));
-  } catch {
-    // The setting still works for this run when storage is unavailable.
-  }
-};
-
 const parseCursorStyle = (value: unknown): CursorStyle | null =>
   value === "block" || value === "underline" || value === "bar" ? value : null;
 
-const loadCursorStyle = (): CursorStyle => {
-  try {
-    return parseCursorStyle(localStorage.getItem(CURSOR_STYLE_KEY)) ?? "block";
-  } catch {
-    return "block";
-  }
-};
+const loadCursorStyle = (): CursorStyle =>
+  parseCursorStyle(readStorage(STORAGE_KEYS.cursorStyle)) ?? "block";
 
-// Stored as "on" / "off" like the other switches; absent means blinking, the
-// default every session had before the setting existed.
-const loadCursorBlink = (): boolean => {
-  try {
-    return localStorage.getItem(CURSOR_BLINK_KEY) !== "off";
-  } catch {
-    return true;
-  }
-};
-
-const saveSetting = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // The setting still applies for this run when storage is unavailable.
-  }
-};
+const loadCursorBlink = (): boolean =>
+  readStorage(STORAGE_KEYS.cursorBlink) !== "off";
 
 /**
  * Keyboard bindings are stored as the difference from this platform's
- * defaults, so a command the user never touched follows a later release's
- * default instead of being pinned to the one it shipped with.
+ * defaults, so untouched commands follow later releases' defaults.
  */
-const loadShortcuts = (): ShortcutBindings => {
-  try {
-    const stored = localStorage.getItem(SHORTCUTS_KEY);
-    if (stored) {
-      const bindings = parseShortcuts(JSON.parse(stored), DEFAULT_SHORTCUTS);
-      if (bindings) return bindings;
-    }
-  } catch {
-    // Use the defaults when storage is unavailable or malformed.
-  }
-  return defaultShortcuts();
-};
+const loadShortcuts = (): ShortcutBindings =>
+  readJsonStorage(
+    STORAGE_KEYS.shortcuts,
+    (raw) => parseShortcuts(raw, DEFAULT_SHORTCUTS),
+    defaultShortcuts,
+  );
 
 const saveShortcuts = (bindings: ShortcutBindings) => {
-  try {
-    const overrides = shortcutOverrides(bindings);
-    if (Object.keys(overrides).length === 0) {
-      localStorage.removeItem(SHORTCUTS_KEY);
-    } else {
-      localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(overrides));
-    }
-  } catch {
-    // The bindings still apply for this run when storage is unavailable.
-  }
+  const overrides = shortcutOverrides(bindings);
+  writeStorage(
+    STORAGE_KEYS.shortcuts,
+    Object.keys(overrides).length === 0 ? null : JSON.stringify(overrides),
+  );
 };
 
 /**
@@ -866,13 +728,16 @@ export const useStore = create<AppStore>((set, get) => ({
   activeId: null,
   gutterMode: loadGutterMode(),
   theme: loadTheme(),
-  panelFontSize: loadFontSize(PANEL_FONT_SIZE_KEY, PANEL_FONT_SIZE),
-  bufferFontSize: loadFontSize(BUFFER_FONT_SIZE_KEY, BUFFER_FONT_SIZE),
-  panelFontFamily: loadFontFamily(PANEL_FONT_FAMILY_KEY),
-  bufferFontFamily: loadFontFamily(BUFFER_FONT_FAMILY_KEY),
+  panelFontSize: loadClampedInt(STORAGE_KEYS.panelFontSize, PANEL_FONT_SIZE),
+  bufferFontSize: loadClampedInt(STORAGE_KEYS.bufferFontSize, BUFFER_FONT_SIZE),
+  panelFontFamily: normalizeFontFamily(readStorage(STORAGE_KEYS.panelFontFamily)),
+  bufferFontFamily: normalizeFontFamily(readStorage(STORAGE_KEYS.bufferFontFamily)),
   symbolFontFamilies: [],
   systemMonoFamily: "",
-  terminalScrollback: loadScrollback(),
+  terminalScrollback: loadClampedInt(
+    STORAGE_KEYS.terminalScrollback,
+    TERMINAL_SCROLLBACK,
+  ),
   cursorStyle: loadCursorStyle(),
   cursorBlink: loadCursorBlink(),
   suggestionsEnabled: loadSuggestionsEnabled(),
@@ -1052,9 +917,13 @@ export const useStore = create<AppStore>((set, get) => ({
       hostKeyPrompt:
         current.hostKeyPrompt?.sessionId === id ? null : current.hostKeyPrompt,
       pastePrompt:
-        current.pastePrompt?.sessionId === id ? null : current.pastePrompt,
+        current.pastePrompt &&
+        rootSessionId(current.pastePrompt.sessionId) === id
+          ? null
+          : current.pastePrompt,
       clipboardPrompt:
-        current.clipboardPrompt?.sessionId === id
+        current.clipboardPrompt &&
+        rootSessionId(current.clipboardPrompt.sessionId) === id
           ? null
           : current.clipboardPrompt,
       authPrompts: current.authPrompts.filter(
@@ -1294,44 +1163,36 @@ export const useStore = create<AppStore>((set, get) => ({
 
   setGutterMode(mode) {
     set({ gutterMode: mode });
-    try {
-      localStorage.setItem(GUTTER_MODE_KEY, mode);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    writeStorage(STORAGE_KEYS.gutterMode, mode);
   },
 
   setTheme(theme) {
     set({ theme });
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    writeStorage(STORAGE_KEYS.theme, theme);
   },
 
   setPanelFontSize(size) {
-    const panelFontSize = normalizeFontSize(size, PANEL_FONT_SIZE);
+    const panelFontSize = normalizeClampedInt(size, PANEL_FONT_SIZE);
     set({ panelFontSize });
-    saveFontSize(PANEL_FONT_SIZE_KEY, panelFontSize);
+    writeStorage(STORAGE_KEYS.panelFontSize, String(panelFontSize));
   },
 
   setBufferFontSize(size) {
-    const bufferFontSize = normalizeFontSize(size, BUFFER_FONT_SIZE);
+    const bufferFontSize = normalizeClampedInt(size, BUFFER_FONT_SIZE);
     set({ bufferFontSize });
-    saveFontSize(BUFFER_FONT_SIZE_KEY, bufferFontSize);
+    writeStorage(STORAGE_KEYS.bufferFontSize, String(bufferFontSize));
   },
 
   setPanelFontFamily(family) {
     const panelFontFamily = normalizeFontFamily(family);
     set({ panelFontFamily });
-    saveFontFamily(PANEL_FONT_FAMILY_KEY, panelFontFamily);
+    writeStorage(STORAGE_KEYS.panelFontFamily, panelFontFamily || null);
   },
 
   setBufferFontFamily(family) {
     const bufferFontFamily = normalizeFontFamily(family);
     set({ bufferFontFamily });
-    saveFontFamily(BUFFER_FONT_FAMILY_KEY, bufferFontFamily);
+    writeStorage(STORAGE_KEYS.bufferFontFamily, bufferFontFamily || null);
   },
 
   setSymbolFontFamilies(families) {
@@ -1352,30 +1213,30 @@ export const useStore = create<AppStore>((set, get) => ({
   },
 
   setTerminalScrollback(rows) {
-    const terminalScrollback = normalizeScrollback(rows);
+    const terminalScrollback = normalizeClampedInt(rows, TERMINAL_SCROLLBACK);
     set({ terminalScrollback });
-    saveScrollback(terminalScrollback);
+    writeStorage(STORAGE_KEYS.terminalScrollback, String(terminalScrollback));
   },
 
   setCursorStyle(style) {
     const cursorStyle = parseCursorStyle(style) ?? "block";
     set({ cursorStyle });
-    saveSetting(CURSOR_STYLE_KEY, cursorStyle);
+    writeStorage(STORAGE_KEYS.cursorStyle, cursorStyle);
   },
 
   setCursorBlink(blink) {
     set({ cursorBlink: blink });
-    saveSetting(CURSOR_BLINK_KEY, blink ? "on" : "off");
+    writeStorage(STORAGE_KEYS.cursorBlink, blink ? "on" : "off");
   },
 
   setPasteWarning(enabled) {
     set({ pasteWarning: enabled });
-    saveSetting(PASTE_WARNING_KEY, enabled ? "on" : "off");
+    writeStorage(STORAGE_KEYS.pasteWarning, enabled ? "on" : "off");
   },
 
   setCopyOnSelect(enabled) {
     set({ copyOnSelect: enabled });
-    saveSetting(COPY_ON_SELECT_KEY, enabled ? "on" : "off");
+    writeStorage(STORAGE_KEYS.copyOnSelect, enabled ? "on" : "off");
   },
 
   setPastePrompt(prompt) {
@@ -1384,7 +1245,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   setProgramClipboard(mode) {
     set({ programClipboard: mode });
-    saveSetting(PROGRAM_CLIPBOARD_KEY, mode);
+    writeStorage(STORAGE_KEYS.programClipboard, mode);
   },
 
   setClipboardPrompt(prompt) {
@@ -1396,22 +1257,14 @@ export const useStore = create<AppStore>((set, get) => ({
     // The history is only fetched once someone opts in (load() is a no-op on
     // repeat calls).
     if (enabled) commandHistory.load();
-    try {
-      localStorage.setItem(SUGGESTIONS_KEY, enabled ? "on" : "off");
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    writeStorage(STORAGE_KEYS.suggestions, enabled ? "on" : "off");
   },
 
   setRightClickAction(action) {
     // Nothing to choose on macOS; see loadRightClickAction.
     if (IS_MAC) return;
     set({ rightClickAction: action });
-    try {
-      localStorage.setItem(RIGHT_CLICK_KEY, action);
-    } catch {
-      // The setting still applies for this run when storage is unavailable.
-    }
+    writeStorage(STORAGE_KEYS.rightClick, action);
   },
 
   setShortcuts(bindings) {
@@ -1443,26 +1296,8 @@ export const useStore = create<AppStore>((set, get) => ({
       programClipboard: "ask",
       rightClickAction: defaultRightClickAction(),
     });
-    try {
-      localStorage.removeItem(PANELS_KEY);
-      localStorage.removeItem(PANEL_DOCKS_KEY);
-      localStorage.removeItem(GUTTER_MODE_KEY);
-      localStorage.removeItem(THEME_KEY);
-      localStorage.removeItem(PANEL_FONT_SIZE_KEY);
-      localStorage.removeItem(BUFFER_FONT_SIZE_KEY);
-      localStorage.removeItem(PANEL_FONT_FAMILY_KEY);
-      localStorage.removeItem(BUFFER_FONT_FAMILY_KEY);
-      localStorage.removeItem(TERMINAL_SCROLLBACK_KEY);
-      localStorage.removeItem(CURSOR_STYLE_KEY);
-      localStorage.removeItem(CURSOR_BLINK_KEY);
-      localStorage.removeItem(SUGGESTIONS_KEY);
-      localStorage.removeItem(PASTE_WARNING_KEY);
-      localStorage.removeItem(COPY_ON_SELECT_KEY);
-      localStorage.removeItem(PROGRAM_CLIPBOARD_KEY);
-      localStorage.removeItem(RIGHT_CLICK_KEY);
-      localStorage.removeItem(SHORTCUTS_KEY);
-    } catch {
-      // The defaults still apply for this run when storage is unavailable.
+    for (const key of Object.values(STORAGE_KEYS)) {
+      writeStorage(key, null);
     }
   },
 

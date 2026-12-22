@@ -51,6 +51,7 @@ import { allControllers, getController } from "./terminalRegistry";
 import { getTmux } from "./tmuxRegistry";
 import {
   isFileSession,
+  rootSessionId,
   type SessionGroup,
   type SessionProfile,
   type SessionState,
@@ -127,7 +128,7 @@ export default function App() {
   const setProgramClipboard = useStore((s) => s.setProgramClipboard);
   const clipboardTab = useStore((s) =>
     clipboardPrompt
-      ? s.tabs.find((tab) => tab.info.id === clipboardPrompt.sessionId.split(":tmux:")[0])
+      ? s.tabs.find((tab) => tab.info.id === rootSessionId(clipboardPrompt.sessionId))
       : undefined,
   );
   const tabs = useStore((s) => s.tabs);

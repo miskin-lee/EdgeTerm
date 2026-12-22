@@ -31,18 +31,13 @@ impl Default for Theme {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthKind {
+    #[default]
     Password,
     PublicKey,
     Agent,
-}
-
-impl Default for AuthKind {
-    fn default() -> Self {
-        AuthKind::Password
-    }
 }
 
 /// A saved connection. One profile can be opened many times; each open produces
@@ -325,19 +320,20 @@ pub struct CommandHistoryEntry {
 /// a scope only decides what is listed, never where a command may be sent.
 /// A command scoped to a profile or group belongs to it and is deleted with
 /// it (`Store::delete` / `Store::delete_group`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CommandScope {
+    #[default]
     Global,
-    Kind { kind: SessionKind },
-    Group { id: String },
-    Profile { id: String },
-}
-
-impl Default for CommandScope {
-    fn default() -> Self {
-        CommandScope::Global
-    }
+    Kind {
+        kind: SessionKind,
+    },
+    Group {
+        id: String,
+    },
+    Profile {
+        id: String,
+    },
 }
 
 /// A reusable command shown as a tag in the Sender pane.

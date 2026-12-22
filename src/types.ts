@@ -19,6 +19,31 @@ export function isSshTransport(kind: SessionKind): boolean {
   return kind === "ssh" || kind === "sftp";
 }
 
+export const DEFAULT_SERIAL_BAUD_RATE = 115_200;
+
+/** Standard TCP port for a network session kind, or undefined for local/serial. */
+export function defaultPort(kind: SessionKind): number | undefined {
+  switch (kind) {
+    case "ssh":
+    case "sftp":
+      return 22;
+    case "ftp":
+      return 21;
+    case "telnet":
+      return 23;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Resolves a terminal controller id (`tabId` or `tabId:tmux:%pane`) back to
+ * the owning tab's session id.
+ */
+export function rootSessionId(sessionId: string): string {
+  return sessionId.split(":tmux:", 1)[0];
+}
+
 /**
  * The interface palettes. Each one is a `:root[data-theme=...]` block in
  * styles.css plus an entry in the xterm, search and semantic palettes; the

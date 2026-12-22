@@ -178,7 +178,7 @@ pub fn plan_local_upload(local_root: &Path, remote_root: &str) -> Result<UploadP
     Ok(plan)
 }
 
-/// Emits aggregate progress for a multi-file transfer: 0 at the start, at
+/// Emits progress for a single-file or multi-file transfer: 0 at the start, at
 /// most one update every 50 ms while copying, and the final byte count at
 /// the end.
 pub struct ProgressReporter<'a> {

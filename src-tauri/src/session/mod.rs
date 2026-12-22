@@ -32,9 +32,6 @@ pub enum SftpRequest {
     List {
         path: String,
     },
-    Canonicalize {
-        path: String,
-    },
     Mkdir {
         path: String,
     },
@@ -140,14 +137,6 @@ impl SessionManager {
 
     pub fn remove(&self, id: &str) -> Option<SessionHandle> {
         self.sessions.lock().remove(id)
-    }
-
-    pub fn list(&self) -> Vec<SessionInfo> {
-        self.sessions
-            .lock()
-            .values()
-            .map(|h| h.info.clone())
-            .collect()
     }
 
     pub fn send(&self, id: &str, cmd: SessionCommand) -> Result<()> {

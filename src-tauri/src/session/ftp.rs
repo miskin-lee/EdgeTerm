@@ -4,7 +4,7 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use suppaftp::list::File as FtpFile;
 use suppaftp::types::FileType;
@@ -25,7 +25,6 @@ use crate::model::{DirListing, FileEntry, SessionProfile};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
-const TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 const TRANSFER_CHUNK_SIZE: usize = 1024 * 1024;
 const ENCODING_UNKNOWN: u8 = 0;
 const ENCODING_UTF8: u8 = 1;
@@ -362,10 +361,6 @@ pub fn spawn(
 fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpResponse> {
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(connection.home.clone())),
-        SftpRequest::Canonicalize { path } => Ok(SftpResponse::Path(canonicalize(
-            &mut connection.stream,
-            &path,
-        )?)),
         SftpRequest::List { path } => list_directory(connection, &path).map(SftpResponse::Listing),
         SftpRequest::Mkdir { path } => {
             connection.stream.mkdir(path)?;
@@ -429,17 +424,6 @@ fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpR
             upload_directory(connection, &local, &remote, &progress, &cancel)?;
             Ok(SftpResponse::Done)
         }
-    }
-}
-
-fn canonicalize(ftp: &mut FtpStream, path: &str) -> Result<String> {
-    let original = ftp.pwd()?;
-    ftp.cwd(if path.is_empty() { "." } else { path })?;
-    let resolved = ftp.pwd();
-    let restore = ftp.cwd(&original);
-    match (resolved, restore) {
-        (Ok(path), Ok(())) => Ok(path),
-        (Err(error), _) | (_, Err(error)) => Err(error.into()),
     }
 }
 
@@ -604,16 +588,11 @@ fn download_file(
     cancel: &CancelFlag,
 ) -> Result<()> {
     let total = ftp.size(remote).unwrap_or(0) as u64;
-    let mut last_report = Instant::now();
-
-    report_transfer_progress(progress, 0, total);
+    let mut reporter = ProgressReporter::begin(progress, total);
     let transferred = copy_remote_file(ftp, remote, Path::new(local), cancel, |transferred| {
-        if last_report.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
-            report_transfer_progress(progress, transferred, total);
-            last_report = Instant::now();
-        }
+        reporter.update(transferred);
     })?;
-    report_transfer_progress(progress, transferred, total);
+    reporter.finish(transferred);
     Ok(())
 }
 
@@ -747,17 +726,11 @@ fn upload_file(
     if !metadata.is_file() {
         return Err(AppError::new("only regular files can be uploaded"));
     }
-    let total = metadata.len();
-    let mut last_report = Instant::now();
-
-    report_transfer_progress(progress, 0, total);
+    let mut reporter = ProgressReporter::begin(progress, metadata.len());
     let transferred = copy_local_file(ftp, Path::new(local), remote, cancel, |transferred| {
-        if last_report.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
-            report_transfer_progress(progress, transferred, total);
-            last_report = Instant::now();
-        }
+        reporter.update(transferred);
     })?;
-    report_transfer_progress(progress, transferred, total);
+    reporter.finish(transferred);
     Ok(())
 }
 
@@ -865,14 +838,6 @@ where
         transferred += count as u64;
         on_chunk(transferred);
     }
-}
-
-fn report_transfer_progress(
-    progress: &tauri::ipc::Channel<TransferProgress>,
-    transferred: u64,
-    total: u64,
-) {
-    let _ = progress.send(TransferProgress { transferred, total });
 }
 
 #[cfg(test)]

@@ -265,15 +265,10 @@ export function TerminalHost({
   }, [id]);
 
   useEffect(() => {
-    terminal?.setGutterMode(gutterMode);
-  }, [terminal, gutterMode]);
-
-  useEffect(() => {
-    terminal?.setFontSize(bufferFontSize);
-  }, [bufferFontSize, terminal]);
-
-  useEffect(() => {
-    terminal?.setFontFamily(
+    if (!terminal) return;
+    terminal.setGutterMode(gutterMode);
+    terminal.setFontSize(bufferFontSize);
+    terminal.setFontFamily(
       fontStack(
         "mono",
         bufferFontFamily,
@@ -281,35 +276,29 @@ export function TerminalHost({
         systemMonoFamily,
       ),
     );
-  }, [bufferFontFamily, symbolFontFamilies, systemMonoFamily, terminal]);
-
-  useEffect(() => {
-    terminal?.setScrollback(terminalScrollback);
-  }, [terminal, terminalScrollback]);
-
-  useEffect(() => {
-    terminal?.setCursor(cursorStyle, cursorBlink);
-  }, [terminal, cursorStyle, cursorBlink]);
-
-  useEffect(() => {
-    terminal?.setSuggestions(suggestionsEnabled);
-  }, [terminal, suggestionsEnabled]);
-
-  useEffect(() => {
-    terminal?.setPasteWarning(pasteWarning);
-  }, [terminal, pasteWarning]);
-
-  useEffect(() => {
-    terminal?.setCopyOnSelect(copyOnSelect);
-  }, [terminal, copyOnSelect]);
-
-  useEffect(() => {
-    terminal?.setProgramClipboard(programClipboard);
-  }, [terminal, programClipboard]);
-
-  useEffect(() => {
-    terminal?.setRightClickAction(rightClickAction);
-  }, [terminal, rightClickAction]);
+    terminal.setScrollback(terminalScrollback);
+    terminal.setCursor(cursorStyle, cursorBlink);
+    terminal.setSuggestions(suggestionsEnabled);
+    terminal.setPasteWarning(pasteWarning);
+    terminal.setCopyOnSelect(copyOnSelect);
+    terminal.setProgramClipboard(programClipboard);
+    terminal.setRightClickAction(rightClickAction);
+  }, [
+    bufferFontFamily,
+    bufferFontSize,
+    copyOnSelect,
+    cursorBlink,
+    cursorStyle,
+    gutterMode,
+    pasteWarning,
+    programClipboard,
+    rightClickAction,
+    suggestionsEnabled,
+    symbolFontFamilies,
+    systemMonoFamily,
+    terminal,
+    terminalScrollback,
+  ]);
 
   useEffect(() => {
     if (!terminal) return;

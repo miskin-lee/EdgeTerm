@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use russh::client::{
     self, AuthResult, GexParams, Handle, KeyboardInteractiveAuthResponse, Msg, Prompt,
@@ -39,7 +39,6 @@ use crate::model::{
 
 /// How long output may sit in the pump before it is flushed to the UI.
 const FLUSH_INTERVAL: Duration = Duration::from_millis(8);
-const TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 const TRANSFER_CHUNK_SIZE: usize = 1024 * 1024;
 /// How often an SFTP-only session, which has no channel to read from, checks
 /// that its transport is still alive so a dropped connection is reported.
@@ -207,7 +206,7 @@ enum HandshakeError {
     HostKeyChanged {
         known_hosts: PathBuf,
         line: usize,
-        key: PublicKey,
+        key: Box<PublicKey>,
     },
 }
 
@@ -251,7 +250,7 @@ fn verify_host_key(
         Err(russh::keys::Error::KeyChanged { line }) => Err(HandshakeError::HostKeyChanged {
             known_hosts: known_hosts.to_path_buf(),
             line: known_hosts_line_number(known_hosts, line),
-            key: key.clone(),
+            key: Box::new(key.clone()),
         }),
         // An unknown host, or a known_hosts file that is missing or cannot be
         // parsed: learn and continue.
@@ -397,8 +396,8 @@ impl Hops {
     }
 }
 
-pub enum ConnectOutcome {
-    Ready(SshConnection),
+pub enum ConnectOutcome<T> {
+    Ready(T),
     /// The handshake was refused because the host's key changed; nothing was
     /// opened. The user may accept the key and connect again.
     HostKeyChanged(HostKeyChange),
@@ -410,30 +409,11 @@ pub struct SftpConnection {
     transport: SessionTransport,
 }
 
-pub enum SftpConnectOutcome {
-    Ready(SftpConnection),
-    HostKeyChanged(HostKeyChange),
-}
-
 /// An authenticated transport together with the jump-host transports it
 /// runs over.
 struct Transport {
     handle: Handle<Client>,
     hops: Hops,
-}
-
-/// An authenticated transport, or the host-key decision that has to be made
-/// before one can be established. Shared by the shell and SFTP entry points.
-enum HandleOutcome {
-    Ready(Transport),
-    HostKeyChanged(HostKeyChange),
-}
-
-/// One hop of a connection: its transport, or the host-key decision that
-/// stopped the chain there.
-enum HopOutcome {
-    Ready(Handle<Client>),
-    HostKeyChanged(HostKeyChange),
 }
 
 /// Opens the transport and authenticates, applying the trust-on-first-use host
@@ -449,7 +429,7 @@ async fn connect_handle(
     profile: &SessionProfile,
     jumps: &[SessionProfile],
     prompter: &AuthPrompter<'_>,
-) -> Result<HandleOutcome> {
+) -> Result<ConnectOutcome<Transport>> {
     let mut hops: Vec<Handle<Client>> = Vec::with_capacity(jumps.len());
     for (index, jump) in jumps.iter().enumerate() {
         let via = index.checked_sub(1).map(|previous| Via {
@@ -457,9 +437,9 @@ async fn connect_handle(
             label: jumps[previous].address(),
         });
         match connect_hop(jump, via.as_ref(), prompter).await? {
-            HopOutcome::Ready(handle) => hops.push(handle),
-            HopOutcome::HostKeyChanged(change) => {
-                return Ok(HandleOutcome::HostKeyChanged(change));
+            ConnectOutcome::Ready(handle) => hops.push(handle),
+            ConnectOutcome::HostKeyChanged(change) => {
+                return Ok(ConnectOutcome::HostKeyChanged(change));
             }
         }
     }
@@ -468,11 +448,11 @@ async fn connect_handle(
         label: jump.address(),
     });
     match connect_hop(profile, via.as_ref(), prompter).await? {
-        HopOutcome::Ready(handle) => Ok(HandleOutcome::Ready(Transport {
+        ConnectOutcome::Ready(handle) => Ok(ConnectOutcome::Ready(Transport {
             handle,
             hops: Hops(hops),
         })),
-        HopOutcome::HostKeyChanged(change) => Ok(HandleOutcome::HostKeyChanged(change)),
+        ConnectOutcome::HostKeyChanged(change) => Ok(ConnectOutcome::HostKeyChanged(change)),
     }
 }
 
@@ -492,7 +472,7 @@ async fn connect_hop(
     profile: &SessionProfile,
     via: Option<&Via<'_>>,
     prompter: &AuthPrompter<'_>,
-) -> Result<HopOutcome> {
+) -> Result<ConnectOutcome<Handle<Client>>> {
     let host = profile
         .host
         .clone()
@@ -539,7 +519,7 @@ async fn connect_hop(
             line,
             key,
         }) => {
-            return Ok(HopOutcome::HostKeyChanged(describe_host_key_change(
+            return Ok(ConnectOutcome::HostKeyChanged(describe_host_key_change(
                 &host,
                 port,
                 &known_hosts,
@@ -564,17 +544,17 @@ async fn connect_hop(
         prompter,
     )
     .await?;
-    Ok(HopOutcome::Ready(handle))
+    Ok(ConnectOutcome::Ready(handle))
 }
 
 pub async fn connect(
     profile: &SessionProfile,
     jumps: &[SessionProfile],
     prompter: &AuthPrompter<'_>,
-) -> Result<ConnectOutcome> {
+) -> Result<ConnectOutcome<SshConnection>> {
     let Transport { handle, hops } = match connect_handle(profile, jumps, prompter).await? {
-        HandleOutcome::Ready(transport) => transport,
-        HandleOutcome::HostKeyChanged(change) => {
+        ConnectOutcome::Ready(transport) => transport,
+        ConnectOutcome::HostKeyChanged(change) => {
             return Ok(ConnectOutcome::HostKeyChanged(change));
         }
     };
@@ -620,17 +600,17 @@ pub async fn connect_sftp(
     profile: &SessionProfile,
     jumps: &[SessionProfile],
     prompter: &AuthPrompter<'_>,
-) -> Result<SftpConnectOutcome> {
+) -> Result<ConnectOutcome<SftpConnection>> {
     match connect_handle(profile, jumps, prompter).await? {
-        HandleOutcome::Ready(Transport { handle, hops }) => {
-            Ok(SftpConnectOutcome::Ready(SftpConnection {
+        ConnectOutcome::Ready(Transport { handle, hops }) => {
+            Ok(ConnectOutcome::Ready(SftpConnection {
                 transport: SessionTransport {
                     handle: Arc::new(handle),
                     hops: Some(hops),
                 },
             }))
         }
-        HandleOutcome::HostKeyChanged(change) => Ok(SftpConnectOutcome::HostKeyChanged(change)),
+        ConnectOutcome::HostKeyChanged(change) => Ok(ConnectOutcome::HostKeyChanged(change)),
     }
 }
 
@@ -687,7 +667,7 @@ async fn authenticate<H: client::Handler>(
                 .clone()
                 .filter(|p| !p.is_empty())
                 .ok_or_else(|| AppError::new("public-key auth needs a private key path"))?;
-            let path = expand_tilde(&path);
+            let path = crate::fs_local::expand_tilde(&path);
             let passphrase = profile.passphrase.as_deref().filter(|p| !p.is_empty());
             let key = russh::keys::load_secret_key(&path, passphrase)
                 .map_err(|e| AppError::new(format!("cannot load {path}: {e}")))?;
@@ -863,7 +843,7 @@ fn auth_failure(
         // factor, and the server offers no way to supply it here.
         let remaining = remaining_methods
             .iter()
-            .map(|method| <&str>::from(method))
+            .map(<&str>::from)
             .collect::<Vec<_>>()
             .join(", ");
         return AppError::new(format!(
@@ -997,10 +977,7 @@ async fn authenticate_agent<H: client::Handler>(
         let key = match &identity {
             russh::keys::agent::AgentIdentity::PublicKey { key, .. } => key.clone(),
             russh::keys::agent::AgentIdentity::Certificate { certificate, .. } => {
-                match PublicKey::try_from(certificate.public_key().clone()) {
-                    Ok(k) => k,
-                    Err(_) => continue,
-                }
+                PublicKey::from(certificate.public_key().clone())
             }
         };
         let result = handle
@@ -1311,9 +1288,6 @@ async fn ensure_sftp(
 async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Result<SftpResponse> {
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(sftp.canonicalize(".").await?)),
-        SftpRequest::Canonicalize { path } => {
-            Ok(SftpResponse::Path(sftp.canonicalize(path).await?))
-        }
         SftpRequest::List { path } => {
             let base = match sftp.canonicalize(path.clone()).await {
                 Ok(p) => p,
@@ -1416,17 +1390,12 @@ async fn download_file(
     cancel: &CancelFlag,
 ) -> Result<()> {
     let total = sftp.metadata(remote).await?.size.unwrap_or(0);
-    let mut last_report = Instant::now();
-
-    report_transfer_progress(progress, 0, total);
+    let mut reporter = ProgressReporter::begin(progress, total);
     let transferred = copy_remote_file(sftp, remote, Path::new(local), cancel, |transferred| {
-        if last_report.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
-            report_transfer_progress(progress, transferred, total);
-            last_report = Instant::now();
-        }
+        reporter.update(transferred);
     })
     .await?;
-    report_transfer_progress(progress, transferred, total);
+    reporter.finish(transferred);
     Ok(())
 }
 
@@ -1570,18 +1539,12 @@ async fn upload_file(
     if !metadata.is_file() {
         return Err(AppError::new("only regular files can be uploaded"));
     }
-    let total = metadata.len();
-    let mut last_report = Instant::now();
-
-    report_transfer_progress(progress, 0, total);
+    let mut reporter = ProgressReporter::begin(progress, metadata.len());
     let transferred = copy_local_file(sftp, Path::new(local), remote, cancel, |transferred| {
-        if last_report.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
-            report_transfer_progress(progress, transferred, total);
-            last_report = Instant::now();
-        }
+        reporter.update(transferred);
     })
     .await?;
-    report_transfer_progress(progress, transferred, total);
+    reporter.finish(transferred);
     Ok(())
 }
 
@@ -1698,23 +1661,6 @@ where
     }
 }
 
-fn report_transfer_progress(
-    progress: &tauri::ipc::Channel<TransferProgress>,
-    transferred: u64,
-    total: u64,
-) {
-    let _ = progress.send(TransferProgress { transferred, total });
-}
-
-fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest).to_string_lossy().into_owned();
-        }
-    }
-    path.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -1725,8 +1671,8 @@ mod tests {
         auth_failure, authenticate, client_config, connect, connect_sftp, copy_in_chunks,
         ensure_sftp, handshake_failure, open_shell, replace_host_key, run_sftp, saved_answer,
         verify_host_key, AuthPrompter, CancelFlag, Client, ConnectOutcome, Handle, HandshakeError,
-        Hops, Prompt, SessionTransport, SftpConnectOutcome, SftpRequest, SftpResponse,
-        LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS, SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
+        Hops, Prompt, SessionTransport, SftpRequest, SftpResponse, LEGACY_CIPHERS, LEGACY_KEX,
+        LEGACY_MACS, SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
     };
     use crate::model::{AuthKind, AuthPromptField, SessionKind, SessionProfile};
     use crate::session::auth::CannedAnswers;
@@ -1879,8 +1825,8 @@ mod tests {
             .await
             .expect("sftp through the jump host")
         {
-            SftpConnectOutcome::Ready(conn) => conn,
-            SftpConnectOutcome::HostKeyChanged(change) => panic!("{}", change.message),
+            ConnectOutcome::Ready(conn) => conn,
+            ConnectOutcome::HostKeyChanged(change) => panic!("{}", change.message),
         };
         let mut slot = None;
         let session = ensure_sftp(&sftp.transport.handle, &mut slot)
@@ -1939,8 +1885,8 @@ mod tests {
             .await
             .expect("sftp connection")
         {
-            SftpConnectOutcome::Ready(conn) => conn,
-            SftpConnectOutcome::HostKeyChanged(change) => panic!("{}", change.message),
+            ConnectOutcome::Ready(conn) => conn,
+            ConnectOutcome::HostKeyChanged(change) => panic!("{}", change.message),
         };
         let mut slot = None;
         let session = ensure_sftp(&sftp.transport.handle, &mut slot)
@@ -2014,7 +1960,7 @@ mod tests {
             } => {
                 assert_eq!(known_hosts, file.path());
                 assert_eq!(line, 3);
-                assert_eq!(presented, key(ED25519_B));
+                assert_eq!(*presented, key(ED25519_B));
             }
             other => panic!("unexpected error: {other:?}"),
         }

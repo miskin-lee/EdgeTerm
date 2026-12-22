@@ -16,6 +16,8 @@ import {
 import { tabTitle, useStore } from "../../store";
 import {
   colorForSession,
+  DEFAULT_SERIAL_BAUD_RATE,
+  defaultPort,
   type SavedCommand,
   type SessionGroup,
   type SessionKind,
@@ -51,17 +53,17 @@ function describeProfile(
   jumpHost?: SessionProfile,
 ): string {
   const via = jumpHost ? ` via ${jumpHost.name}` : "";
+  const port = profile.port ?? defaultPort(profile.kind);
   switch (profile.kind) {
     case "ssh":
-      return `${profile.username ?? ""}@${profile.host ?? ""}:${profile.port ?? 22}${via}`;
     case "sftp":
-      return `${profile.username ?? ""}@${profile.host ?? ""}:${profile.port ?? 22}${via}`;
+      return `${profile.username ?? ""}@${profile.host ?? ""}:${port}${via}`;
     case "telnet":
-      return `telnet ${profile.host ?? ""}:${profile.port ?? 23}`;
+      return `telnet ${profile.host ?? ""}:${port}`;
     case "ftp":
-      return `${profile.username || "anonymous"}@${profile.host ?? ""}:${profile.port ?? 21}`;
+      return `${profile.username || "anonymous"}@${profile.host ?? ""}:${port}`;
     case "serial":
-      return `${profile.portName ?? ""} @ ${profile.baudRate ?? 115200}`;
+      return `${profile.portName ?? ""} @ ${profile.baudRate ?? DEFAULT_SERIAL_BAUD_RATE}`;
     default:
       return profile.shell ?? "default shell";
   }

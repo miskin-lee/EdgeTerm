@@ -11,14 +11,14 @@ use crate::fonts::{self, FontFamily};
 use crate::fs_local;
 use crate::model::{
     AppData, CommandHistoryEntry, DataSummary, DirListing, LocalCopySummary, OpenSessionOutcome,
-    SavedCommand, SerialPortDesc, SessionGroup, SessionInfo, SessionKind, SessionProfile, Theme,
-    ZmodemFileInfo, APP_DATA_EXTENSION,
+    SavedCommand, SerialPortDesc, SessionGroup, SessionKind, SessionProfile, Theme, ZmodemFileInfo,
+    APP_DATA_EXTENSION,
 };
 use crate::remote_edit::RemoteEdits;
 use crate::session::auth::{AuthPrompter, AuthPrompts};
 use crate::session::recording::{self, Recorder};
-use crate::session::ssh::{ConnectOutcome, SftpConnectOutcome};
-use crate::session::transfer::Transfers;
+use crate::session::ssh::ConnectOutcome;
+use crate::session::transfer::{CancelFlag, Transfers};
 use crate::session::{
     self, SessionCommand, SessionHandle, SessionManager, SftpRequest, SftpResponse,
     TransferProgress,
@@ -328,10 +328,10 @@ pub async fn open_session(
             )
             .await?
             {
-                SftpConnectOutcome::Ready(conn) => conn,
+                ConnectOutcome::Ready(conn) => conn,
                 // Same host-key decision as a shell session on the
                 // same transport.
-                SftpConnectOutcome::HostKeyChanged(change) => {
+                ConnectOutcome::HostKeyChanged(change) => {
                     return Ok(OpenSessionOutcome::HostKeyChanged { change });
                 }
             };
@@ -380,11 +380,6 @@ pub fn close_session(state: State<'_, AppState>, id: String) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[tauri::command]
-pub fn list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
-    state.sessions.list()
 }
 
 /// Where a profile's recordings go when it names no folder of its own; the
@@ -533,21 +528,6 @@ pub async fn sftp_list(state: State<'_, AppState>, id: String, path: String) -> 
     expect_listing(state.sessions.sftp(&id, SftpRequest::List { path }).await?)
 }
 
-/// Resolves `..`, symlinks and relative paths on the remote host.
-#[tauri::command]
-pub async fn sftp_canonicalize(
-    state: State<'_, AppState>,
-    id: String,
-    path: String,
-) -> Result<String> {
-    expect_path(
-        state
-            .sessions
-            .sftp(&id, SftpRequest::Canonicalize { path })
-            .await?,
-    )
-}
-
 #[tauri::command]
 pub async fn sftp_mkdir(state: State<'_, AppState>, id: String, path: String) -> Result<()> {
     state
@@ -594,6 +574,17 @@ pub async fn sftp_rename(
     Ok(())
 }
 
+async fn run_sftp_transfer(
+    state: &AppState,
+    id: &str,
+    transfer: Option<String>,
+    make_request: impl FnOnce(CancelFlag) -> SftpRequest,
+) -> Result<()> {
+    let active = state.transfers.begin(transfer);
+    state.sessions.sftp(id, make_request(active.flag())).await?;
+    Ok(())
+}
+
 /// `transfer`, on this and the three transfers below, is the id
 /// `cancel_transfer` can name while the copy runs; without one the transfer
 /// cannot be cancelled.
@@ -606,20 +597,13 @@ pub async fn sftp_download(
     on_progress: Channel<TransferProgress>,
     transfer: Option<String>,
 ) -> Result<()> {
-    let active = state.transfers.begin(transfer);
-    state
-        .sessions
-        .sftp(
-            &id,
-            SftpRequest::Download {
-                remote,
-                local,
-                progress: on_progress,
-                cancel: active.flag(),
-            },
-        )
-        .await?;
-    Ok(())
+    run_sftp_transfer(&state, &id, transfer, |cancel| SftpRequest::Download {
+        remote,
+        local,
+        progress: on_progress,
+        cancel,
+    })
+    .await
 }
 
 #[tauri::command]
@@ -631,20 +615,15 @@ pub async fn sftp_download_directory(
     on_progress: Channel<TransferProgress>,
     transfer: Option<String>,
 ) -> Result<()> {
-    let active = state.transfers.begin(transfer);
-    state
-        .sessions
-        .sftp(
-            &id,
-            SftpRequest::DownloadDirectory {
-                remote,
-                local,
-                progress: on_progress,
-                cancel: active.flag(),
-            },
-        )
-        .await?;
-    Ok(())
+    run_sftp_transfer(&state, &id, transfer, |cancel| {
+        SftpRequest::DownloadDirectory {
+            remote,
+            local,
+            progress: on_progress,
+            cancel,
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -656,20 +635,13 @@ pub async fn sftp_upload(
     on_progress: Channel<TransferProgress>,
     transfer: Option<String>,
 ) -> Result<()> {
-    let active = state.transfers.begin(transfer);
-    state
-        .sessions
-        .sftp(
-            &id,
-            SftpRequest::Upload {
-                local,
-                remote,
-                progress: on_progress,
-                cancel: active.flag(),
-            },
-        )
-        .await?;
-    Ok(())
+    run_sftp_transfer(&state, &id, transfer, |cancel| SftpRequest::Upload {
+        local,
+        remote,
+        progress: on_progress,
+        cancel,
+    })
+    .await
 }
 
 #[tauri::command]
@@ -681,20 +653,15 @@ pub async fn sftp_upload_directory(
     on_progress: Channel<TransferProgress>,
     transfer: Option<String>,
 ) -> Result<()> {
-    let active = state.transfers.begin(transfer);
-    state
-        .sessions
-        .sftp(
-            &id,
-            SftpRequest::UploadDirectory {
-                local,
-                remote,
-                progress: on_progress,
-                cancel: active.flag(),
-            },
-        )
-        .await?;
-    Ok(())
+    run_sftp_transfer(&state, &id, transfer, |cancel| {
+        SftpRequest::UploadDirectory {
+            local,
+            remote,
+            progress: on_progress,
+            cancel,
+        }
+    })
+    .await
 }
 
 /// Stops the transfer the front end registered as `transfer`, if it is still

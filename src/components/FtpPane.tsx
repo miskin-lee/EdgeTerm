@@ -9,6 +9,14 @@ import {
 
 import * as api from "../api";
 import {
+  downloadRemoteEntry,
+  formatFileSize,
+  joinLocal,
+  joinRemote,
+  remoteParent,
+  uploadLocalEntry,
+} from "../filePaths";
+import {
   EMPTY_SELECTION,
   batchCollisions,
   batchItemName,
@@ -50,6 +58,7 @@ interface FileBrowserProps {
   selection: FileSelection;
   loading: boolean;
   error: string | null;
+  canParent?: boolean;
   actions?: ReactNode;
   onDraftChange: (value: string) => void;
   onOpenPath: (path: string) => void;
@@ -73,6 +82,7 @@ export function FtpPane({ tab, active }: Props) {
     useState<FileSelection>(EMPTY_SELECTION);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
+  const remoteRequest = useRef(0);
 
   const [localHome, setLocalHome] = useState("");
   const [localPath, setLocalPath] = useState("");
@@ -89,18 +99,21 @@ export function FtpPane({ tab, active }: Props) {
 
   const loadRemote = useCallback(
     async (target: string) => {
+      const request = ++remoteRequest.current;
       setRemoteLoading(true);
       setRemoteError(null);
       try {
         const listing = await api.sftpList(sessionId, target);
+        if (request !== remoteRequest.current) return;
         setRemotePath(listing.path);
         setRemoteDraft(listing.path);
         setRemoteEntries(listing.entries);
         setRemoteSelection(EMPTY_SELECTION);
       } catch (error) {
+        if (request !== remoteRequest.current) return;
         setRemoteError(friendlyFtpError(error));
       } finally {
-        setRemoteLoading(false);
+        if (request === remoteRequest.current) setRemoteLoading(false);
       }
     },
     [sessionId],
@@ -149,6 +162,8 @@ export function FtpPane({ tab, active }: Props) {
     };
   }, [loadLocal, loadRemote, sessionId, tab.state]);
 
+  // The Windows drive list is virtual: drives can be opened, not written next to.
+  const atDrivesRoot = localPath === api.LOCAL_DRIVES_ROOT;
   const selectedRemote = selectedEntries(remoteEntries, remoteSelection);
   const selectedLocal = selectedEntries(localEntries, localSelection);
   // Rename and delete act on exactly one entry; transfers take any number.
@@ -176,6 +191,7 @@ export function FtpPane({ tab, active }: Props) {
    */
   const transferSelection = async (direction: "upload" | "download") => {
     const upload = direction === "upload";
+    if (!upload && atDrivesRoot) return;
     const items = upload ? selectedLocal : selectedRemote;
     const destination = upload ? remotePath : localPath;
     if (items.length === 0 || !destination || transferring) return;
@@ -216,34 +232,21 @@ export function FtpPane({ tab, active }: Props) {
           status: "running",
         });
         if (upload) {
-          const target = joinRemote(destination, item.name);
-          if (item.isDir) {
-            await api.sftpUploadDirectory(
-              sessionId,
-              item.path,
-              target,
-              updateProgress,
-            );
-          } else {
-            await api.sftpUpload(sessionId, item.path, target, updateProgress);
-          }
+          await uploadLocalEntry(
+            sessionId,
+            item.path,
+            joinRemote(destination, item.name),
+            item.isDir,
+            updateProgress,
+          );
         } else {
-          const target = joinLocal(destination, item.name);
-          if (item.isDir) {
-            await api.sftpDownloadDirectory(
-              sessionId,
-              item.path,
-              target,
-              updateProgress,
-            );
-          } else {
-            await api.sftpDownload(
-              sessionId,
-              item.path,
-              target,
-              updateProgress,
-            );
-          }
+          await downloadRemoteEntry(
+            sessionId,
+            item.path,
+            joinLocal(destination, item.name),
+            item.isDir,
+            updateProgress,
+          );
         }
       }
       setTransfer((current) =>
@@ -296,11 +299,7 @@ export function FtpPane({ tab, active }: Props) {
     if (!(await confirmDelete(`Delete remote ${soleRemote.name}?`))) return;
     setRemoteError(null);
     try {
-      await api.sftpRemove(
-        sessionId,
-        soleRemote.path,
-        soleRemote.isDir,
-      );
+      await api.sftpRemove(sessionId, soleRemote.path, soleRemote.isDir);
       await loadRemote(remotePath);
     } catch (error) {
       setRemoteError(friendlyFtpError(error));
@@ -308,7 +307,7 @@ export function FtpPane({ tab, active }: Props) {
   };
 
   const createLocalFolder = async () => {
-    if (!localPath || transferring) return;
+    if (!localPath || atDrivesRoot || transferring) return;
     const name = window.prompt("New local folder name")?.trim();
     if (!name) return;
     setLocalError(null);
@@ -321,15 +320,12 @@ export function FtpPane({ tab, active }: Props) {
   };
 
   const renameLocal = async () => {
-    if (!soleLocal || transferring) return;
+    if (!soleLocal || atDrivesRoot || transferring) return;
     const name = window.prompt("Rename local item", soleLocal.name)?.trim();
     if (!name || name === soleLocal.name) return;
     setLocalError(null);
     try {
-      await api.localRename(
-        soleLocal.path,
-        joinLocal(localPath, name),
-      );
+      await api.localRename(soleLocal.path, joinLocal(localPath, name));
       await loadLocal(localPath);
     } catch (error) {
       setLocalError(String(error));
@@ -337,15 +333,12 @@ export function FtpPane({ tab, active }: Props) {
   };
 
   const removeLocal = async () => {
-    if (!soleLocal || transferring) return;
+    if (!soleLocal || atDrivesRoot || transferring) return;
     const type = soleLocal.isDir ? "empty local folder" : "local file";
     if (!(await confirmDelete(`Delete ${type} “${soleLocal.name}”?`))) return;
     setLocalError(null);
     try {
-      await api.localRemove(
-        soleLocal.path,
-        soleLocal.isDir,
-      );
+      await api.localRemove(soleLocal.path, soleLocal.isDir);
       await loadLocal(localPath);
     } catch (error) {
       setLocalError(String(error));
@@ -437,7 +430,9 @@ export function FtpPane({ tab, active }: Props) {
               <button
                 className="ftp-transfer-button"
                 onClick={() => void transferSelection("download")}
-                disabled={selectedRemote.length === 0 || transferring}
+                disabled={
+                  selectedRemote.length === 0 || atDrivesRoot || transferring
+                }
                 title={
                   selectedRemote.length > 1
                     ? `Download ${selectedRemote.length} selected ${protocolLabel} items`
@@ -458,6 +453,7 @@ export function FtpPane({ tab, active }: Props) {
               selection={localSelection}
               loading={localLoading}
               error={localError}
+              canParent={!atDrivesRoot}
               onDraftChange={setLocalDraft}
               onOpenPath={(path) => void loadLocal(path)}
               onHome={() => void loadLocal(localHome)}
@@ -474,21 +470,25 @@ export function FtpPane({ tab, active }: Props) {
                   <ToolButton
                     label="New local folder"
                     onClick={() => void createLocalFolder()}
-                    disabled={localLoading || transferring}
+                    disabled={localLoading || atDrivesRoot || transferring}
                   >
                     <Icon name="new-folder" />
                   </ToolButton>
                   <ToolButton
                     label="Rename local item"
                     onClick={() => void renameLocal()}
-                    disabled={!soleLocal || localLoading || transferring}
+                    disabled={
+                      !soleLocal || localLoading || atDrivesRoot || transferring
+                    }
                   >
                     <Icon name="edit" />
                   </ToolButton>
                   <ToolButton
                     label="Delete local item"
                     onClick={() => void removeLocal()}
-                    disabled={!soleLocal || localLoading || transferring}
+                    disabled={
+                      !soleLocal || localLoading || atDrivesRoot || transferring
+                    }
                     danger
                   >
                     <Icon name="trash" />
@@ -513,8 +513,8 @@ export function FtpPane({ tab, active }: Props) {
                     : {transfer.name}
                   </span>
                   <span>
-                    {formatBytes(transfer.transferred)}
-                    {transfer.total > 0 ? ` / ${formatBytes(transfer.total)}` : ""}
+                    {formatFileSize(transfer.transferred)}
+                    {transfer.total > 0 ? ` / ${formatFileSize(transfer.total)}` : ""}
                   </span>
                 </div>
                 <div className="ftp-transfer-progress">
@@ -550,6 +550,7 @@ function FileBrowser({
   selection,
   loading,
   error,
+  canParent = true,
   actions,
   onDraftChange,
   onOpenPath,
@@ -596,7 +597,11 @@ function FileBrowser({
           <ToolButton label="Home" onClick={onHome} disabled={loading}>
             <Icon name="home" />
           </ToolButton>
-          <ToolButton label="Parent folder" onClick={onParent} disabled={loading || !path}>
+          <ToolButton
+            label="Parent folder"
+            onClick={onParent}
+            disabled={loading || !path || !canParent}
+          >
             <Icon name="arrow-up" />
           </ToolButton>
           <ToolButton label="Refresh" onClick={onRefresh} disabled={loading}>
@@ -663,7 +668,7 @@ function FileBrowser({
                   </span>
                   <span>{entry.name}</span>
                 </span>
-                <span>{entry.isDir ? "—" : formatBytes(entry.size)}</span>
+                <span>{entry.isDir ? "—" : formatFileSize(entry.size)}</span>
                 <span>{formatDate(entry.modified)}</span>
               </div>
             );
@@ -717,30 +722,6 @@ function confirmDelete(message: string): Promise<boolean> {
     okLabel: "Delete",
     cancelLabel: "Cancel",
   });
-}
-
-function remoteParent(path: string): string {
-  if (!path || path === "/") return "/";
-  const trimmed = path.replace(/\/+$/, "");
-  const slash = trimmed.lastIndexOf("/");
-  return slash <= 0 ? "/" : trimmed.slice(0, slash);
-}
-
-function joinRemote(base: string, name: string): string {
-  return base === "/" ? `/${name}` : `${base.replace(/\/+$/, "")}/${name}`;
-}
-
-function joinLocal(base: string, name: string): string {
-  const separator = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-  return `${base.replace(/[\\/]+$/, "")}${separator}${name}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return bytes === 0 ? "0 B" : "—";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** index;
-  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
 }
 
 function formatDate(seconds: number | null): string {

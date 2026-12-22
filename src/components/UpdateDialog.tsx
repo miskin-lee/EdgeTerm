@@ -1,3 +1,4 @@
+import { formatBytes } from "../terminalTransfer";
 import type { UpdaterState } from "../updater";
 
 interface Props {
@@ -7,12 +8,6 @@ interface Props {
   onDismiss: () => void;
   onInstall: () => void;
   onCheckAgain: () => void;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 export function UpdateDialog({
