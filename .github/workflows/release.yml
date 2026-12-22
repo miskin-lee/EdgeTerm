@@ -2,6 +2,16 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Runner for macOS Apple Silicon (aarch64) build
+        required: false
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: write
@@ -159,8 +169,12 @@ jobs:
             platform: windows-2022
             bundle_args: --bundles nsis
           - name: macOS Apple Silicon
-            platform: macos-15
-            bundle_args: --bundles app,dmg
+            # Cross-compile aarch64-apple-darwin on macos-15-intel by default so
+            # releases are not blocked when GitHub's hosted macOS arm64 pool is
+            # out of capacity; native macos-15 / macos-26 remain selectable.
+            platform: ${{ inputs.macos_runner || 'macos-15-intel' }}
+            rust_target: aarch64-apple-darwin
+            bundle_args: --target aarch64-apple-darwin --bundles app,dmg
 
     steps:
       - name: Check out repository
@@ -219,11 +233,14 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target || '' }}
 
       - name: Cache Rust build artifacts
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          key: ${{ matrix.rust_target || 'host' }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -231,7 +248,15 @@ jobs:
       - name: Remove stale bundle outputs
         shell: bash
         run: |
-          node -e "require('node:fs').rmSync('src-tauri/target/release/bundle', { recursive: true, force: true })"
+          node -e "
+            const fs = require('node:fs');
+            for (const dir of [
+              'src-tauri/target/release/bundle',
+              'src-tauri/target/aarch64-apple-darwin/release/bundle',
+            ]) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          "
 
       - name: Build and upload Tauri bundles
         uses: tauri-apps/tauri-action@v1
