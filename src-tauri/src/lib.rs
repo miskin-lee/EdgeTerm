@@ -86,6 +86,19 @@ fn reveal_main_window(window: &tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
+/// Chromium / WebView2 arguments keeping the renderer process out of Windows 11
+/// Efficiency Mode (EcoQoS), working-set page-out, and 1-minute timer freeze
+/// while EdgeTerm sits in the background (issue #125). Native occlusion is left
+/// enabled so `requestAnimationFrame` still pauses while hidden, and wry's own
+/// default `--disable-features` entries are preserved in the same switch
+/// because `additional_browser_args` replaces rather than appends in wry.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) const WINDOWS_WEBVIEW_ARGS: &str = concat!(
+    "--disable-renderer-backgrounding ",
+    "--disable-background-timer-throttling ",
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling",
+);
+
 /// Where WebView2 keeps its profile in portable mode (`data/webview`), unless
 /// `WEBVIEW2_USER_DATA_FOLDER` is already set in the outer environment.
 /// Passed to `WebviewWindowBuilder::data_directory` rather than injected into
@@ -181,11 +194,14 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         builder = builder.decorations(false);
     }
     #[cfg(target_os = "windows")]
-    if let Some(dir) = portable_webview_data_dir(
-        store::portable_data_dir().as_deref(),
-        std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").as_deref(),
-    ) {
-        builder = builder.data_directory(dir);
+    {
+        builder = builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS);
+        if let Some(dir) = portable_webview_data_dir(
+            store::portable_data_dir().as_deref(),
+            std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").as_deref(),
+        ) {
+            builder = builder.data_directory(dir);
+        }
     }
     let window = builder.visible(false).build()?;
     // A maximized window keeps opening where the OS puts it; the corner is

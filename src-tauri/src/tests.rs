@@ -1805,6 +1805,36 @@ fn portable_webview_data_dir_stays_out_of_env_and_respects_user_overrides() {
 }
 
 #[test]
+fn windows_webview_args_prevent_background_throttling_and_keep_wry_defaults() {
+    let flags: Vec<&str> = crate::WINDOWS_WEBVIEW_ARGS.split_whitespace().collect();
+    assert!(flags.contains(&"--disable-renderer-backgrounding"));
+    assert!(flags.contains(&"--disable-background-timer-throttling"));
+    assert!(
+        !flags.contains(&"--disable-backgrounding-occluded-windows"),
+        "native occlusion stays enabled so hidden windows do not spin rAF at 60 fps"
+    );
+
+    // Chromium only honours one `--disable-features=` switch, and wry drops
+    // its built-in default when `additional_browser_args` is supplied.
+    let disable_features: Vec<&str> = flags
+        .iter()
+        .copied()
+        .filter_map(|flag| flag.strip_prefix("--disable-features="))
+        .collect();
+    assert_eq!(disable_features.len(), 1);
+    let features: Vec<&str> = disable_features[0].split(',').collect();
+    for required in [
+        "msWebOOUI",
+        "msPdfOOUI",
+        "msSmartScreenProtection",
+        "IntensiveWakeUpThrottling",
+    ] {
+        assert!(features.contains(&required), "missing {required}");
+    }
+    assert!(!features.contains(&"CalculateNativeWinOcclusion"));
+}
+
+#[test]
 fn terminal_sizes_default_to_80x24_and_clamp_to_pty_bounds() {
     use crate::session::{clamp_terminal_size, initial_terminal_size, DEFAULT_COLS, DEFAULT_ROWS};
 
