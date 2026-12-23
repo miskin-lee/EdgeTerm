@@ -160,8 +160,10 @@ function jumpHostChoices(
   );
 }
 
-const describeJumpHost = (p: SessionProfile) =>
-  `${p.name} — ${p.username ?? ""}@${p.host ?? ""}:${p.port ?? defaultPort(p.kind)}`;
+const describeJumpHost = (p: SessionProfile) => {
+  const user = p.username?.trim();
+  return `${p.name} — ${user ? `${user}@` : ""}${p.host ?? ""}:${p.port ?? defaultPort(p.kind)}`;
+};
 
 function validateProfile(profile: SessionProfile): string | null {
   if (profile.locale && !LOCALE_NAME.test(profile.locale)) {
@@ -295,13 +297,19 @@ export function SessionDialog({
     return {
     ...profile,
     port: fallbackPort !== undefined ? (profile.port ?? fallbackPort) : null,
+    username:
+      profile.kind === "ssh" ||
+      profile.kind === "sftp" ||
+      profile.kind === "ftp" ||
+      profile.kind === "telnet"
+        ? profile.username?.trim() || null
+        : null,
     // Telnet has no authentication method of its own: a username and
     // password are typed at the server's prompts (issue #89), and the SSH
     // form's key settings are not kept. The store drops a password saved
     // under the other protocol when the protocol is switched.
     ...(profile.kind === "telnet"
       ? {
-          username: profile.username?.trim() || null,
           auth: null,
           privateKeyPath: null,
           passphrase: null,
@@ -959,7 +967,7 @@ export function SessionDialog({
                       <input
                         {...RAW_TEXT_INPUT}
                         value={profile.username ?? ""}
-                        placeholder="user"
+                        placeholder="Ask on connect"
                         onChange={(event) =>
                           patch({ username: event.target.value })
                         }
@@ -1092,7 +1100,9 @@ export function SessionDialog({
                   <input
                     {...RAW_TEXT_INPUT}
                     value={profile.username ?? ""}
-                    placeholder={profile.kind === "sftp" ? "user" : "anonymous"}
+                    placeholder={
+                      profile.kind === "sftp" ? "Ask on connect" : "anonymous"
+                    }
                     onChange={(event) => patch({ username: event.target.value })}
                   />
                 </label>

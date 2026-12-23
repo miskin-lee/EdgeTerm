@@ -476,15 +476,12 @@ async fn connect_hop(
 ) -> Result<ConnectOutcome<Handle<Client>>> {
     let host = profile
         .host
-        .clone()
+        .as_deref()
+        .map(str::trim)
         .filter(|h| !h.is_empty())
+        .map(str::to_string)
         .ok_or_else(|| AppError::new("session is missing a host"))?;
     let port = profile.port.unwrap_or(22);
-    let username = profile
-        .username
-        .clone()
-        .filter(|u| !u.is_empty())
-        .ok_or_else(|| AppError::new("session is missing a username"))?;
 
     let config = Arc::new(client_config());
     let handler = Client {
@@ -537,15 +534,58 @@ async fn connect_hop(
         }
     };
 
-    authenticate(
-        &mut handle,
-        profile,
-        &username,
-        &format!("{host}:{port}"),
-        prompter,
-    )
-    .await?;
+    let address = format!("{host}:{port}");
+    let username = resolve_username(profile, &address, prompter).await?;
+    authenticate(&mut handle, profile, &username, &address, prompter).await?;
     Ok(ConnectOutcome::Ready(handle))
+}
+
+/// Returns the profile's username, or asks the user for one over the
+/// authentication prompt channel when the profile holds none (issue #90).
+/// Runs after the transport handshake and host-key check so an unreachable
+/// host or a changed host key stops the connection before asking for a name.
+async fn resolve_username(
+    profile: &SessionProfile,
+    address: &str,
+    prompter: &AuthPrompter<'_>,
+) -> Result<String> {
+    if let Some(username) = profile
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        return Ok(username.to_string());
+    }
+
+    let mut note = "";
+    loop {
+        let challenge = Challenge {
+            address: address.to_string(),
+            username: String::new(),
+            name: "Username Required".to_string(),
+            instructions: note.to_string(),
+            prompts: vec![AuthPromptField {
+                prompt: "Username:".to_string(),
+                echo: true,
+            }],
+        };
+        let Some(answers) = prompter.ask(challenge).await? else {
+            return Err(AppError::new(format!(
+                "authentication for {address} was cancelled"
+            )));
+        };
+        let username = answers
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !username.is_empty() {
+            return Ok(username);
+        }
+        note = "Username cannot be empty.";
+    }
 }
 
 pub async fn connect(
@@ -1732,10 +1772,10 @@ mod tests {
 
     use super::{
         auth_failure, authenticate, client_config, connect, connect_sftp, copy_in_chunks,
-        ensure_sftp, handshake_failure, open_shell, replace_host_key, run_sftp, saved_answer,
-        verify_host_key, AuthPrompter, CancelFlag, Client, ConnectOutcome, Handle, HandshakeError,
-        Hops, Prompt, SessionTransport, SftpRequest, SftpResponse, LEGACY_CIPHERS, LEGACY_KEX,
-        LEGACY_MACS, SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
+        ensure_sftp, handshake_failure, open_shell, replace_host_key, resolve_username, run_sftp,
+        saved_answer, verify_host_key, AuthPrompter, CancelFlag, Client, ConnectOutcome, Handle,
+        HandshakeError, Hops, Prompt, SessionTransport, SftpRequest, SftpResponse, LEGACY_CIPHERS,
+        LEGACY_KEX, LEGACY_MACS, SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
     };
     use crate::model::{AuthKind, AuthPromptField, SessionKind, SessionProfile};
     use crate::session::auth::CannedAnswers;
@@ -3143,6 +3183,67 @@ mod tests {
             saved_answer(&[hidden("Password: ")], &mut saved),
             None,
             "the saved password is offered once; a second refusal is the user's to answer"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_username_uses_saved_trimmed_username_without_prompting() {
+        let mut profile = crate::tests::profile(SessionKind::Ssh);
+        profile.username = Some("  ops  ".into());
+        let user = Mutex::new(CannedAnswers::default());
+
+        let username = resolve_username(&profile, "prod.example:22", &AuthPrompter::canned(&user))
+            .await
+            .expect("uses saved username");
+
+        assert_eq!(username, "ops");
+        assert!(user.lock().asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_username_prompts_when_missing_or_blank_and_retries_empty_answer() {
+        let mut profile = crate::tests::profile(SessionKind::Ssh);
+        profile.username = Some("   ".into());
+        let user = Mutex::new(CannedAnswers::new([
+            vec!["   ".to_string()],
+            vec![" alice ".to_string()],
+        ]));
+
+        let username =
+            resolve_username(&profile, "switch.example:22", &AuthPrompter::canned(&user))
+                .await
+                .expect("resolves username from prompt");
+
+        assert_eq!(username, "alice");
+        let user = user.lock();
+        assert_eq!(user.asked().len(), 2);
+        assert_eq!(user.asked()[0].address, "switch.example:22");
+        assert_eq!(user.asked()[0].username, "");
+        assert_eq!(user.asked()[0].name, "Username Required");
+        assert_eq!(user.asked()[0].instructions, "");
+        assert_eq!(
+            user.asked()[0].prompts,
+            [AuthPromptField {
+                prompt: "Username:".into(),
+                echo: true,
+            }]
+        );
+        assert_eq!(user.asked()[1].instructions, "Username cannot be empty.");
+    }
+
+    #[tokio::test]
+    async fn resolve_username_reports_cancel() {
+        let mut profile = crate::tests::profile(SessionKind::Ssh);
+        profile.username = None;
+        let user = Mutex::new(CannedAnswers::default());
+
+        let error = resolve_username(&profile, "switch.example:22", &AuthPrompter::canned(&user))
+            .await
+            .expect_err("cancelling stops login");
+
+        assert_eq!(
+            error.to_string(),
+            "authentication for switch.example:22 was cancelled"
         );
     }
 

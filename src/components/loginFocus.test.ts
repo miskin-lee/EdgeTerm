@@ -566,4 +566,154 @@ describe("terminal focus after password login and modal dialogs (#118)", () => {
 
     expect(document.activeElement).toBe(filterInput);
   });
+
+  it("prompts for username then password when connecting without a saved username (#90)", async () => {
+    let finishConnect!: (outcome: OpenSessionOutcome) => void;
+    let connectingId = "";
+    let openedProfile!: SessionProfile;
+    vi.mocked(api.openSession).mockImplementation(
+      (profile, id) =>
+        new Promise<OpenSessionOutcome>((resolve) => {
+          openedProfile = profile;
+          connectingId = id;
+          finishConnect = resolve;
+        }),
+    );
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="New session"]')!
+        .click();
+    });
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(container.querySelector(".session-dialog")).not.toBeNull(),
+      );
+    });
+    await flushUi();
+
+    const hostInput = [
+      ...container.querySelectorAll<HTMLLabelElement>(
+        ".session-dialog .session-field",
+      ),
+    ]
+      .find(
+        (label) =>
+          label.querySelector(".session-field-label")?.textContent === "Host",
+      )!
+      .querySelector("input")!;
+    const userInput = [
+      ...container.querySelectorAll<HTMLLabelElement>(
+        ".session-dialog .session-field",
+      ),
+    ]
+      .find(
+        (label) =>
+          label.querySelector(".session-field-label")?.textContent ===
+          "Username",
+      )!
+      .querySelector("input")!;
+
+    expect(userInput.placeholder).toBe("Ask on connect");
+    setInputValue(hostInput, "fresh.example");
+    setInputValue(userInput, "   ");
+
+    const connectBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".session-dialog button",
+      ),
+    ].find((btn) => btn.textContent?.trim() === "Connect")!;
+    await act(async () => {
+      connectBtn.click();
+      await vi.waitFor(() => expect(connectingId).not.toBe(""));
+    });
+    await flushUi();
+
+    expect(connectingId).not.toBe("");
+    expect(openedProfile?.username).toBeNull();
+    expect(vi.mocked(api.saveProfile)).toHaveBeenCalledWith(
+      expect.objectContaining({ host: "fresh.example", username: null }),
+    );
+
+    // Saved session tooltip omits leading "@" when no username is saved.
+    const savedTitles = [
+      ...container.querySelectorAll<HTMLElement>("[title]"),
+    ].map((el) => el.getAttribute("title"));
+    expect(savedTitles).toContain("fresh.example:22");
+    expect(savedTitles).not.toContain("@fresh.example:22");
+
+    // Round 1: Username Required (username is empty, so subtitle has no "as").
+    act(() => {
+      backendEvents.authPrompt?.({
+        id: "ask-user",
+        sessionId: connectingId,
+        address: "fresh.example:22",
+        username: "",
+        name: "Username Required",
+        instructions: "",
+        prompts: [{ prompt: "Username:", echo: true }],
+      });
+    });
+    expect(
+      container.querySelector(".auth-prompt-dialog .confirm-dialog-body > span")
+        ?.textContent,
+    ).toBe("Signing in to fresh.example:22.");
+    const usernamePromptInput = container.querySelector<HTMLInputElement>(
+      '.auth-prompt-dialog input[type="text"]',
+    )!;
+    expect(document.activeElement).toBe(usernamePromptInput);
+    setInputValue(usernamePromptInput, "alice");
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>("form.auth-prompt-dialog")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+
+    // Round 2: Password Required (now includes the typed username).
+    act(() => {
+      backendEvents.authPrompt?.({
+        id: "ask-pass",
+        sessionId: connectingId,
+        address: "fresh.example:22",
+        username: "alice",
+        name: "Password Required",
+        instructions: "",
+        prompts: [{ prompt: "Password:", echo: false }],
+      });
+    });
+    expect(
+      container.querySelector(".auth-prompt-dialog .confirm-dialog-body > span")
+        ?.textContent,
+    ).toBe("Signing in to fresh.example:22 as alice.");
+    const passwordInput = container.querySelector<HTMLInputElement>(
+      '.auth-prompt-dialog input[type="password"]',
+    )!;
+    expect(document.activeElement).toBe(passwordInput);
+    setInputValue(passwordInput, "secret");
+    await act(async () => {
+      container
+        .querySelector<HTMLFormElement>("form.auth-prompt-dialog")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+
+    await act(async () => {
+      finishConnect(connectedOutcome(connectingId, openedProfile!));
+    });
+    await flushUi();
+
+    expect(api.answerAuthPrompt).toHaveBeenNthCalledWith(1, "ask-user", [
+      "alice",
+    ]);
+    expect(api.answerAuthPrompt).toHaveBeenNthCalledWith(2, "ask-pass", [
+      "secret",
+    ]);
+    expect(container.querySelector(".auth-prompt-dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      getController(connectingId)!.term.textarea,
+    );
+  });
 });

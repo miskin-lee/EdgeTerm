@@ -56,8 +56,10 @@ function describeProfile(
   const port = profile.port ?? defaultPort(profile.kind);
   switch (profile.kind) {
     case "ssh":
-    case "sftp":
-      return `${profile.username ?? ""}@${profile.host ?? ""}:${port}${via}`;
+    case "sftp": {
+      const user = profile.username?.trim();
+      return `${user ? `${user}@` : ""}${profile.host ?? ""}:${port}${via}`;
+    }
     case "telnet":
       return `telnet ${profile.host ?? ""}:${port}`;
     case "ftp":

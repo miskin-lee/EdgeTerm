@@ -16,10 +16,10 @@ interface Props {
 /**
  * One round of questions during an SSH login: a server's keyboard-interactive
  * challenge (a password, or a second factor — a verification code, a push
- * confirmation, a menu choice), or the password a profile does not hold. The
- * connection is stopped mid-handshake while this is open, and a server may
- * ask several rounds in a row, so the dialog is rebuilt for each one. Nothing
- * typed here is saved.
+ * confirmation, a menu choice), or a username / password a profile does not
+ * hold. The connection is stopped mid-handshake while this is open, and a
+ * server may ask several rounds in a row, so the dialog is rebuilt for each
+ * one. Nothing typed here is saved.
  */
 export function AuthPromptDialog({ prompt, onDone }: Props) {
   const dialogRef = useRef<HTMLFormElement>(null);
@@ -96,8 +96,14 @@ export function AuthPromptDialog({ prompt, onDone }: Props) {
         </div>
         <div className="dialog-body confirm-dialog-body">
           <span>
-            Signing in to <strong>{prompt.address}</strong> as{" "}
-            <strong>{prompt.username}</strong>.
+            Signing in to <strong>{prompt.address}</strong>
+            {prompt.username.trim() ? (
+              <>
+                {" "}
+                as <strong>{prompt.username}</strong>
+              </>
+            ) : null}
+            .
           </span>
           {prompt.instructions.trim() && (
             <p className="auth-prompt-instructions">{prompt.instructions}</p>
