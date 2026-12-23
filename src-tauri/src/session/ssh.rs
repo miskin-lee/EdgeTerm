@@ -17,7 +17,7 @@ use russh::{
 };
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{OpenFlags, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -29,12 +29,13 @@ use super::transfer::{
     CancelFlag, ProgressReporter,
 };
 use super::{
-    emit_state, join_remote, locale, sort_entries, OutputPump, SessionCommand, SftpRequest,
-    SftpResponse, TransferProgress,
+    emit_state, join_remote, locale, remote_entry_name, sort_entries, OutputPump, SessionCommand,
+    SftpRequest, SftpResponse, TransferProgress,
 };
 use crate::error::{AppError, Result};
 use crate::model::{
-    AuthKind, AuthPromptField, DirListing, FileEntry, HostKeyChange, SessionProfile,
+    AuthKind, AuthPromptField, DirListing, FileEntry, FileProperties, HostKeyChange,
+    SessionProfile, PERMISSION_MASK,
 };
 
 /// How long output may sit in the pump before it is flushed to the UI.
@@ -1297,6 +1298,18 @@ async fn ensure_sftp(
     Ok(session)
 }
 
+fn attr_owner(meta: &FileAttributes) -> Option<String> {
+    meta.user
+        .clone()
+        .or_else(|| meta.uid.map(|uid| uid.to_string()))
+}
+
+fn attr_group(meta: &FileAttributes) -> Option<String> {
+    meta.group
+        .clone()
+        .or_else(|| meta.gid.map(|gid| gid.to_string()))
+}
+
 async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Result<SftpResponse> {
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(sftp.canonicalize(".").await?)),
@@ -1313,12 +1326,12 @@ async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Result<SftpRe
                     path: join_remote(&base, &name),
                     name,
                     is_dir: entry.file_type().is_dir(),
-                    is_symlink: meta.is_symlink(),
+                    is_symlink: meta.file_type().is_symlink(),
                     size: meta.size.unwrap_or(0),
                     modified: meta.mtime.map(|t| t as i64),
                     permissions: meta.permissions,
-                    owner: meta.user.clone(),
-                    group: meta.group.clone(),
+                    owner: attr_owner(&meta),
+                    group: attr_group(&meta),
                 });
             }
             sort_entries(&mut entries);
@@ -1326,6 +1339,44 @@ async fn run_sftp(sftp: Arc<SftpSession>, request: SftpRequest) -> Result<SftpRe
                 path: base,
                 entries,
             }))
+        }
+        SftpRequest::Stat { path } => {
+            let meta = sftp.symlink_metadata(path.clone()).await?;
+            let file_type = meta.file_type();
+            let is_symlink = file_type.is_symlink();
+            let link_target = if is_symlink {
+                sftp.read_link(path.clone()).await.ok()
+            } else {
+                None
+            };
+            Ok(SftpResponse::Properties(FileProperties {
+                name: remote_entry_name(&path),
+                path,
+                is_dir: file_type.is_dir(),
+                is_symlink,
+                size: meta.size.unwrap_or(0),
+                modified: meta.mtime.map(i64::from),
+                accessed: meta.atime.map(i64::from),
+                permissions: meta.permissions,
+                owner: attr_owner(&meta),
+                group: attr_group(&meta),
+                link_target,
+            }))
+        }
+        SftpRequest::SetPermissions { path, mode } => {
+            if mode & !PERMISSION_MASK != 0 {
+                return Err(AppError::new(format!("invalid permission mode: {mode:#o}")));
+            }
+            let current = sftp.symlink_metadata(path.clone()).await?;
+            if current.file_type().is_symlink() {
+                return Err(AppError::new(
+                    "cannot change permissions of a symbolic link",
+                ));
+            }
+            let mut attrs = FileAttributes::empty();
+            attrs.permissions = Some(mode);
+            sftp.set_metadata(path, attrs).await?;
+            Ok(SftpResponse::Done)
         }
         SftpRequest::Mkdir { path } => {
             sftp.create_dir(path).await?;
@@ -3093,5 +3144,325 @@ mod tests {
             None,
             "the saved password is offered once; a second refusal is the user's to answer"
         );
+    }
+
+    // --- SFTP metadata and chmod ---------------------------------------------
+
+    #[derive(Clone, Default)]
+    struct MemorySftpServer {
+        entries:
+            Arc<Mutex<std::collections::HashMap<String, russh_sftp::protocol::FileAttributes>>>,
+        links: Arc<Mutex<std::collections::HashMap<String, String>>>,
+        setstat_calls: Arc<Mutex<Vec<(String, russh_sftp::protocol::FileAttributes)>>>,
+        dir_read: bool,
+    }
+
+    impl russh_sftp::server::Handler for MemorySftpServer {
+        type Error = russh_sftp::protocol::StatusCode;
+
+        fn unimplemented(&self) -> Self::Error {
+            russh_sftp::protocol::StatusCode::OpUnsupported
+        }
+
+        async fn realpath(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> std::result::Result<russh_sftp::protocol::Name, Self::Error> {
+            Ok(russh_sftp::protocol::Name {
+                id,
+                files: vec![russh_sftp::protocol::File::dummy(path)],
+            })
+        }
+
+        async fn opendir(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> std::result::Result<russh_sftp::protocol::Handle, Self::Error> {
+            self.dir_read = false;
+            Ok(russh_sftp::protocol::Handle { id, handle: path })
+        }
+
+        async fn readdir(
+            &mut self,
+            id: u32,
+            handle: String,
+        ) -> std::result::Result<russh_sftp::protocol::Name, Self::Error> {
+            if self.dir_read {
+                return Err(russh_sftp::protocol::StatusCode::Eof);
+            }
+            self.dir_read = true;
+            let prefix = format!("{}/", handle.trim_end_matches('/'));
+            let files = self
+                .entries
+                .lock()
+                .iter()
+                .filter_map(|(path, attrs)| {
+                    let rest = path.strip_prefix(&prefix)?;
+                    (!rest.is_empty() && !rest.contains('/'))
+                        .then(|| russh_sftp::protocol::File::new(rest, attrs.clone()))
+                })
+                .collect();
+            Ok(russh_sftp::protocol::Name { id, files })
+        }
+
+        async fn close(
+            &mut self,
+            id: u32,
+            _handle: String,
+        ) -> std::result::Result<russh_sftp::protocol::Status, Self::Error> {
+            Ok(russh_sftp::protocol::Status {
+                id,
+                status_code: russh_sftp::protocol::StatusCode::Ok,
+                error_message: "Ok".into(),
+                language_tag: "en-US".into(),
+            })
+        }
+
+        async fn lstat(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> std::result::Result<russh_sftp::protocol::Attrs, Self::Error> {
+            let attrs = self
+                .entries
+                .lock()
+                .get(&path)
+                .cloned()
+                .ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
+            Ok(russh_sftp::protocol::Attrs { id, attrs })
+        }
+
+        async fn readlink(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> std::result::Result<russh_sftp::protocol::Name, Self::Error> {
+            let target = self
+                .links
+                .lock()
+                .get(&path)
+                .cloned()
+                .ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
+            Ok(russh_sftp::protocol::Name {
+                id,
+                files: vec![russh_sftp::protocol::File::dummy(target)],
+            })
+        }
+
+        async fn setstat(
+            &mut self,
+            id: u32,
+            path: String,
+            attrs: russh_sftp::protocol::FileAttributes,
+        ) -> std::result::Result<russh_sftp::protocol::Status, Self::Error> {
+            self.setstat_calls
+                .lock()
+                .push((path.clone(), attrs.clone()));
+            let mut entries = self.entries.lock();
+            let entry = entries
+                .get_mut(&path)
+                .ok_or(russh_sftp::protocol::StatusCode::NoSuchFile)?;
+            if let Some(perm) = attrs.permissions {
+                let file_type = entry.permissions.unwrap_or(0) & !0o7777;
+                entry.permissions = Some(file_type | (perm & 0o7777));
+            }
+            Ok(russh_sftp::protocol::Status {
+                id,
+                status_code: russh_sftp::protocol::StatusCode::Ok,
+                error_message: "Ok".into(),
+                language_tag: "en-US".into(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn sftp_list_stat_and_set_permissions_preserve_metadata_and_guard_symlinks() {
+        use russh_sftp::client::SftpSession;
+        use russh_sftp::protocol::FileAttributes;
+
+        let server = MemorySftpServer::default();
+        {
+            let mut entries = server.entries.lock();
+            entries.insert(
+                "/".into(),
+                FileAttributes {
+                    size: Some(4096),
+                    uid: Some(0),
+                    gid: Some(0),
+                    permissions: Some(0o040755),
+                    atime: Some(1_700_000_000),
+                    mtime: Some(1_700_000_100),
+                    ..Default::default()
+                },
+            );
+            entries.insert(
+                "/srv/run.sh".into(),
+                FileAttributes {
+                    size: Some(512),
+                    uid: Some(1000),
+                    gid: Some(1001),
+                    permissions: Some(0o100640),
+                    atime: Some(1_700_001_000),
+                    mtime: Some(1_700_002_000),
+                    ..Default::default()
+                },
+            );
+            entries.insert(
+                "/srv/current".into(),
+                FileAttributes {
+                    size: Some(15),
+                    uid: Some(1000),
+                    gid: Some(1001),
+                    permissions: Some(0o120777),
+                    atime: Some(1_700_003_000),
+                    mtime: Some(1_700_003_500),
+                    ..Default::default()
+                },
+            );
+            entries.insert(
+                "/srv/control.sock".into(),
+                FileAttributes {
+                    size: Some(0),
+                    uid: Some(0),
+                    gid: Some(0),
+                    permissions: Some(0o140600),
+                    atime: Some(1_700_004_000),
+                    mtime: Some(1_700_004_000),
+                    ..Default::default()
+                },
+            );
+        }
+        server
+            .links
+            .lock()
+            .insert("/srv/current".into(), "releases/2026-12".into());
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server_state = server.clone();
+        tokio::spawn(async move {
+            russh_sftp::server::run(server_io, server_state).await;
+        });
+        let session = Arc::new(SftpSession::new(client_io).await.expect("sftp init"));
+
+        let SftpResponse::Listing(listing) = run_sftp(
+            session.clone(),
+            SftpRequest::List {
+                path: "/srv".into(),
+            },
+        )
+        .await
+        .expect("list /srv") else {
+            panic!("expected listing");
+        };
+        let run_entry = listing
+            .entries
+            .iter()
+            .find(|e| e.name == "run.sh")
+            .expect("run.sh listed");
+        assert!(!run_entry.is_symlink);
+        assert_eq!(run_entry.owner.as_deref(), Some("1000"));
+        assert_eq!(run_entry.group.as_deref(), Some("1001"));
+        let link_entry = listing
+            .entries
+            .iter()
+            .find(|e| e.name == "current")
+            .expect("current listed");
+        assert!(link_entry.is_symlink);
+        let sock_entry = listing
+            .entries
+            .iter()
+            .find(|e| e.name == "control.sock")
+            .expect("socket listed");
+        assert!(!sock_entry.is_symlink);
+
+        let SftpResponse::Properties(link_props) = run_sftp(
+            session.clone(),
+            SftpRequest::Stat {
+                path: "/srv/current".into(),
+            },
+        )
+        .await
+        .expect("stat symlink") else {
+            panic!("expected properties");
+        };
+        assert_eq!(link_props.name, "current");
+        assert!(link_props.is_symlink);
+        assert_eq!(link_props.link_target.as_deref(), Some("releases/2026-12"));
+        assert_eq!(link_props.owner.as_deref(), Some("1000"));
+        assert_eq!(link_props.group.as_deref(), Some("1001"));
+
+        let SftpResponse::Properties(root_props) =
+            run_sftp(session.clone(), SftpRequest::Stat { path: "/".into() })
+                .await
+                .expect("stat /")
+        else {
+            panic!("expected root properties");
+        };
+        assert_eq!(root_props.name, "/");
+        assert!(root_props.is_dir);
+
+        let symlink_err = run_sftp(
+            session.clone(),
+            SftpRequest::SetPermissions {
+                path: "/srv/current".into(),
+                mode: 0o755,
+            },
+        )
+        .await
+        .expect_err("refuse chmod on symlink");
+        assert!(symlink_err.to_string().contains("symbolic link"));
+        assert!(
+            server.setstat_calls.lock().is_empty(),
+            "setstat must not be sent for symbolic links"
+        );
+
+        let invalid_err = run_sftp(
+            session.clone(),
+            SftpRequest::SetPermissions {
+                path: "/srv/run.sh".into(),
+                mode: 0o100755,
+            },
+        )
+        .await
+        .expect_err("refuse file-type bits");
+        assert!(invalid_err.to_string().contains("invalid permission mode"));
+
+        run_sftp(
+            session.clone(),
+            SftpRequest::SetPermissions {
+                path: "/srv/run.sh".into(),
+                mode: 0o4755,
+            },
+        )
+        .await
+        .expect("setstat 04755");
+        {
+            let calls = server.setstat_calls.lock();
+            assert_eq!(calls.len(), 1);
+            let (sent_path, sent_attrs) = &calls[0];
+            assert_eq!(sent_path, "/srv/run.sh");
+            assert_eq!(sent_attrs.permissions, Some(0o4755));
+            assert_eq!(sent_attrs.size, None);
+            assert_eq!(sent_attrs.uid, None);
+            assert_eq!(sent_attrs.gid, None);
+            assert_eq!(sent_attrs.atime, None);
+            assert_eq!(sent_attrs.mtime, None);
+        }
+
+        let SftpResponse::Properties(updated) = run_sftp(
+            session,
+            SftpRequest::Stat {
+                path: "/srv/run.sh".into(),
+            },
+        )
+        .await
+        .expect("stat updated file") else {
+            panic!("expected updated properties");
+        };
+        assert_eq!(updated.permissions, Some(0o104755));
+        assert_eq!(updated.accessed, Some(1_700_001_000));
+        assert_eq!(updated.modified, Some(1_700_002_000));
     }
 }

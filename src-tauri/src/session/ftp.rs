@@ -17,11 +17,11 @@ use super::transfer::{
     CancelFlag, ProgressReporter,
 };
 use super::{
-    emit_state, join_remote, sort_entries, SessionCommand, SftpRequest, SftpResponse,
-    TransferProgress,
+    emit_state, join_remote, remote_entry_name, sort_entries, SessionCommand, SftpRequest,
+    SftpResponse, TransferProgress,
 };
 use crate::error::{err, AppError, Result};
-use crate::model::{DirListing, FileEntry, SessionProfile};
+use crate::model::{DirListing, FileEntry, FileProperties, SessionProfile, PERMISSION_MASK};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
@@ -362,6 +362,12 @@ fn run_ftp(connection: &mut FtpConnection, request: SftpRequest) -> Result<SftpR
     match request {
         SftpRequest::Home => Ok(SftpResponse::Path(connection.home.clone())),
         SftpRequest::List { path } => list_directory(connection, &path).map(SftpResponse::Listing),
+        SftpRequest::Stat { path } => stat_entry(connection, &path).map(SftpResponse::Properties),
+        SftpRequest::SetPermissions { path, mode } => {
+            let command = site_chmod_command(&path, mode)?;
+            connection.stream.site(command)?;
+            Ok(SftpResponse::Done)
+        }
         SftpRequest::Mkdir { path } => {
             connection.stream.mkdir(path)?;
             Ok(SftpResponse::Done)
@@ -464,6 +470,65 @@ fn list_directory(connection: &mut FtpConnection, path: &str) -> Result<DirListi
     Ok(DirListing {
         path: base,
         entries,
+    })
+}
+
+fn validate_ftp_path(path: &str) -> Result<()> {
+    if path.is_empty() || path.contains(['\r', '\n', '\0']) {
+        return Err(AppError::new("invalid remote path"));
+    }
+    Ok(())
+}
+
+fn site_chmod_command(path: &str, mode: u32) -> Result<String> {
+    validate_ftp_path(path)?;
+    if mode & !PERMISSION_MASK != 0 {
+        return Err(AppError::new(format!("invalid permission mode: {mode:#o}")));
+    }
+    Ok(format!("CHMOD {mode:04o} {path}"))
+}
+
+fn stat_entry(connection: &mut FtpConnection, path: &str) -> Result<FileProperties> {
+    validate_ftp_path(path)?;
+    let is_dir = path == "/" || is_remote_directory(&mut connection.stream, path);
+    if is_dir {
+        return Ok(FileProperties {
+            name: remote_entry_name(path),
+            path: path.to_string(),
+            is_dir: true,
+            is_symlink: false,
+            size: 0,
+            modified: None,
+            accessed: None,
+            permissions: None,
+            owner: None,
+            group: None,
+            link_target: None,
+        });
+    }
+    let size = connection.stream.size(path);
+    let modified = connection
+        .stream
+        .mdtm(path)
+        .ok()
+        .map(|value| value.and_utc().timestamp());
+    let size = match (size, modified) {
+        (Ok(bytes), _) => bytes as u64,
+        (Err(_), Some(_)) => 0,
+        (Err(error), None) => return Err(error.into()),
+    };
+    Ok(FileProperties {
+        name: remote_entry_name(path),
+        path: path.to_string(),
+        is_dir: false,
+        is_symlink: false,
+        size,
+        modified,
+        accessed: None,
+        permissions: None,
+        owner: None,
+        group: None,
+        link_target: None,
     })
 }
 
@@ -986,5 +1051,16 @@ mod tests {
         assert!(!mlsd_unsupported(&FtpError::ConnectionError(
             std::io::Error::new(std::io::ErrorKind::TimedOut, "data connection timed out")
         )));
+    }
+
+    #[test]
+    fn site_chmod_command_validates_mode_and_path() {
+        assert_eq!(
+            super::site_chmod_command("/srv/app/run.sh", 0o755).unwrap(),
+            "CHMOD 0755 /srv/app/run.sh"
+        );
+        assert!(super::site_chmod_command("/srv/app/run.sh", 0o100755).is_err());
+        assert!(super::site_chmod_command("/srv/app/run.sh\r\nQUIT", 0o755).is_err());
+        assert!(super::site_chmod_command("", 0o755).is_err());
     }
 }

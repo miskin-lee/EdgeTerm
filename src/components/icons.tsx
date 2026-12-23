@@ -29,6 +29,7 @@ import home from "@vscode/codicons/src/icons/home.svg?raw";
 import info from "@vscode/codicons/src/icons/info.svg?raw";
 import linkExternal from "@vscode/codicons/src/icons/link-external.svg?raw";
 import listSelection from "@vscode/codicons/src/icons/list-selection.svg?raw";
+import lock from "@vscode/codicons/src/icons/lock.svg?raw";
 import move from "@vscode/codicons/src/icons/move.svg?raw";
 import newFile from "@vscode/codicons/src/icons/new-file.svg?raw";
 import newFolder from "@vscode/codicons/src/icons/new-folder.svg?raw";
@@ -82,6 +83,7 @@ const SVGS = {
   info,
   "link-external": linkExternal,
   "list-selection": listSelection,
+  lock,
   move,
   "new-file": newFile,
   "new-folder": newFolder,

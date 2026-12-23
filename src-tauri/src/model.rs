@@ -411,6 +411,10 @@ pub struct LocalCopySummary {
     pub skipped: u32,
 }
 
+/// Permission and special-mode bits (`setuid`, `setgid`, `sticky`, `rwx`)
+/// editable through `chmod`, excluding the `S_IFMT` file-type bits.
+pub const PERMISSION_MASK: u32 = 0o7777;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
@@ -424,6 +428,27 @@ pub struct FileEntry {
     pub permissions: Option<u32>,
     pub owner: Option<String>,
     pub group: Option<String>,
+}
+
+/// Detailed metadata for one local or remote entry, shown by the Filer's
+/// Properties dialog (issue #109).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileProperties {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+    /// Unix seconds.
+    pub accessed: Option<i64>,
+    pub permissions: Option<u32>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -5348,3 +5348,220 @@ textarea:focus {
 .about-link:hover {
   color: var(--fg);
 }
+
+/* --- file properties & chmod dialog (issue #109) -------------------------- */
+
+.file-properties-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.file-properties-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--bg-panel-alt);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.file-properties-badge img {
+  display: block;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.file-properties-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-properties-body {
+  gap: 12px;
+}
+
+.file-properties-facts {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.file-properties-facts dt {
+  color: var(--fg-dim);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.file-properties-facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.file-properties-facts dd.is-mono,
+.file-properties-facts dd .is-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-properties-path-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.file-properties-path-row > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-properties-copy {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin-top: -2px;
+}
+
+.chmod-symbolic {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-field);
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.chmod-grid {
+  display: grid;
+  grid-template-columns: 72px repeat(3, minmax(0, 1fr));
+  align-items: center;
+  row-gap: 6px;
+  column-gap: 8px;
+}
+
+.chmod-row {
+  display: contents;
+}
+
+.chmod-col-head {
+  color: var(--fg-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.chmod-role-label {
+  color: var(--fg-dim);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.chmod-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-field);
+  cursor: pointer;
+  transition:
+    border-color 80ms ease,
+    background-color 80ms ease;
+}
+
+.chmod-cell:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.chmod-cell input[type="checkbox"],
+.chmod-special-item input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.chmod-special {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chmod-special-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.chmod-special-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chmod-octal-row {
+  display: grid;
+  grid-template-columns: 72px 84px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chmod-octal-input {
+  width: 84px;
+  height: 28px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-field);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+.chmod-octal-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.chmod-octal-hint {
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chmod-octal-hint code {
+  font-family: var(--font-mono);
+}

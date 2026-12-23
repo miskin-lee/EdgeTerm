@@ -22,7 +22,9 @@ use tokio::sync::{mpsc, oneshot};
 use self::recording::Recorder;
 use self::transfer::CancelFlag;
 use crate::error::{AppError, Result};
-use crate::model::{DirListing, FileEntry, SessionInfo, SessionKind, SessionProfile};
+use crate::model::{
+    DirListing, FileEntry, FileProperties, SessionInfo, SessionKind, SessionProfile,
+};
 
 pub const EVENT_OUTPUT: &str = "session:output";
 pub const EVENT_STATE: &str = "session:state";
@@ -50,6 +52,13 @@ pub enum SftpRequest {
     Home,
     List {
         path: String,
+    },
+    Stat {
+        path: String,
+    },
+    SetPermissions {
+        path: String,
+        mode: u32,
     },
     Mkdir {
         path: String,
@@ -97,6 +106,7 @@ pub enum SftpRequest {
 #[derive(Debug)]
 pub enum SftpResponse {
     Listing(DirListing),
+    Properties(FileProperties),
     Path(String),
     Done,
 }
@@ -360,6 +370,16 @@ pub fn join_remote(base: &str, name: &str) -> String {
         format!("{base}{name}")
     } else {
         format!("{base}/{name}")
+    }
+}
+
+/// Display name of a remote POSIX path, falling back to `"/"` for the root.
+pub fn remote_entry_name(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
     }
 }
 

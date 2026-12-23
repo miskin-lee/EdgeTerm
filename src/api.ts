@@ -7,6 +7,7 @@ import type {
   AuthPrompt,
   DataSummary,
   DirListing,
+  FileProperties,
   HostKeyChange,
   OpenSessionOutcome,
   SavedCommand,
@@ -244,6 +245,12 @@ export const sftpHome = (id: string) => invoke<string>("sftp_home", { id });
 export const sftpList = (id: string, path: string) =>
   invoke<DirListing>("sftp_list", { id, path });
 
+export const sftpStat = (id: string, path: string) =>
+  invoke<FileProperties>("sftp_stat", { id, path });
+
+export const sftpSetPermissions = (id: string, path: string, mode: number) =>
+  invoke<void>("sftp_set_permissions", { id, path, mode });
+
 export const sftpMkdir = (id: string, path: string) =>
   invoke<void>("sftp_mkdir", { id, path });
 
@@ -370,6 +377,12 @@ export const LOCAL_DRIVES_ROOT = "This PC";
 
 export const localList = (path: string) =>
   invoke<DirListing>("local_list", { path });
+
+export const localStat = (path: string) =>
+  invoke<FileProperties>("local_stat", { path });
+
+export const localSetPermissions = (path: string, mode: number) =>
+  invoke<void>("local_set_permissions", { path, mode });
 
 export const localParent = (path: string) =>
   invoke<string>("local_parent", { path });

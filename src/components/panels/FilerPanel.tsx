@@ -56,16 +56,29 @@ import {
 import { IS_MAC, IS_WINDOWS } from "../../platform";
 import { chordLabel } from "../../shortcuts";
 import { tabTitle, useActiveTab, useStore } from "../../store";
+import {
+  formatOctalMode,
+  mergePermissionBits,
+} from "../../filePermissions";
 import { ContextMenu, type MenuItem } from "../ContextMenu";
 import { DeleteEntryDialog } from "../DeleteEntryDialog";
 import { FileIcon } from "../FileIcon";
+import {
+  FilePropertiesDialog,
+  type FilePropertiesTarget,
+} from "../FilePropertiesDialog";
 import { Icon } from "../icons";
-import type { FileEntry, ThemeMode } from "../../types";
+import type { FileEntry, FileProperties, ThemeMode } from "../../types";
 
 interface MenuState {
   x: number;
   y: number;
   items: MenuItem[];
+}
+
+interface PropertiesDialogState extends FilePropertiesTarget {
+  source: string;
+  remoteId: string | null;
 }
 
 /** An entry on its way out of the window; `staging` while its copy downloads. */
@@ -211,6 +224,9 @@ export function FilerPanel() {
   const toolbarMenuWasOpen = useRef<"upload" | "sort" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FileEntry | null>(null);
+  const [propertiesDialog, setPropertiesDialog] =
+    useState<PropertiesDialogState | null>(null);
+  const propertiesToken = useRef(0);
   const [openWithApps, setOpenWithApps] = useState<string[]>(loadOpenWithApps);
   const [dragOver, setDragOver] = useState<DropVerdict | null>(null);
   const [dragOut, setDragOut] = useState<DragOutState | null>(null);
@@ -964,6 +980,122 @@ export function FilerPanel() {
     navigator.clipboard.writeText(text).catch((e) => setError(String(e)));
   };
 
+  const closeProperties = useCallback(() => {
+    propertiesToken.current += 1;
+    setPropertiesDialog(null);
+  }, []);
+
+  const fetchProperties = (
+    token: number,
+    targetSource: string,
+    targetRemoteId: string | null,
+    targetPath: string,
+  ) => {
+    const request = targetRemoteId
+      ? api.sftpStat(targetRemoteId, targetPath)
+      : api.localStat(targetPath);
+    void request.then(
+      (fresh) => {
+        if (propertiesToken.current !== token) return;
+        setPropertiesDialog((current) =>
+          current &&
+          current.source === targetSource &&
+          current.properties.path === targetPath
+            ? {
+                ...current,
+                properties: fresh,
+                loading: false,
+                statError: null,
+              }
+            : current,
+        );
+      },
+      (err) => {
+        if (propertiesToken.current !== token) return;
+        setPropertiesDialog((current) =>
+          current &&
+          current.source === targetSource &&
+          current.properties.path === targetPath
+            ? {
+                ...current,
+                loading: false,
+                statError:
+                  current.properties.permissions === null ? String(err) : null,
+              }
+            : current,
+        );
+      },
+    );
+  };
+
+  const openProperties = (entry: FileEntry) => {
+    const token = ++propertiesToken.current;
+    const location = remote ? (tab ? tabTitle(tab) : "remote") : "local";
+    setPropertiesDialog({
+      source,
+      remoteId,
+      location,
+      properties: {
+        name: entry.name,
+        path: entry.path,
+        isDir: entry.isDir,
+        isSymlink: entry.isSymlink,
+        size: entry.size,
+        modified: entry.modified,
+        accessed: null,
+        permissions: entry.permissions,
+        owner: entry.owner,
+        group: entry.group,
+        linkTarget: null,
+      },
+      loading: true,
+      statError: null,
+    });
+    fetchProperties(token, source, remoteId, entry.path);
+  };
+
+  const openFolderProperties = () => {
+    if (!path || atDrivesRoot || offline) return;
+    const token = ++propertiesToken.current;
+    const location = remote ? (tab ? tabTitle(tab) : "remote") : "local";
+    setPropertiesDialog({
+      source,
+      remoteId,
+      location,
+      properties: folderPlaceholderProperties(path, Boolean(remoteId)),
+      loading: true,
+      statError: null,
+    });
+    fetchProperties(token, source, remoteId, path);
+  };
+
+  const applyPermissions = async (mode: number) => {
+    if (!propertiesDialog) return;
+    const {
+      remoteId: targetRemoteId,
+      source: targetSource,
+      properties,
+    } = propertiesDialog;
+    if (targetRemoteId) {
+      await api.sftpSetPermissions(targetRemoteId, properties.path, mode);
+    } else {
+      await api.localSetPermissions(properties.path, mode);
+    }
+    if (sourceRef.current === targetSource) {
+      setEntries((current) =>
+        current.map((item) =>
+          item.path === properties.path
+            ? {
+                ...item,
+                permissions: mergePermissionBits(item.permissions, mode),
+              }
+            : item,
+        ),
+      );
+    }
+    closeProperties();
+  };
+
   /**
    * The local path to hand to an application: the entry itself for local
    * sessions, otherwise a copy downloaded into the temp folder that the
@@ -1129,6 +1261,13 @@ export function FilerPanel() {
       disabled: busy || atDrivesRoot,
       action: () => setPendingDelete(entry),
     },
+    "separator",
+    {
+      label: "Properties…",
+      icon: "info",
+      disabled: atDrivesRoot,
+      action: () => openProperties(entry),
+    },
   ];
 
   /** Menu for the empty part of the list: actions on the current folder. */
@@ -1176,6 +1315,13 @@ export function FilerPanel() {
       icon: "refresh",
       disabled: busy,
       action: () => void load(path),
+    },
+    "separator",
+    {
+      label: "Properties…",
+      icon: "info",
+      disabled: !path || atDrivesRoot || offline,
+      action: () => openFolderProperties(),
     },
   ];
 
@@ -1524,6 +1670,15 @@ export function FilerPanel() {
           onCancel={() => setPendingDelete(null)}
         />
       )}
+      {propertiesDialog && (
+        <FilePropertiesDialog
+          key={`${propertiesDialog.source}:${propertiesDialog.properties.path}`}
+          target={propertiesDialog}
+          theme={theme}
+          onApplyPermissions={applyPermissions}
+          onClose={closeProperties}
+        />
+      )}
 
       <div className={`filer-footer${transfer ? " has-transfer" : ""}`}>
         {transfer ? (
@@ -1853,15 +2008,35 @@ function entryKindLabel(kind: FilerEntryKind): string {
   return "File";
 }
 
+function folderPlaceholderProperties(
+  folderPath: string,
+  isRemote: boolean,
+): FileProperties {
+  const name = isRemote
+    ? folderPath.replace(/\/+$/, "").split("/").pop() || "/"
+    : localFileName(folderPath) || folderPath;
+  return {
+    name,
+    path: folderPath,
+    isDir: true,
+    isSymlink: false,
+    size: 0,
+    modified: null,
+    accessed: null,
+    permissions: null,
+    owner: null,
+    group: null,
+    linkTarget: null,
+  };
+}
+
 function entryTitle(entry: FileEntry): string {
   const kind = entryKind(entry);
   const attributes = [entryKindLabel(kind)];
   const size = formatEntrySize(entry);
   if (size) attributes.push(size);
   if (entry.permissions !== null) {
-    attributes.push(
-      `Mode ${(entry.permissions & 0o7777).toString(8).padStart(4, "0")}`,
-    );
+    attributes.push(`Mode ${formatOctalMode(entry.permissions)}`);
   }
   if (entry.owner) {
     attributes.push(entry.group ? `${entry.owner}:${entry.group}` : entry.owner);

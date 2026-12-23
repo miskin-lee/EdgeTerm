@@ -225,6 +225,21 @@ export interface FileEntry {
   group: string | null;
 }
 
+/** Detailed attributes of one local or remote entry (issue #109). */
+export interface FileProperties {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number;
+  modified: number | null;
+  accessed: number | null;
+  permissions: number | null;
+  owner: string | null;
+  group: string | null;
+  linkTarget?: string | null;
+}
+
 export interface DirListing {
   path: string;
   entries: FileEntry[];

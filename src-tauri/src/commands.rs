@@ -10,9 +10,9 @@ use crate::file_promise::{self, PromisedDragEvent};
 use crate::fonts::{self, FontFamily};
 use crate::fs_local;
 use crate::model::{
-    AppData, CommandHistoryEntry, DataSummary, DirListing, LocalCopySummary, OpenSessionOutcome,
-    SavedCommand, SerialPortDesc, SessionGroup, SessionKind, SessionProfile, Theme, ZmodemFileInfo,
-    APP_DATA_EXTENSION,
+    AppData, CommandHistoryEntry, DataSummary, DirListing, FileProperties, LocalCopySummary,
+    OpenSessionOutcome, SavedCommand, SerialPortDesc, SessionGroup, SessionKind, SessionProfile,
+    Theme, ZmodemFileInfo, APP_DATA_EXTENSION,
 };
 use crate::remote_edit::RemoteEdits;
 use crate::session::auth::{AuthPrompter, AuthPrompts};
@@ -551,6 +551,29 @@ pub async fn sftp_list(state: State<'_, AppState>, id: String, path: String) -> 
 }
 
 #[tauri::command]
+pub async fn sftp_stat(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> Result<FileProperties> {
+    expect_properties(state.sessions.sftp(&id, SftpRequest::Stat { path }).await?)
+}
+
+#[tauri::command]
+pub async fn sftp_set_permissions(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    mode: u32,
+) -> Result<()> {
+    state
+        .sessions
+        .sftp(&id, SftpRequest::SetPermissions { path, mode })
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn sftp_mkdir(state: State<'_, AppState>, id: String, path: String) -> Result<()> {
     state
         .sessions
@@ -720,6 +743,18 @@ pub async fn local_list(path: String) -> Result<DirListing> {
     tokio::task::spawn_blocking(move || fs_local::list(&path))
         .await
         .map_err(|error| AppError::new(format!("local listing task failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn local_stat(path: String) -> Result<FileProperties> {
+    tokio::task::spawn_blocking(move || fs_local::stat(&path))
+        .await
+        .map_err(|error| AppError::new(format!("local stat task failed: {error}")))?
+}
+
+#[tauri::command]
+pub fn local_set_permissions(path: String, mode: u32) -> Result<()> {
+    fs_local::set_permissions(&path, mode)
 }
 
 #[tauri::command]
@@ -1123,6 +1158,13 @@ fn merge_secrets(mut saved: SessionProfile, incoming: SessionProfile) -> Session
 fn expect_listing(response: SftpResponse) -> Result<DirListing> {
     match response {
         SftpResponse::Listing(listing) => Ok(listing),
+        _ => Err(AppError::new("unexpected sftp response")),
+    }
+}
+
+fn expect_properties(response: SftpResponse) -> Result<FileProperties> {
+    match response {
+        SftpResponse::Properties(properties) => Ok(properties),
         _ => Err(AppError::new("unexpected sftp response")),
     }
 }

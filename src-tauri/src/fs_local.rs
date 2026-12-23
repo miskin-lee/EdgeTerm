@@ -6,7 +6,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 
 use crate::error::{AppError, Result};
-use crate::model::{DirListing, FileEntry, LocalCopySummary};
+use crate::model::{DirListing, FileEntry, FileProperties, LocalCopySummary, PERMISSION_MASK};
 use crate::session::sort_entries;
 use crate::session::transfer::{
     ensure_local_directory, safe_local_child, validate_local_file_target, ProgressReporter,
@@ -83,6 +83,7 @@ struct ListingAttempt {
 fn list_once(path: &Path) -> io::Result<ListingAttempt> {
     let mut entries = Vec::new();
     let mut permission_failed_entries = 0;
+    let mut ids = OwnerLookup::default();
 
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
@@ -109,7 +110,7 @@ fn list_once(path: &Path) -> io::Result<ListingAttempt> {
         // still fail during a permission transition or if the item changes
         // concurrently; keep the name visible instead of reporting an empty
         // folder by silently dropping it.
-        entries.push(file_entry(entry, file_type, metadata));
+        entries.push(file_entry(entry, file_type, metadata, &mut ids));
     }
 
     let had_permission_error = !entries.is_empty() && permission_failed_entries == entries.len();
@@ -123,12 +124,14 @@ fn file_entry(
     entry: DirEntry,
     file_type: Option<FileType>,
     metadata: Option<Metadata>,
+    ids: &mut OwnerLookup,
 ) -> FileEntry {
     file_entry_from_parts(
         entry.path(),
         entry.file_name().to_string_lossy().into_owned(),
         file_type,
         metadata,
+        ids,
     )
 }
 
@@ -137,6 +140,7 @@ fn file_entry_from_parts(
     name: String,
     file_type: Option<FileType>,
     metadata: Option<Metadata>,
+    ids: &mut OwnerLookup,
 ) -> FileEntry {
     let is_dir = metadata
         .as_ref()
@@ -147,6 +151,10 @@ fn file_entry_from_parts(
         .as_ref()
         .map(FileType::is_symlink)
         .unwrap_or(false);
+    let (owner, group) = metadata
+        .as_ref()
+        .map(|meta| ids.resolve(meta))
+        .unwrap_or((None, None));
 
     FileEntry {
         path: path.to_string_lossy().into_owned(),
@@ -156,8 +164,8 @@ fn file_entry_from_parts(
         size: metadata.as_ref().map(Metadata::len).unwrap_or(0),
         modified: metadata.as_ref().and_then(modified_secs),
         permissions: metadata.as_ref().and_then(permissions),
-        owner: None,
-        group: None,
+        owner,
+        group,
     }
 }
 
@@ -549,8 +557,96 @@ pub fn drag_staging_path(name: &str) -> Result<PathBuf> {
     safe_local_child(&dir, name)
 }
 
+/// Inspects `path` without following a final symbolic link (`lstat`), so a
+/// link's own mode and target — including a broken target — are reported as
+/// they exist on disk.
+pub fn stat(path: &str) -> Result<FileProperties> {
+    if cfg!(windows) && path == THIS_PC {
+        return Err(AppError::new("This PC has no file properties"));
+    }
+    let target = if path.is_empty() {
+        PathBuf::from(home())
+    } else {
+        PathBuf::from(expand_tilde(path))
+    };
+    let metadata = std::fs::symlink_metadata(&target)?;
+    let is_symlink = metadata.file_type().is_symlink();
+    let is_dir = metadata.is_dir();
+    let link_target = if is_symlink {
+        std::fs::read_link(&target)
+            .ok()
+            .map(|dest| dest.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    let mut ids = OwnerLookup::default();
+    let (owner, group) = ids.resolve(&metadata);
+
+    Ok(FileProperties {
+        name: entry_name(&target),
+        path: target.to_string_lossy().into_owned(),
+        is_dir,
+        is_symlink,
+        size: metadata.len(),
+        modified: modified_secs(&metadata),
+        accessed: accessed_secs(&metadata),
+        permissions: permissions(&metadata),
+        owner,
+        group,
+        link_target,
+    })
+}
+
+/// Applies POSIX permission bits (`0o0000..=0o7777`) to a local file or
+/// folder. Symbolic links are refused up front because `chmod(2)` follows the
+/// link and would silently rewrite its target's mode instead.
+pub fn set_permissions(path: &str, mode: u32) -> Result<()> {
+    if mode & !PERMISSION_MASK != 0 {
+        return Err(AppError::new(format!("invalid permission mode: {mode:#o}")));
+    }
+    if path.trim().is_empty() {
+        return Err(AppError::new("path is empty"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let target = PathBuf::from(expand_tilde(path));
+        let metadata = std::fs::symlink_metadata(&target)?;
+        if metadata.file_type().is_symlink() {
+            return Err(AppError::new(
+                "cannot change permissions of a symbolic link",
+            ));
+        }
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(AppError::new(
+            "POSIX file permissions are not supported on this platform",
+        ))
+    }
+}
+
+fn entry_name(path: &Path) -> String {
+    path.file_name()
+        .filter(|name| !name.is_empty())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
 fn modified_secs(meta: &std::fs::Metadata) -> Option<i64> {
     meta.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs() as i64)
+}
+
+fn accessed_secs(meta: &std::fs::Metadata) -> Option<i64> {
+    meta.accessed()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -568,6 +664,105 @@ fn permissions(_meta: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
+#[cfg(unix)]
+#[derive(Default)]
+struct OwnerLookup {
+    users: std::collections::HashMap<u32, String>,
+    groups: std::collections::HashMap<u32, String>,
+}
+
+#[cfg(unix)]
+impl OwnerLookup {
+    fn resolve(&mut self, meta: &std::fs::Metadata) -> (Option<String>, Option<String>) {
+        use std::os::unix::fs::MetadataExt;
+
+        let uid = meta.uid();
+        let gid = meta.gid();
+        let owner = self
+            .users
+            .entry(uid)
+            .or_insert_with(|| lookup_user_name(uid).unwrap_or_else(|| uid.to_string()))
+            .clone();
+        let group = self
+            .groups
+            .entry(gid)
+            .or_insert_with(|| lookup_group_name(gid).unwrap_or_else(|| gid.to_string()))
+            .clone();
+        (Some(owner), Some(group))
+    }
+}
+
+#[cfg(unix)]
+fn lookup_user_name(uid: u32) -> Option<String> {
+    let mut size = 1024_usize;
+    loop {
+        let mut buffer = vec![0 as libc::c_char; size];
+        let mut entry = unsafe { std::mem::zeroed::<libc::passwd>() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let code = unsafe {
+            libc::getpwuid_r(
+                uid as libc::uid_t,
+                &mut entry,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if code == 0 && !result.is_null() && !entry.pw_name.is_null() {
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) }
+                .to_string_lossy()
+                .into_owned();
+            return (!name.is_empty()).then_some(name);
+        }
+        if code == libc::ERANGE && size < 64 * 1024 {
+            size *= 2;
+            continue;
+        }
+        return None;
+    }
+}
+
+#[cfg(unix)]
+fn lookup_group_name(gid: u32) -> Option<String> {
+    let mut size = 1024_usize;
+    loop {
+        let mut buffer = vec![0 as libc::c_char; size];
+        let mut entry = unsafe { std::mem::zeroed::<libc::group>() };
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        let code = unsafe {
+            libc::getgrgid_r(
+                gid as libc::gid_t,
+                &mut entry,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if code == 0 && !result.is_null() && !entry.gr_name.is_null() {
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.gr_name) }
+                .to_string_lossy()
+                .into_owned();
+            return (!name.is_empty()).then_some(name);
+        }
+        if code == libc::ERANGE && size < 64 * 1024 {
+            size *= 2;
+            continue;
+        }
+        return None;
+    }
+}
+
+#[cfg(not(unix))]
+#[derive(Default)]
+struct OwnerLookup;
+
+#[cfg(not(unix))]
+impl OwnerLookup {
+    fn resolve(&mut self, _meta: &std::fs::Metadata) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
+}
+
 pub fn expand_tilde(path: &str) -> String {
     if path == "~" {
         return home();
@@ -583,7 +778,10 @@ pub fn expand_tilde(path: &str) -> String {
 
 #[cfg(test)]
 mod local_tests {
-    use super::{file_entry_from_parts, is_drive_root, strip_verbatim_prefix};
+    use super::{
+        file_entry_from_parts, is_drive_root, set_permissions, stat, strip_verbatim_prefix,
+        OwnerLookup,
+    };
     use std::path::PathBuf;
 
     #[test]
@@ -619,11 +817,13 @@ mod local_tests {
 
     #[test]
     fn keeps_enumerated_item_when_metadata_is_temporarily_unavailable() {
+        let mut ids = OwnerLookup::default();
         let entry = file_entry_from_parts(
             PathBuf::from("/protected/visible.txt"),
             "visible.txt".to_string(),
             None,
             None,
+            &mut ids,
         );
 
         assert_eq!(entry.name, "visible.txt");
@@ -631,5 +831,78 @@ mod local_tests {
         assert_eq!(entry.size, 0);
         assert!(entry.modified.is_none());
         assert!(entry.permissions.is_none());
+        assert!(entry.owner.is_none());
+        assert!(entry.group.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stat_and_set_permissions_handle_files_roots_and_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let dir =
+            std::env::temp_dir().join(format!("edgeterm-local-prop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let file = dir.join("deploy.sh");
+        std::fs::write(&file, b"#!/bin/sh\necho ok\n").expect("write test file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640))
+            .expect("initial mode");
+
+        let file_str = file.to_string_lossy().into_owned();
+        let props = stat(&file_str).expect("stat regular file");
+        assert_eq!(props.name, "deploy.sh");
+        assert_eq!(props.path, file_str);
+        assert!(!props.is_dir);
+        assert!(!props.is_symlink);
+        assert_eq!(props.size, 18);
+        assert_eq!(props.permissions.unwrap() & 0o7777, 0o640);
+        assert!(props.modified.is_some());
+        assert!(props.accessed.is_some());
+        assert!(props.owner.as_deref().is_some_and(|s| !s.is_empty()));
+        assert!(props.group.as_deref().is_some_and(|s| !s.is_empty()));
+        assert_eq!(props.link_target, None);
+
+        set_permissions(&file_str, 0o755).expect("chmod regular file");
+        assert_eq!(
+            stat(&file_str).unwrap().permissions.unwrap() & 0o7777,
+            0o755
+        );
+
+        let bad_mode =
+            set_permissions(&file_str, 0o10755).expect_err("reject file-type bits outside 0o7777");
+        assert!(bad_mode.to_string().contains("invalid permission mode"));
+
+        let link = dir.join("deploy-link");
+        symlink(&file, &link).expect("create symlink");
+        let link_str = link.to_string_lossy().into_owned();
+        let link_props = stat(&link_str).expect("stat symlink without following");
+        assert!(link_props.is_symlink);
+        assert!(!link_props.is_dir);
+        assert_eq!(link_props.link_target.as_deref(), Some(file_str.as_str()));
+
+        let link_err =
+            set_permissions(&link_str, 0o600).expect_err("refuse chmod on symbolic link");
+        assert!(link_err.to_string().contains("symbolic link"));
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+            0o755,
+            "target file permissions must remain untouched"
+        );
+
+        let dangling = dir.join("dangling-link");
+        symlink("missing-target.txt", &dangling).expect("create dangling symlink");
+        let dangling_props =
+            stat(&dangling.to_string_lossy()).expect("stat dangling symlink via lstat");
+        assert!(dangling_props.is_symlink);
+        assert_eq!(
+            dangling_props.link_target.as_deref(),
+            Some("missing-target.txt")
+        );
+
+        let root_props = stat("/").expect("stat root directory");
+        assert_eq!(root_props.name, "/");
+        assert!(root_props.is_dir);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
