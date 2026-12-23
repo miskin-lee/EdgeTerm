@@ -401,17 +401,24 @@ function failSession(id: string, message: string): void {
 }
 
 /**
- * Accepts the key a host now presents — replacing every known_hosts entry for
- * it — and reconnects the tab that was refused. Rejects when known_hosts could
+ * Trusts the key a host now presents — either replacing every `known_hosts`
+ * entry for `host:port` (`"replace"`, default) or keeping existing entries
+ * alongside it for a multi-node / load-balanced host (`"add"`, issue #129) —
+ * and reconnects the tab that was refused. Rejects when `known_hosts` could
  * not be updated; a failure of the reconnect itself shows on the tab.
  */
-export async function acceptHostKey(prompt: HostKeyPrompt): Promise<void> {
-  await api.acceptHostKey(prompt.change);
+export async function acceptHostKey(
+  prompt: HostKeyPrompt,
+  mode: "replace" | "add" = "replace",
+): Promise<void> {
+  const replace = mode === "replace";
+  await api.acceptHostKey(prompt.change, replace);
   const store = useStore.getState();
   store.setHostKeyPrompt(null);
   if (!store.tabs.some((tab) => tab.info.id === prompt.sessionId)) return;
+  const verb = replace ? "accepted new host key" : "added host key";
   getController(prompt.sessionId)?.writeText(
-    `\r\n[accepted new host key ${prompt.change.fingerprint}; reconnecting]\r\n`,
+    `\r\n[${verb} ${prompt.change.fingerprint}; reconnecting]\r\n`,
   );
   void connectSession(prompt.sessionId, prompt.profile);
 }

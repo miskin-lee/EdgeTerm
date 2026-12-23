@@ -4,8 +4,10 @@ import type { HostKeyPrompt } from "../store";
 
 interface Props {
   prompt: HostKeyPrompt;
-  /** Records the new key and reconnects; rejects if known_hosts can't be updated. */
+  /** Records the new key, replacing previous entries for this host, and reconnects. */
   onAccept: () => Promise<void>;
+  /** Records the new key alongside existing entries (e.g. load-balanced VIP) and reconnects. */
+  onAdd?: () => Promise<void>;
   onCancel: () => void;
 }
 
@@ -20,13 +22,14 @@ function serverKeyFile(keyType: string): string {
 /**
  * Shown when an SSH server presents a key that differs from the one recorded
  * for it. The safe answer is the default: Cancel has focus, Esc cancels, and
- * accepting takes a deliberate click.
+ * trusting the key takes a deliberate click.
  */
-export function HostKeyDialog({ prompt, onAccept, onCancel }: Props) {
+export function HostKeyDialog({ prompt, onAccept, onAdd, onCancel }: Props) {
   const { change } = prompt;
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"replace" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const busy = busyAction !== null;
 
   useEffect(() => {
     // Pull focus out of whatever was active so keystrokes reach the dialog.
@@ -38,23 +41,26 @@ export function HostKeyDialog({ prompt, onAccept, onCancel }: Props) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        if (!busy) onCancel();
       }
     };
     // Capture phase so the dialog answers before any global shortcut handler.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onCancel]);
+  }, [busy, onCancel]);
 
-  const accept = async () => {
-    setBusy(true);
+  const runAction = async (
+    kind: "replace" | "add",
+    action: () => Promise<void>,
+  ) => {
+    setBusyAction(kind);
     setError(null);
     try {
       // On success the prompt is cleared and this dialog unmounts.
-      await onAccept();
+      await action();
     } catch (e) {
       setError(String(e));
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -87,12 +93,16 @@ export function HostKeyDialog({ prompt, onAccept, onCancel }: Props) {
             </dd>
           </dl>
           <span className="confirm-dialog-hint">
-            Accept only if you expect this — the server was reinstalled, or the
-            address now belongs to a different machine. A changed key can also
-            mean the connection is being intercepted; when in doubt, cancel and
+            Continue only if you expect this — the server was reinstalled, the
+            address now belongs to another machine, or multiple servers share
+            this address behind a load balancer. A changed key can also mean
+            the connection is being intercepted; when in doubt, cancel and
             compare the fingerprint with{" "}
             <code>ssh-keygen -lf {serverKeyFile(change.keyType)}</code> on the
-            server. Accepting replaces every key recorded for this host.
+            server.{" "}
+            {onAdd
+              ? "Add Key keeps existing keys for this host; Accept New Key replaces them."
+              : "Accepting replaces every key recorded for this host."}
           </span>
           {error && <div className="dialog-error">{error}</div>}
         </div>
@@ -109,13 +119,23 @@ export function HostKeyDialog({ prompt, onAccept, onCancel }: Props) {
           >
             Cancel
           </button>
+          {onAdd && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void runAction("add", onAdd)}
+              disabled={busy}
+            >
+              {busyAction === "add" ? "Adding…" : "Add Key"}
+            </button>
+          )}
           <button
             type="button"
             className="btn is-danger"
-            onClick={() => void accept()}
+            onClick={() => void runAction("replace", onAccept)}
             disabled={busy}
           >
-            {busy ? "Accepting…" : "Accept New Key"}
+            {busyAction === "replace" ? "Accepting…" : "Accept New Key"}
           </button>
         </div>
       </div>

@@ -155,12 +155,17 @@ export const openSession = (
     ...(size ? { cols: size.cols, rows: size.rows } : {}),
   });
 
-/** Records the key from a reported change as the host's only known key. */
-export const acceptHostKey = (change: HostKeyChange) =>
+/**
+ * Records the key from a reported change in `~/.ssh/known_hosts`. When
+ * `replace` is true (default), existing entries for `host:port` are removed
+ * first; when false, they are kept alongside the new key (#129).
+ */
+export const acceptHostKey = (change: HostKeyChange, replace = true) =>
   invoke<void>("accept_host_key", {
     host: change.host,
     port: change.port,
     publicKey: change.publicKey,
+    replace,
   });
 
 /**

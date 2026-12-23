@@ -1,17 +1,17 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::fs::OpenOptions;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use ring::hmac;
 use russh::client::{
     self, AuthResult, GexParams, Handle, KeyboardInteractiveAuthResponse, Msg, Prompt,
 };
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::known_hosts::{
-    check_known_hosts_path, known_host_keys_path, learn_known_hosts_path,
-};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey};
+use russh::keys::{parse_public_key_base64, Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::{
     cipher, kex, mac, AlgorithmKind, Channel, ChannelMsg, MethodKind, MethodSet, Preferred,
 };
@@ -203,11 +203,18 @@ struct Client {
 enum HandshakeError {
     Ssh(russh::Error),
     /// `known_hosts` line `line` records a different key of the same
-    /// algorithm for this host, so the connection was refused.
+    /// algorithm for this host (and no matching line records the presented
+    /// key), so the connection was refused.
     HostKeyChanged {
         known_hosts: PathBuf,
         line: usize,
         key: Box<PublicKey>,
+    },
+    /// `known_hosts` line `line` explicitly revokes the presented key
+    /// (`@revoked`), so the connection must be refused outright.
+    HostKeyRevoked {
+        known_hosts: PathBuf,
+        line: usize,
     },
 }
 
@@ -239,6 +246,272 @@ fn known_hosts_file() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
 }
 
+/// Canonical host token OpenSSH stores and matches in `known_hosts`:
+/// `host` on port 22, `[host]:port` on any other port.
+fn known_host_token(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if port == 22 {
+        bare.to_string()
+    } else {
+        format!("[{bare}]:{port}")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KnownHostsMarker {
+    Revoked,
+    CertAuthority,
+}
+
+struct ParsedKnownHost<'a> {
+    marker: Option<KnownHostsMarker>,
+    hosts_field: &'a str,
+    rest_after_hosts: &'a str,
+    key: PublicKey,
+}
+
+fn split_ws_once(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start_matches([' ', '\t']);
+    if s.is_empty() {
+        return None;
+    }
+    match s.find([' ', '\t']) {
+        Some(pos) => Some((&s[..pos], s[pos..].trim_start_matches([' ', '\t']))),
+        None => Some((s, "")),
+    }
+}
+
+/// Parses one `known_hosts` line per `sshd(8)`: optional `@marker`, host
+/// pattern list (or `|1|salt|hash`), key type, base64 key, and optional
+/// comment. Blank lines, `#` comments, unknown markers, and legacy/unsupported
+/// key types (such as SSHv1 numeric RSA or `ssh-dss`) yield `None` so one
+/// unrelated line never aborts scanning the rest of the file.
+fn parse_known_host_line(raw_line: &str) -> Option<ParsedKnownHost<'_>> {
+    let line = raw_line
+        .trim_end_matches(['\r', '\n'])
+        .trim_matches([' ', '\t']);
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (marker, after_marker) = if line.starts_with('@') {
+        let (raw_marker, rest) = split_ws_once(line)?;
+        let marker = match raw_marker {
+            "@revoked" => KnownHostsMarker::Revoked,
+            "@cert-authority" => KnownHostsMarker::CertAuthority,
+            _ => return None,
+        };
+        (Some(marker), rest)
+    } else {
+        (None, line)
+    };
+    let (hosts_field, rest_after_hosts) = split_ws_once(after_marker)?;
+    let (key_type, after_type) = split_ws_once(rest_after_hosts)?;
+    let (key_base64, _) = split_ws_once(after_type)?;
+    let key = parse_public_key_base64(key_base64).ok()?;
+    if key.algorithm().as_str() != key_type {
+        return None;
+    }
+    Some(ParsedKnownHost {
+        marker,
+        hosts_field,
+        rest_after_hosts,
+        key,
+    })
+}
+
+/// Iterative glob match supporting `*` and `?` over already case-folded chars.
+fn glob_chars(pattern: &[char], text: &[char]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star_p = None;
+    let mut star_t = 0;
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star_p = Some(p);
+            p += 1;
+            star_t = t;
+        } else if let Some(sp) = star_p {
+            p = sp + 1;
+            star_t += 1;
+            t = star_t;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+/// Matches `host_token` against an OpenSSH `known_hosts` host field: either a
+/// single `|1|salt|hash` HMAC-SHA1 entry or a comma-separated pattern list
+/// supporting `*`, `?`, and `!` negations (case-insensitive).
+fn known_host_matches(host_token: &str, hosts_field: &str) -> bool {
+    if let Some(rest) = hosts_field.strip_prefix("|1|") {
+        let Some((salt_b64, hash_b64)) = rest.split_once('|') else {
+            return false;
+        };
+        if hash_b64.contains(['|', ',']) {
+            return false;
+        }
+        let (Ok(salt), Ok(expected)) = (B64.decode(salt_b64), B64.decode(hash_b64)) else {
+            return false;
+        };
+        let mac_key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &salt);
+        let lower = host_token.to_lowercase();
+        return hmac::verify(&mac_key, lower.as_bytes(), &expected).is_ok()
+            || (lower != host_token
+                && hmac::verify(&mac_key, host_token.as_bytes(), &expected).is_ok());
+    }
+
+    let target: Vec<char> = host_token.to_lowercase().chars().collect();
+    let mut matched = false;
+    for raw_pattern in hosts_field.split(',') {
+        if raw_pattern.is_empty() {
+            continue;
+        }
+        if let Some(negated) = raw_pattern.strip_prefix('!') {
+            if negated.starts_with("|1|") {
+                continue;
+            }
+            let pat: Vec<char> = negated.to_lowercase().chars().collect();
+            if glob_chars(&pat, &target) {
+                return false;
+            }
+        } else {
+            let pat: Vec<char> = raw_pattern.to_lowercase().chars().collect();
+            if glob_chars(&pat, &target) {
+                matched = true;
+            }
+        }
+    }
+    matched
+}
+
+fn same_host_key_family(a: &Algorithm, b: &Algorithm) -> bool {
+    a == b || (a.clone().is_rsa() && b.clone().is_rsa())
+}
+
+enum KnownHostsVerdict {
+    Matched,
+    Unknown,
+    Changed { line: usize },
+    Revoked { line: usize },
+}
+
+/// Evaluates `key` against all entries in `content` using OpenSSH semantics
+/// (issue #129): `@revoked` always wins, otherwise any matching host entry
+/// whose key data equals `key` satisfies verification even when earlier or
+/// later lines record other keys of the same algorithm (e.g. multiple backend
+/// nodes behind a load-balanced VIP).
+fn check_known_hosts_content(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    content: &str,
+) -> KnownHostsVerdict {
+    let token = known_host_token(host, port);
+    let mut matched = false;
+    let mut first_conflict = None;
+
+    for (index, raw_line) in content.lines().enumerate() {
+        let Some(entry) = parse_known_host_line(raw_line) else {
+            continue;
+        };
+        let line = index + 1;
+        match entry.marker {
+            Some(KnownHostsMarker::Revoked) => {
+                if known_host_matches(&token, entry.hosts_field)
+                    && entry.key.key_data() == key.key_data()
+                {
+                    return KnownHostsVerdict::Revoked { line };
+                }
+            }
+            Some(KnownHostsMarker::CertAuthority) => continue,
+            None => {
+                if !known_host_matches(&token, entry.hosts_field) {
+                    continue;
+                }
+                if entry.key.key_data() == key.key_data() {
+                    matched = true;
+                } else if same_host_key_family(&entry.key.algorithm(), &key.algorithm()) {
+                    first_conflict.get_or_insert(line);
+                }
+            }
+        }
+    }
+
+    if matched {
+        KnownHostsVerdict::Matched
+    } else if let Some(line) = first_conflict {
+        KnownHostsVerdict::Changed { line }
+    } else {
+        KnownHostsVerdict::Unknown
+    }
+}
+
+/// Appends `{host_token} {alg} {base64}\n` to `known_hosts`, creating parent
+/// directories if needed and avoiding a leading blank line on a new file.
+fn record_host_key(host: &str, port: u16, key: &PublicKey, known_hosts: &Path) -> Result<()> {
+    if let Some(parent) = known_hosts.parent() {
+        if !parent.exists() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| AppError::new(format!("cannot create {}: {e}", parent.display())))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(known_hosts)
+        .map_err(|e| AppError::new(format!("cannot update {}: {e}", known_hosts.display())))?;
+
+    let len = file
+        .metadata()
+        .map_err(|e| AppError::new(format!("cannot stat {}: {e}", known_hosts.display())))?
+        .len();
+    let mut needs_newline = false;
+    if len > 0 {
+        let mut last = [0_u8; 1];
+        file.seek(SeekFrom::End(-1))
+            .and_then(|_| file.read_exact(&mut last))
+            .map_err(|e| AppError::new(format!("cannot read {}: {e}", known_hosts.display())))?;
+        needs_newline = last[0] != b'\n';
+        file.seek(SeekFrom::End(0))
+            .map_err(|e| AppError::new(format!("cannot seek {}: {e}", known_hosts.display())))?;
+    }
+
+    let clean = PublicKey::from(key.key_data().clone());
+    let encoded = clean
+        .to_openssh()
+        .map_err(|e| AppError::new(format!("cannot encode host key: {e}")))?;
+    let token = known_host_token(host, port);
+    if needs_newline {
+        file.write_all(b"\n")
+            .map_err(|e| AppError::new(format!("cannot update {}: {e}", known_hosts.display())))?;
+    }
+    writeln!(file, "{token} {encoded}")
+        .and_then(|()| file.flush())
+        .map_err(|e| AppError::new(format!("cannot update {}: {e}", known_hosts.display())))
+}
+
 /// Apply the accept-new policy against the entries in `known_hosts`.
 fn verify_host_key(
     host: &str,
@@ -246,76 +519,139 @@ fn verify_host_key(
     key: &PublicKey,
     known_hosts: &Path,
 ) -> std::result::Result<(), HandshakeError> {
-    match check_known_hosts_path(host, port, key, known_hosts) {
-        Ok(true) => Ok(()),
-        Err(russh::keys::Error::KeyChanged { line }) => Err(HandshakeError::HostKeyChanged {
+    let verdict = match std::fs::read(known_hosts) {
+        Ok(bytes) => check_known_hosts_content(host, port, key, &String::from_utf8_lossy(&bytes)),
+        Err(_) => KnownHostsVerdict::Unknown,
+    };
+    match verdict {
+        KnownHostsVerdict::Matched => Ok(()),
+        KnownHostsVerdict::Changed { line } => Err(HandshakeError::HostKeyChanged {
             known_hosts: known_hosts.to_path_buf(),
-            line: known_hosts_line_number(known_hosts, line),
+            line,
             key: Box::new(key.clone()),
         }),
-        // An unknown host, or a known_hosts file that is missing or cannot be
-        // parsed: learn and continue.
-        Ok(false) | Err(_) => {
-            let _ = learn_known_hosts_path(host, port, key, known_hosts);
+        KnownHostsVerdict::Revoked { line } => Err(HandshakeError::HostKeyRevoked {
+            known_hosts: known_hosts.to_path_buf(),
+            line,
+        }),
+        KnownHostsVerdict::Unknown => {
+            let _ = record_host_key(host, port, key, known_hosts);
             Ok(())
         }
     }
 }
 
-/// russh numbers the line in `KeyChanged` without counting `#` comment lines,
-/// so map its index back to the real line number in the file.
-fn known_hosts_line_number(known_hosts: &Path, russh_line: usize) -> usize {
-    let Ok(content) = std::fs::read_to_string(known_hosts) else {
-        return russh_line;
-    };
-    content
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| !line.starts_with('#'))
-        .nth(russh_line.saturating_sub(1))
-        .map(|(index, _)| index + 1)
-        .unwrap_or(russh_line)
+/// Record `key` alongside any keys `known_hosts` already holds for `host:port`
+/// (for example, another backend node behind a load-balanced VIP).
+fn add_host_key(host: &str, port: u16, key: &PublicKey, known_hosts: &Path) -> Result<()> {
+    if let Ok(bytes) = std::fs::read(known_hosts) {
+        match check_known_hosts_content(host, port, key, &String::from_utf8_lossy(&bytes)) {
+            KnownHostsVerdict::Revoked { line } => {
+                return Err(AppError::new(format!(
+                    "host key for {host}:{port} is marked @revoked in {} line {line}",
+                    known_hosts.display()
+                )));
+            }
+            KnownHostsVerdict::Matched => return Ok(()),
+            KnownHostsVerdict::Changed { .. } | KnownHostsVerdict::Unknown => {}
+        }
+    }
+    record_host_key(host, port, key, known_hosts)
 }
 
-/// Record `key` as the only key for `host:port`, dropping every entry the
-/// file held for it. Accepting a changed key means the user decided the
-/// address now belongs to a different server, so its other recorded keys are
-/// stale too: this is `ssh-keygen -R` followed by a fresh first contact.
+/// Record `key` as the only key for `host:port`, dropping every plain entry
+/// the file held for it while preserving comments, `@cert-authority` /
+/// `@revoked` lines, and other hosts sharing a comma-separated or wildcard
+/// line. Accepting a changed key as a replacement is `ssh-keygen -R` followed
+/// by a fresh first contact.
 fn replace_host_key(host: &str, port: u16, key: &PublicKey, known_hosts: &Path) -> Result<()> {
-    let stale: HashSet<usize> = known_host_keys_path(host, port, known_hosts)
-        .map_err(|e| AppError::new(format!("cannot read {}: {e}", known_hosts.display())))?
-        .into_iter()
-        .map(|(line, _)| line)
-        .collect();
-    if !stale.is_empty() {
-        let content = std::fs::read_to_string(known_hosts)?;
-        // Walk the file the way russh numbers it: comment lines do not count.
-        let mut index = 0;
-        let mut kept = String::with_capacity(content.len());
-        for line in content.split_inclusive('\n') {
-            if !line.starts_with('#') {
-                index += 1;
-                if stale.contains(&index) {
+    let token = known_host_token(host, port);
+    match std::fs::read(known_hosts) {
+        Ok(bytes) => {
+            let content = String::from_utf8_lossy(&bytes);
+            if let KnownHostsVerdict::Revoked { line } =
+                check_known_hosts_content(host, port, key, &content)
+            {
+                return Err(AppError::new(format!(
+                    "host key for {host}:{port} is marked @revoked in {} line {line}",
+                    known_hosts.display()
+                )));
+            }
+            let mut changed = false;
+            let mut kept = String::with_capacity(content.len());
+            for raw_line in content.split_inclusive('\n') {
+                let (body, ending) = if let Some(b) = raw_line.strip_suffix("\r\n") {
+                    (b, "\r\n")
+                } else if let Some(b) = raw_line.strip_suffix('\n') {
+                    (b, "\n")
+                } else {
+                    (raw_line, "")
+                };
+                let Some(entry) = parse_known_host_line(body) else {
+                    kept.push_str(raw_line);
+                    continue;
+                };
+                if entry.marker.is_some() || !known_host_matches(&token, entry.hosts_field) {
+                    kept.push_str(raw_line);
                     continue;
                 }
+                changed = true;
+                if entry.hosts_field.starts_with("|1|") {
+                    continue;
+                }
+                let kept_patterns: Vec<&str> = entry
+                    .hosts_field
+                    .split(',')
+                    .filter(|p| !p.is_empty())
+                    .filter(|p| {
+                        p.starts_with('!')
+                            || p.contains(['*', '?'])
+                            || !known_host_matches(&token, p)
+                    })
+                    .collect();
+                if !kept_patterns.iter().any(|p| !p.starts_with('!')) {
+                    continue;
+                }
+                let mut new_hosts = kept_patterns.join(",");
+                if known_host_matches(&token, &new_hosts) {
+                    new_hosts.push_str(&format!(",!{}", token.to_lowercase()));
+                }
+                kept.push_str(&format!(
+                    "{new_hosts} {}{ending}",
+                    entry.rest_after_hosts.trim_end_matches([' ', '\t'])
+                ));
             }
-            kept.push_str(line);
+            if changed {
+                std::fs::write(known_hosts, kept).map_err(|e| {
+                    AppError::new(format!("cannot update {}: {e}", known_hosts.display()))
+                })?;
+            }
         }
-        std::fs::write(known_hosts, kept)?;
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(AppError::new(format!(
+                "cannot read {}: {e}",
+                known_hosts.display()
+            )));
+        }
     }
-    learn_known_hosts_path(host, port, key, known_hosts)
-        .map_err(|e| AppError::new(format!("cannot update {}: {e}", known_hosts.display())))
+    record_host_key(host, port, key, known_hosts)
 }
 
 /// Accept the key a host presented after it was refused as changed:
 /// `public_key` is the OpenSSH public key line from the reported
-/// `HostKeyChange`, and it replaces the host's `known_hosts` entries.
-pub fn accept_host_key(host: &str, port: u16, public_key: &str) -> Result<()> {
+/// `HostKeyChange`. When `replace` is true, existing entries for `host:port`
+/// are removed first; when false, they are kept alongside the new key.
+pub fn accept_host_key(host: &str, port: u16, public_key: &str, replace: bool) -> Result<()> {
     let key = PublicKey::from_openssh(public_key)
         .map_err(|e| AppError::new(format!("invalid host key: {e}")))?;
     let known_hosts = known_hosts_file()
         .ok_or_else(|| AppError::new("cannot locate ~/.ssh/known_hosts: no home directory"))?;
-    replace_host_key(host, port, &key, &known_hosts)
+    if replace {
+        replace_host_key(host, port, &key, &known_hosts)
+    } else {
+        add_host_key(host, port, &key, &known_hosts)
+    }
 }
 
 /// Describe a refused host key for the frontend, which shows it to the user
@@ -524,6 +860,12 @@ async fn connect_hop(
                 line,
                 &key,
             )?));
+        }
+        Err(HandshakeError::HostKeyRevoked { known_hosts, line }) => {
+            return Err(AppError::new(format!(
+                "host key for {host}:{port} is marked @revoked in {} line {line}",
+                known_hosts.display()
+            )));
         }
         Err(HandshakeError::Ssh(e)) => {
             let reason = handshake_failure(&e);
@@ -1768,14 +2110,19 @@ where
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use ring::hmac;
+    use russh::keys::ssh_key::public::{KeyData, RsaPublicKey};
+    use russh::keys::ssh_key::Mpint;
     use russh::keys::PublicKey;
 
     use super::{
-        auth_failure, authenticate, client_config, connect, connect_sftp, copy_in_chunks,
-        ensure_sftp, handshake_failure, open_shell, replace_host_key, resolve_username, run_sftp,
-        saved_answer, verify_host_key, AuthPrompter, CancelFlag, Client, ConnectOutcome, Handle,
-        HandshakeError, Hops, Prompt, SessionTransport, SftpRequest, SftpResponse, LEGACY_CIPHERS,
-        LEGACY_KEX, LEGACY_MACS, SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
+        add_host_key, auth_failure, authenticate, client_config, connect, connect_sftp,
+        copy_in_chunks, ensure_sftp, handshake_failure, known_host_token, open_shell,
+        replace_host_key, resolve_username, run_sftp, saved_answer, verify_host_key, AuthPrompter,
+        CancelFlag, Client, ConnectOutcome, Handle, HandshakeError, Hops, Prompt, SessionTransport,
+        SftpRequest, SftpResponse, LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS,
+        SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
     };
     use crate::model::{AuthKind, AuthPromptField, SessionKind, SessionProfile};
     use crate::session::auth::CannedAnswers;
@@ -2118,6 +2465,197 @@ mod tests {
         // The same host on the default port is a different entry, not a change.
         verify_host_key(HOST, 22, &key(ED25519_B), file.path()).expect("other port is unrelated");
         assert_eq!(file.entries().len(), 2);
+    }
+
+    fn rsa_test_key(bits: usize, fill: u8) -> PublicKey {
+        assert_eq!(bits % 8, 0);
+        let mut modulus = vec![fill; bits / 8];
+        modulus[0] |= 0x80;
+        if let Some(last) = modulus.last_mut() {
+            *last |= 0x01;
+        }
+        let rsa = RsaPublicKey::new(
+            Mpint::from_positive_bytes(&[0x01, 0x00, 0x01]),
+            Mpint::from_positive_bytes(&modulus),
+        )
+        .expect("valid test RSA public key");
+        PublicKey::from(KeyData::Rsa(rsa))
+    }
+
+    fn hashed_host_field(host: &str, port: u16, salt_byte: u8) -> String {
+        let token = known_host_token(host, port).to_lowercase();
+        let salt = [salt_byte; 20];
+        let mac_key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &salt);
+        let tag = hmac::sign(&mac_key, token.as_bytes());
+        format!("|1|{}|{}", B64.encode(salt), B64.encode(tag.as_ref()))
+    }
+
+    /// Issue #129: a load-balanced VIP whose backend nodes hold different
+    /// same-algorithm keys (e.g. 2048-bit RSA on line 6 and 3072-bit RSA on
+    /// line 7) passes as soon as any matching entry equals the presented key,
+    /// and reports the first conflicting line when none matches.
+    #[test]
+    fn multiple_same_algorithm_keys_for_one_host_match_any_entry() {
+        let file = KnownHosts::new();
+        let rsa_2048 = rsa_test_key(2048, 0x35);
+        let rsa_3072 = rsa_test_key(3072, 0x6b);
+        let rsa_4096 = rsa_test_key(4096, 0x9d);
+        let rsa_2048_str = rsa_2048.to_openssh().expect("openssh 2048");
+        let rsa_3072_str = rsa_3072.to_openssh().expect("openssh 3072");
+
+        let before = format!(
+            "# cluster known_hosts\n\
+             bastion.example {ED25519_A}\n\
+             \n\
+             db.example {ECDSA_A}\n\
+             # vip.example backends\n\
+             vip.example {rsa_2048_str} node-a\n\
+             vip.example {rsa_3072_str} node-b\n"
+        );
+        file.write(&before);
+
+        verify_host_key("vip.example", 22, &rsa_2048, file.path())
+            .expect("line 6 matches even though line 7 holds another RSA key");
+        verify_host_key("vip.example", 22, &rsa_3072, file.path())
+            .expect("line 7 matches even though line 6 failed first");
+        assert_eq!(file.read(), before, "matching keys do not rewrite the file");
+
+        let err = verify_host_key("vip.example", 22, &rsa_4096, file.path())
+            .expect_err("a third unrecorded RSA key is refused");
+        match err {
+            HandshakeError::HostKeyChanged { line, key: k, .. } => {
+                assert_eq!(line, 6, "reports the first conflicting line");
+                assert_eq!(k.key_data(), rsa_4096.key_data());
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hashed_known_hosts_entries_match_multiple_keys_and_replace_cleanly() {
+        let file = KnownHosts::new();
+        let ed_c = PublicKey::from(test_key(9).public_key().key_data().clone());
+        let h1 = hashed_host_field("VIP.Example", 2222, 0x11);
+        let h2 = hashed_host_field("vip.example", 2222, 0x22);
+        let other = hashed_host_field("other.example", 22, 0x33);
+        file.write(&format!(
+            "{other} {ECDSA_A}\n{h1} {ED25519_A}\n{h2} {ED25519_B}\n"
+        ));
+
+        verify_host_key("vip.example", 2222, &key(ED25519_A), file.path())
+            .expect("first hashed entry matches");
+        verify_host_key("VIP.EXAMPLE", 2222, &key(ED25519_B), file.path())
+            .expect("second hashed entry matches case-insensitively");
+
+        match verify_host_key("vip.example", 2222, &ed_c, file.path()) {
+            Err(HandshakeError::HostKeyChanged { line, .. }) => assert_eq!(line, 2),
+            other => panic!("unexpected result: {other:?}"),
+        }
+
+        replace_host_key("vip.example", 2222, &ed_c, file.path()).expect("replace hashed");
+        let ed_c_str = ed_c.to_openssh().expect("encode ed_c");
+        assert_eq!(
+            file.entries(),
+            [
+                format!("{other} {ECDSA_A}"),
+                format!("[vip.example]:2222 {ed_c_str}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn patterns_wildcards_negations_comments_tabs_and_markers_follow_openssh() {
+        let file = KnownHosts::new();
+        // Includes leading whitespace comment, legacy SSHv1 numeric RSA line,
+        // unsupported ssh-dss line, @cert-authority line, tab-separated fields
+        // with trailing key comment, and wildcard + negated pattern.
+        file.write(&format!(
+            "  # indented comment\n\
+             {HOST} 1024 65537 12345678901234567890 legacy-rsa1\n\
+             {HOST} ssh-dss AAAAB3NzaC1kc3MAAACBAOg= legacy-dsa\n\
+             @cert-authority *.corp.example {ED25519_B}\n\
+             alias.corp.example,{HOST}\t\t{ED25519_A}   ops@bastion\n\
+             *.corp.example,!excluded.corp.example {ECDSA_A}\n"
+        ));
+
+        verify_host_key(HOST, 22, &key(ED25519_A), file.path())
+            .expect("wire key without comment matches entry with comment and tabs");
+        verify_host_key("WEB-1.CORP.EXAMPLE", 22, &key(ECDSA_A), file.path())
+            .expect("wildcard matches case-insensitively while @cert-authority is ignored");
+
+        // Negated host is excluded from the wildcard, so first contact learns it.
+        verify_host_key("excluded.corp.example", 22, &key(ED25519_A), file.path())
+            .expect("negated pattern excludes host from wildcard conflict");
+        assert!(
+            file.entries()
+                .last()
+                .is_some_and(|line| line == &format!("excluded.corp.example {ED25519_A}")),
+            "excluded host is learned as unknown"
+        );
+
+        // Replacing HOST keeps sibling alias on the comma-separated line;
+        // replacing a wildcard-matched host appends `,!host` and keeps @cert-authority.
+        replace_host_key(HOST, 22, &key(ED25519_B), file.path()).expect("replace comma member");
+        replace_host_key("web-1.corp.example", 22, &key(ED25519_B), file.path())
+            .expect("replace wildcard member");
+        let lines = file.entries();
+        assert!(lines.contains(&format!("@cert-authority *.corp.example {ED25519_B}")));
+        assert!(lines.contains(&format!("alias.corp.example {ED25519_A}   ops@bastion")));
+        assert!(lines.contains(&format!(
+            "*.corp.example,!excluded.corp.example,!web-1.corp.example {ECDSA_A}"
+        )));
+        verify_host_key("web-2.corp.example", 22, &key(ECDSA_A), file.path())
+            .expect("other wildcard hosts remain valid");
+        verify_host_key("web-1.corp.example", 22, &key(ED25519_B), file.path())
+            .expect("replaced wildcard host now uses its own new key");
+    }
+
+    #[test]
+    fn revoked_key_is_refused_even_when_also_listed_as_trusted() {
+        let file = KnownHosts::new();
+        file.write(&format!(
+            "{HOST} {ED25519_A}\n\
+             @revoked other.example {ED25519_B}\n\
+             @revoked * {ED25519_A}\n"
+        ));
+
+        match verify_host_key(HOST, 22, &key(ED25519_A), file.path()) {
+            Err(HandshakeError::HostKeyRevoked { line, .. }) => assert_eq!(line, 3),
+            other => panic!("expected HostKeyRevoked, got {other:?}"),
+        }
+        assert!(add_host_key(HOST, 22, &key(ED25519_A), file.path()).is_err());
+        assert!(replace_host_key(HOST, 22, &key(ED25519_A), file.path()).is_err());
+
+        // A per-host @revoked entry only revokes matching hosts.
+        add_host_key(HOST, 22, &key(ED25519_B), file.path())
+            .expect("key revoked only for other.example is allowed for HOST");
+        match verify_host_key("other.example", 22, &key(ED25519_B), file.path()) {
+            Err(HandshakeError::HostKeyRevoked { line, .. }) => assert_eq!(line, 2),
+            other => panic!("expected HostKeyRevoked for other.example, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn adding_a_host_key_keeps_existing_keys_for_load_balanced_hosts() {
+        let file = KnownHosts::new();
+
+        verify_host_key(HOST, 22, &key(ED25519_A), file.path()).expect("learn node 1");
+        assert!(matches!(
+            verify_host_key(HOST, 22, &key(ED25519_B), file.path()),
+            Err(HandshakeError::HostKeyChanged { line: 1, .. })
+        ));
+
+        add_host_key(HOST, 22, &key(ED25519_B), file.path())
+            .expect("trust node 2 alongside node 1");
+        add_host_key(HOST, 22, &key(ED25519_B), file.path())
+            .expect("adding an already trusted key is idempotent");
+        assert_eq!(
+            file.entries(),
+            [format!("{HOST} {ED25519_A}"), format!("{HOST} {ED25519_B}")]
+        );
+
+        verify_host_key(HOST, 22, &key(ED25519_A), file.path()).expect("node 1 still accepted");
+        verify_host_key(HOST, 22, &key(ED25519_B), file.path()).expect("node 2 now accepted");
     }
 
     #[tokio::test]

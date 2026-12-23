@@ -692,7 +692,8 @@ export default function App() {
       {hostKeyPrompt && (
         <HostKeyDialog
           prompt={hostKeyPrompt}
-          onAccept={() => acceptHostKey(hostKeyPrompt)}
+          onAdd={() => acceptHostKey(hostKeyPrompt, "add")}
+          onAccept={() => acceptHostKey(hostKeyPrompt, "replace")}
           onCancel={() => setHostKeyPrompt(null)}
         />
       )}

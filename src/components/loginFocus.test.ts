@@ -529,7 +529,70 @@ describe("terminal focus after password login and modal dialogs (#118)", () => {
     });
     await flushUi();
 
+    expect(api.acceptHostKey).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ host: "prod.example", port: 22 }),
+      true,
+    );
     expect(container.querySelector(".host-key-dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      getController(connectedId)!.term.textarea,
+    );
+  });
+
+  it("adds an additional host key without replacing existing entries when clicking Add Key (#129)", async () => {
+    let attempt = 0;
+    let connectedId = "";
+    vi.mocked(api.openSession).mockImplementation(async (profile, id) => {
+      attempt += 1;
+      connectedId = id;
+      if (attempt === 1) {
+        return {
+          status: "hostKeyChanged",
+          change: {
+            host: "vip.example",
+            port: 22,
+            keyType: "ssh-rsa",
+            fingerprint: "SHA256:/zZeU3072",
+            publicKey: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7",
+            knownHosts: "/Users/ops/.ssh/known_hosts",
+            line: 6,
+            message: "host key changed",
+          },
+        };
+      }
+      return connectedOutcome(id, profile);
+    });
+
+    await act(async () => {
+      await openSession({ ...sshProfile, host: "vip.example" });
+    });
+    await flushUi();
+
+    const addBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".host-key-dialog button",
+      ),
+    ].find((btn) => btn.textContent?.trim() === "Add Key")!;
+    expect(addBtn).toBeDefined();
+
+    await act(async () => {
+      addBtn.click();
+    });
+    await flushUi();
+
+    expect(api.acceptHostKey).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        host: "vip.example",
+        port: 22,
+        fingerprint: "SHA256:/zZeU3072",
+      }),
+      false,
+    );
+    expect(container.querySelector(".host-key-dialog")).toBeNull();
+    expect(
+      useStore.getState().tabs.find((tab) => tab.info.id === connectedId)
+        ?.state,
+    ).toBe("connected");
     expect(document.activeElement).toBe(
       getController(connectedId)!.term.textarea,
     );
