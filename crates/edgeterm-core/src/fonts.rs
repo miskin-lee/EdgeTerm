@@ -51,8 +51,8 @@ pub fn system_font_families() -> Vec<FontFamily> {
     }))
 }
 
-/// The face fontconfig gives for the generic `monospace` family on Linux,
-/// by name; `None` elsewhere or when `fc-match` cannot answer.
+/// The concrete fixed-pitch family to use for the terminal, by name; `None`
+/// when it cannot be determined.
 ///
 /// The terminal stack names it explicitly (see `fontStack` in `fonts.ts`)
 /// because WebKitGTK does not resolve the stack's generic tail the same
@@ -60,7 +60,10 @@ pub fn system_font_families() -> Vec<FontFamily> {
 /// while the DOM draws the text, and when the two land on different faces
 /// the cell is as wide as a proportional `W` and the monospaced letters
 /// sit spread out inside it (issue #78). A family named outright is the
-/// same face in both.
+/// same face in both. GPUI has the same problem: DirectWrite and CoreText
+/// do not resolve the generic name `monospace`, so a terminal that asks for
+/// it falls back to a proportional UI face (Segoe UI), leaving gaps between
+/// runs that the copied text does not have.
 pub fn system_monospace_family() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -73,8 +76,36 @@ pub fn system_monospace_family() -> Option<String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        None
+        pick_monospace(&system_font_families())
     }
+}
+
+/// Picks an installed fixed-pitch family for the terminal, trying the usual
+/// terminal faces first so the default matches what users expect on Windows
+/// and macOS, then any other fixed-pitch family. Icon-only Nerd Font families
+/// are a last resort: they are fixed-pitch but cannot draw ordinary text.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn pick_monospace(families: &[FontFamily]) -> Option<String> {
+    const PREFERRED: &[&str] = &[
+        "Cascadia Mono",
+        "Consolas",
+        "Courier New",
+        "Menlo",
+        "Monaco",
+    ];
+    for preferred in PREFERRED {
+        if let Some(family) = families
+            .iter()
+            .find(|family| family.monospaced && family.name.eq_ignore_ascii_case(preferred))
+        {
+            return Some(family.name.clone());
+        }
+    }
+    families
+        .iter()
+        .find(|family| family.monospaced && !family.symbols)
+        .or_else(|| families.iter().find(|family| family.monospaced))
+        .map(|family| family.name.clone())
 }
 
 /// `fc-match`'s answer, trimmed; nothing when it printed nothing usable.
@@ -149,7 +180,7 @@ fn collect<'a>(faces: impl Iterator<Item = (Option<&'a str>, bool, bool)>) -> Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{FontFamily, collect, parse_fc_family};
+    use super::{FontFamily, collect, parse_fc_family, pick_monospace};
 
     #[test]
     fn fc_match_answer_is_one_family_name() {
@@ -203,6 +234,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn default_monospace_prefers_a_real_terminal_face() {
+        let family = |name: &str, monospaced: bool, symbols: bool| FontFamily {
+            name: name.into(),
+            monospaced,
+            symbols,
+        };
+        let families = [
+            family("Segoe UI", false, false),
+            family("Symbols Nerd Font", true, true),
+            family("Courier New", true, false),
+            family("Consolas", true, false),
+        ];
+        assert_eq!(pick_monospace(&families).as_deref(), Some("Consolas"));
+        assert_eq!(
+            pick_monospace(&families[..2]).as_deref(),
+            Some("Symbols Nerd Font")
+        );
+        assert_eq!(
+            pick_monospace(&[
+                family("Arial", false, false),
+                family("MesloLGS NF", true, true),
+                family("DejaVu Sans Mono", true, false),
+            ])
+            .as_deref(),
+            Some("DejaVu Sans Mono")
+        );
+        assert_eq!(pick_monospace(&[family("Arial", false, false)]), None);
     }
 
     // The heuristic against the fonts this machine actually has: a stock
