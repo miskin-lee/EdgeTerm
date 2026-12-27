@@ -654,8 +654,6 @@ pub enum Dialog {
     HostKey {
         change: HostKeyChange,
         session_id: String,
-        profile: Box<SessionProfile>,
-        pane_id: PaneId,
     },
     Auth {
         prompt: AuthPrompt,
@@ -1498,7 +1496,9 @@ impl EdgeTermApp {
         // directory); drop the dangling reference so settings match reality.
         if settings.background_image.is_some() && background_image_path.is_none() {
             settings.background_image = None;
-            let _ = settings.save();
+            if let Err(error) = settings.save() {
+                edgeterm_core::log_error!("EdgeTerm: could not save settings: {error}");
+            }
         }
         let mut command_history = CommandHistory::new();
         if settings.suggestions_enabled {
@@ -1623,7 +1623,9 @@ impl EdgeTermApp {
         app.sender.ending = LineEnding::Lf;
         // Startup preferences mirrored to core (best effort).
         let core_theme = core_theme(app.settings.theme);
-        let _ = app.service.save_startup_theme(core_theme);
+        if let Err(error) = app.service.save_startup_theme(core_theme) {
+            edgeterm_core::log_error!("EdgeTerm: could not save the startup theme: {error}");
+        }
         app.start_event_pump(event_rx, cx);
         app.start_transfer_event_pump(transfer_events_rx, cx);
         app.start_remote_edit_pump(remote_edit_rx, cx);
@@ -2247,19 +2249,11 @@ impl EdgeTermApp {
                         app.refresh_terminal_sizes(cx);
                     }
                     Ok(Ok(OpenSessionOutcome::HostKeyChanged { change })) => {
-                        let pending = app
-                            .sessions
-                            .get(&session_id)
-                            .map(|session| (session.profile.clone(), session.pane_id.clone()));
-                        if let Some((profile, pane_id)) = pending {
-                            app.dialog = Some(Dialog::HostKey {
-                                change,
-                                session_id: session_id.clone(),
-                                profile: Box::new(profile),
-                                pane_id,
-                            });
-                            app.focus_kind = FocusKind::Dialog;
-                        }
+                        app.dialog = Some(Dialog::HostKey {
+                            change,
+                            session_id: session_id.clone(),
+                        });
+                        app.focus_kind = FocusKind::Dialog;
                     }
                     Ok(Err(error)) => {
                         app.session_failed(&session_id, error.to_string(), cx);
@@ -2325,7 +2319,12 @@ impl EdgeTermApp {
         for transfer_id in active_transfers {
             self.cancel_transfer(&transfer_id, cx);
         }
-        let _ = self.service.close_session(session_id, false);
+        if let Err(error) = self.service.close_session(session_id, false) {
+            self.toast(self.tr_args(
+                "Could not close session: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
         let Some(mut session) = self.sessions.remove(session_id) else {
             return;
         };
@@ -2423,7 +2422,12 @@ impl EdgeTermApp {
         let profile = session.profile.clone();
         let cols = session.cols;
         let rows = session.rows;
-        let _ = self.service.close_session(session_id, true);
+        if let Err(error) = self.service.close_session(session_id, true) {
+            self.toast(self.tr_args(
+                "Could not close session: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.state = ConnState::Connecting;
             session.message = None;
@@ -2458,7 +2462,12 @@ impl EdgeTermApp {
     }
 
     pub fn disconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let _ = self.service.close_session(session_id, false);
+        if let Err(error) = self.service.close_session(session_id, false) {
+            self.toast(self.tr_args(
+                "Could not close session: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
         let disconnected_message = t(self.lang(), "Disconnected").to_string();
         let closed_line = format!(
             "\r\n{} {}\r\n",
@@ -2475,14 +2484,6 @@ impl EdgeTermApp {
             if let Some(term) = session.term.as_mut() {
                 term.process(closed_line.as_bytes());
             }
-        }
-        let file = self
-            .sessions
-            .get(session_id)
-            .map(|s| s.is_file_session())
-            .unwrap_or(false);
-        if file {
-            let _ = file;
         }
         self.toast("Session disconnected");
         cx.notify();
@@ -2813,8 +2814,9 @@ impl EdgeTermApp {
             let _ = this.update(cx, |app, _| {
                 if app.window_geometry_gen == generation
                     && let Some(geometry) = app.saved_window_geometry
+                    && let Err(error) = app.service.save_window_geometry(geometry)
                 {
-                    let _ = app.service.save_window_geometry(geometry);
+                    edgeterm_core::log_error!("EdgeTerm: could not save window geometry: {error}");
                 }
             });
         })
@@ -2828,7 +2830,9 @@ impl EdgeTermApp {
         };
         self.saved_window_geometry = Some(geometry);
         self.window_geometry_gen = self.window_geometry_gen.wrapping_add(1);
-        let _ = self.service.save_window_geometry(geometry);
+        if let Err(error) = self.service.save_window_geometry(geometry) {
+            edgeterm_core::log_error!("EdgeTerm: could not save window geometry: {error}");
+        }
     }
 
     /// Panels shown in a dock, honoring visibility and the rule that FTP/SFTP
@@ -3056,8 +3060,8 @@ impl EdgeTermApp {
                     tmux_resized = true;
                 }
             }
-            if !tmux_resized {
-                let _ = self.service.resize_session(&id, cols, rows);
+            if !tmux_resized && let Err(error) = self.service.resize_session(&id, cols, rows) {
+                edgeterm_core::log_error!("EdgeTerm: could not resize session {id}: {error}");
             }
         }
         changed
@@ -3543,12 +3547,7 @@ impl EdgeTermApp {
 
     // --- keyboard routing ---------------------------------------------------
 
-    pub fn on_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn on_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
 
@@ -3606,7 +3605,7 @@ impl EdgeTermApp {
 
         // Dialogs take all keys.
         if self.dialog.is_some() {
-            self.handle_dialog_key(event, window, cx);
+            self.handle_dialog_key(event, cx);
             cx.notify();
             return;
         }
@@ -3763,7 +3762,7 @@ impl EdgeTermApp {
                 cx.notify();
                 return;
             }
-            self.perform_app_shortcut(action, window, cx);
+            self.perform_app_shortcut(action, cx);
             return;
         }
 
@@ -4713,7 +4712,12 @@ impl EdgeTermApp {
             return;
         };
         self.command_history.remove(&command);
-        let _ = self.service.delete_command_history(&command);
+        if let Err(error) = self.service.delete_command_history(&command) {
+            self.toast(self.tr_args(
+                "Could not delete command: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
         self.refresh_suggestions(session_id);
         cx.notify();
     }
@@ -4953,7 +4957,11 @@ impl EdgeTermApp {
             self.command_history.record(&command, &host, now);
             let service = self.service.clone();
             runtime().spawn(async move {
-                let _ = service.record_command(&command, &host);
+                if let Err(error) = service.record_command(&command, &host) {
+                    edgeterm_core::log_error!(
+                        "EdgeTerm: could not record command history: {error}"
+                    );
+                }
             });
         }
         if input_changed {
@@ -4969,7 +4977,6 @@ impl EdgeTermApp {
     pub fn perform_app_shortcut(
         &mut self,
         action: crate::shortcuts::AppShortcut,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use crate::shortcuts::AppShortcut as S;
@@ -5000,16 +5007,10 @@ impl EdgeTermApp {
             S::PanelSender => self.toggle_panel(SidePanel::Sender, cx),
             S::Tab(n) => self.select_tab_number(n, cx),
         }
-        let _ = window;
         cx.notify();
     }
 
-    pub fn perform_menu_action(
-        &mut self,
-        action: MenuAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn perform_menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
         self.open_menu = None;
         self.open_submenu = None;
         match action {
@@ -5028,19 +5029,19 @@ impl EdgeTermApp {
             MenuAction::SelectAll => self.select_all(cx),
             MenuAction::ToggleCopyOnSelect => {
                 self.settings.copy_on_select = !self.settings.copy_on_select;
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::TogglePasteWarning => {
                 self.settings.paste_warning = !self.settings.paste_warning;
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::ProgramClipboard(mode) => {
                 self.settings.program_clipboard = mode.to_string();
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::ToggleSuggestions => {
                 self.settings.suggestions_enabled = !self.settings.suggestions_enabled;
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::ClearBuffer => self.clear_active_terminal(cx),
             MenuAction::ClearHistory => {
@@ -5061,11 +5062,11 @@ impl EdgeTermApp {
             }
             MenuAction::ToggleQuitConfirm => {
                 self.settings.quit_confirm = !self.settings.quit_confirm;
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::RightClick(mode) => {
                 self.settings.right_click = mode.to_string();
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::Gutter(mode) => {
                 match mode {
@@ -5086,7 +5087,7 @@ impl EdgeTermApp {
                         self.settings.show_line_numbers = false;
                     }
                 }
-                let _ = self.settings.save();
+                self.save_settings();
             }
             MenuAction::About => {
                 self.dialog = Some(Dialog::About);
@@ -5209,7 +5210,7 @@ impl EdgeTermApp {
                 if let Some(session) = self.active_session_mut()
                     && !session.xmodem.cancel()
                 {
-                    let _ = session.zmodem.cancel();
+                    session.zmodem.cancel();
                 }
             }
             MenuAction::Tutorial => {
@@ -5224,21 +5225,22 @@ impl EdgeTermApp {
             MenuAction::CheckUpdates => self.start_update_check(true, cx),
             MenuAction::RestoreDefaultSettings => self.request_reset_settings(cx),
         }
-        let _ = window;
         cx.notify();
     }
 
     pub fn set_theme(&mut self, mode: ThemeMode) {
         self.settings.theme = mode;
-        let _ = self.settings.save();
-        let _ = self.service.save_startup_theme(core_theme(mode));
+        self.save_settings();
+        if let Err(error) = self.service.save_startup_theme(core_theme(mode)) {
+            edgeterm_core::log_error!("EdgeTerm: could not save the startup theme: {error}");
+        }
     }
 
     pub fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
         // React's resetPanelLayout restores the dock placement only; panel
         // visibility and the persisted widths stay as the user left them.
         self.settings.panel_docks = PanelDocks::default();
-        let _ = self.settings.save();
+        self.save_settings();
         self.refresh_terminal_sizes(cx);
     }
 
@@ -5254,7 +5256,7 @@ impl EdgeTermApp {
         if !self.settings.panel_visible(panel) {
             self.settings.set_panel_visible(panel, true);
         }
-        let _ = self.settings.save();
+        self.save_settings();
         self.refresh_terminal_sizes(cx);
         cx.notify();
     }
@@ -5263,7 +5265,7 @@ impl EdgeTermApp {
         let panel_name = panel.panel_name();
         let next = !self.settings.panel_visible(panel_name);
         self.settings.set_panel_visible(panel_name, next);
-        let _ = self.settings.save();
+        self.save_settings();
         self.refresh_terminal_sizes(cx);
         cx.notify();
     }
@@ -5287,7 +5289,9 @@ impl EdgeTermApp {
         self.dialog = None;
         let ids: Vec<String> = self.sessions.keys().cloned().collect();
         for id in &ids {
-            let _ = self.service.close_session(id, true);
+            if let Err(error) = self.service.close_session(id, true) {
+                edgeterm_core::log_error!("EdgeTerm: could not close session {id}: {error}");
+            }
         }
         self.sessions.clear();
         // Store and settings writes are queued on background writer threads;
@@ -5478,7 +5482,7 @@ impl EdgeTermApp {
         };
         if prompt.always {
             self.settings.program_clipboard = "allow".into();
-            let _ = self.settings.save();
+            self.save_settings();
         }
         if let Some(session) = self.sessions.get_mut(&prompt.session_id) {
             session.program_clipboard_allowed = true;
@@ -5591,7 +5595,7 @@ impl EdgeTermApp {
             session.last_cwd = Some(path.clone());
         }
         self.settings.show_filer_panel = true;
-        let _ = self.settings.save();
+        self.save_settings();
         if remote {
             self.filer.show_local = false;
             self.filer.remote_session = Some(session_id.to_string());
@@ -5864,7 +5868,7 @@ impl EdgeTermApp {
             }
             ContextAction::PanelHide(panel) => {
                 self.settings.set_panel_visible(panel, false);
-                let _ = self.settings.save();
+                self.save_settings();
                 self.refresh_terminal_sizes(cx);
             }
         }

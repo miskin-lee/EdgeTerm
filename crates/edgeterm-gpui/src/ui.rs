@@ -821,9 +821,9 @@ impl EdgeTermApp {
                         cx.listener(|_, _, _, cx| cx.stop_propagation()),
                     )
                     .hover(move |style| style.bg(rgb(theme.bg_hover)))
-                    .clickable(cx.listener(move |this, _, window, cx| {
+                    .clickable(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.perform_menu_action(action, window, cx);
+                        this.perform_menu_action(action, cx);
                     }))
                     .into_any_element(),
                 );
@@ -2235,8 +2235,8 @@ impl Render for EdgeTermApp {
                 .left(px(0.0))
                 .size_full()
             })
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.on_key_down(event, window, cx);
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.on_key_down(event, cx);
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if this.drag.is_some() {

@@ -291,7 +291,9 @@ impl Store {
         if imported_legacy_credentials || reseal {
             // Best effort migration. A later explicit save will surface any
             // filesystem error to the caller.
-            let _ = store.persist();
+            if let Err(error) = store.persist() {
+                crate::log_error!("EdgeTerm: could not persist the migrated store: {error}");
+            }
         }
         store
     }
@@ -1497,8 +1499,8 @@ impl Writer {
             return;
         };
         let (done, wait) = mpsc::channel();
-        if jobs.send(WriteJob::Flush(done)).is_ok() {
-            let _ = wait.recv();
+        if jobs.send(WriteJob::Flush(done)).is_ok() && wait.recv().is_err() {
+            crate::log_error!("EdgeTerm: store writer stopped before the flush completed");
         }
     }
 }

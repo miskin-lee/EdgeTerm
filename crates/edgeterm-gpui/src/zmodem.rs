@@ -523,7 +523,11 @@ impl ZmodemController {
                             }
                         },
                         _ = tokio::time::sleep(Duration::from_millis(1000)) => {
-                            let _ = sender.timeout();
+                            if let Err(error) = sender.timeout() {
+                                self.report_error(&error, TransferNoticeKind::Error);
+                                self.abort_sender(&mut sender, &mut out).await;
+                                break;
+                            }
                         }
                     }
                 }
@@ -779,7 +783,11 @@ impl ZmodemController {
                             }
                         },
                         _ = tokio::time::sleep(Duration::from_millis(1000)) => {
-                            let _ = receiver.timeout();
+                            if let Err(error) = receiver.timeout() {
+                                self.report_error(&error, TransferNoticeKind::Error);
+                                self.abort_receiver(&mut receiver, &mut out).await;
+                                break;
+                            }
                         }
                     }
                 }

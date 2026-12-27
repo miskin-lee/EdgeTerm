@@ -918,7 +918,7 @@ impl EdgeTermApp {
             )
             .child(
                 accent_button(self.tr("Apply"), theme)
-                    .clickable(cx.listener(|this, _, window, cx| this.confirm_dialog(window, cx))),
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
             )
             .into_any_element();
         self.dialog_panel(
@@ -967,11 +967,10 @@ impl EdgeTermApp {
             .flex()
             .flex_row()
             .gap_2()
-            .child(accent_button(self.tr("OK"), theme).clickable(cx.listener(
-                |this, _, window, cx| {
-                    this.confirm_dialog(window, cx);
-                },
-            )))
+            .child(
+                accent_button(self.tr("OK"), theme)
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
+            )
             .into_any_element();
         self.dialog_panel("About EdgeTerm", 480.0, theme, body, buttons)
     }
@@ -992,11 +991,10 @@ impl EdgeTermApp {
             .flex()
             .flex_row()
             .gap_2()
-            .child(accent_button(self.tr("OK"), theme).clickable(cx.listener(
-                |this, _, window, cx| {
-                    this.confirm_dialog(window, cx);
-                },
-            )))
+            .child(
+                accent_button(self.tr("OK"), theme)
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
+            )
             .into_any_element();
         self.dialog_panel(title, 480.0, theme, body, buttons)
     }
@@ -1108,7 +1106,7 @@ impl EdgeTermApp {
             )
             .child(
                 accent_button(self.tr("Import"), theme)
-                    .clickable(cx.listener(|this, _, window, cx| this.confirm_dialog(window, cx))),
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
             )
             .into_any_element();
         self.dialog_panel(

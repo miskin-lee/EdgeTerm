@@ -303,10 +303,11 @@ impl EdgeTermApp {
         }
         if results.iter().any(|result| result.error.is_none())
             && let Some(session) = self.active_session()
-        {
-            let _ = self
+            && let Err(error) = self
                 .service
-                .record_command(text, &session.profile.address());
+                .record_command(text, &session.profile.address())
+        {
+            edgeterm_core::log_error!("EdgeTerm: could not record command history: {error}");
         }
         cx.notify();
     }

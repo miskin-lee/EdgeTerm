@@ -154,8 +154,13 @@ impl LocalCommit {
 impl Drop for LocalCommit {
     fn drop(&mut self) {
         if self.committed {
-            if self.moved_old {
-                let _ = std::fs::remove_file(&self.backup);
+            if self.moved_old
+                && let Err(error) = std::fs::remove_file(&self.backup)
+            {
+                crate::log_error!(
+                    "EdgeTerm: could not remove transfer backup {}: {error}",
+                    self.backup.display()
+                );
             }
         } else {
             // If restoration fails, keep the backup. Deleting it here would

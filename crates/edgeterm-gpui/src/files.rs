@@ -764,7 +764,7 @@ impl EdgeTermApp {
         apps.insert(0, app.to_string());
         apps.truncate(6);
         self.settings.open_with_apps = apps;
-        let _ = self.settings.save();
+        self.save_settings();
     }
 
     pub fn activate_file_entry(&mut self, side: SideRef, item: FileItem, cx: &mut Context<Self>) {
@@ -835,7 +835,12 @@ impl EdgeTermApp {
             ));
             entry.finish(result.is_ok());
             if result.is_err() {
-                let _ = std::fs::remove_file(&entry.path);
+                if let Err(error) = std::fs::remove_file(&entry.path) {
+                    edgeterm_core::log_error!(
+                        "EdgeTerm: could not remove staged drag file {}: {error}",
+                        entry.path.display()
+                    );
+                }
                 let mut map = staged.lock();
                 if map
                     .get(&key)

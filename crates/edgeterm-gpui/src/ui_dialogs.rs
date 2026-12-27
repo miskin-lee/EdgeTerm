@@ -123,9 +123,7 @@ impl EdgeTermApp {
         };
         let panel = match dialog {
             Dialog::Session(state) => self.render_session_dialog(state, theme, cx),
-            Dialog::HostKey {
-                change, session_id, ..
-            } => self.render_host_key_dialog(change, session_id, theme, cx),
+            Dialog::HostKey { change, .. } => self.render_host_key_dialog(change, theme, cx),
             Dialog::Auth { prompt } => self.render_auth_dialog(prompt, theme, cx),
             Dialog::ConfirmClose { session_ids } => {
                 self.render_close_confirm(session_ids, theme, cx)
@@ -314,10 +312,9 @@ impl EdgeTermApp {
                     },
                 )
             }
-            Dialog::PasteWarning { session_id, text } => {
-                let id = session_id.clone();
+            Dialog::PasteWarning { text, .. } => {
                 let text = text.clone();
-                self.render_paste_warning(&id, &text, theme, cx)
+                self.render_paste_warning(&text, theme, cx)
             }
             Dialog::Input(_) => self.render_input_dialog(theme, cx),
             Dialog::Message { title, body } => self.render_message_dialog(title, body, theme, cx),
@@ -381,14 +378,21 @@ impl EdgeTermApp {
                 theme,
                 cx,
                 |this, _, cx| {
-                    let _ = this.service.clear_command_history();
-                    this.command_history.clear();
-                    for session in this.sessions.values_mut() {
-                        session.suggestions.clear();
-                        session.suggestion_index = -1;
+                    match this.service.clear_command_history() {
+                        Ok(()) => {
+                            this.command_history.clear();
+                            for session in this.sessions.values_mut() {
+                                session.suggestions.clear();
+                                session.suggestion_index = -1;
+                            }
+                            this.toast("Command history cleared");
+                        }
+                        Err(error) => this.toast(this.tr_args(
+                            "Could not clear history: {error}",
+                            &[("error", &error.to_string())],
+                        )),
                     }
                     this.dialog = None;
-                    this.toast("Command history cleared");
                     cx.notify();
                 },
             ),
@@ -402,9 +406,11 @@ impl EdgeTermApp {
                     if let Some(Dialog::ConfirmImportSettings { value }) = this.dialog.clone() {
                         let old_image = this.settings.background_image.clone();
                         this.settings.import_value(&value);
-                        let _ = this.settings.save();
+                        let saved = this.save_settings();
                         this.apply_settings_live_change(old_image, cx);
-                        this.toast("Settings imported");
+                        if saved {
+                            this.toast("Settings imported");
+                        }
                     }
                     this.dialog = None;
                     cx.notify();
@@ -419,10 +425,12 @@ impl EdgeTermApp {
                 |this, _, cx| {
                     let old_image = this.settings.background_image.clone();
                     this.settings = crate::settings::Settings::default();
-                    let _ = this.settings.save();
+                    let saved = this.save_settings();
                     this.dialog = None;
                     this.apply_settings_live_change(old_image, cx);
-                    this.toast("Settings restored to defaults");
+                    if saved {
+                        this.toast("Settings restored to defaults");
+                    }
                     cx.notify();
                 },
             ),
@@ -2308,12 +2316,9 @@ impl EdgeTermApp {
     fn render_host_key_dialog(
         &self,
         change: &edgeterm_core::model::HostKeyChange,
-        session_id: &str,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = session_id.to_string();
-        let change_id = change.id.clone();
         let key_file = match change.key_type.as_str() {
             "ssh-rsa" => "/etc/ssh/ssh_host_rsa_key.pub",
             "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => {
@@ -2412,13 +2417,8 @@ impl EdgeTermApp {
                 })),
             )
             .child(
-                accent_button(self.tr("Accept and Reconnect"), theme).clickable(cx.listener(
-                    move |this, _, window, cx| {
-                        let _ = change_id;
-                        let _ = id;
-                        this.confirm_dialog(window, cx);
-                    },
-                )),
+                accent_button(self.tr("Accept and Reconnect"), theme)
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
             )
             .into_any_element();
         self.dialog_panel(self.tr("Host Key Changed"), 560.0, theme, body, buttons)
@@ -2474,7 +2474,7 @@ impl EdgeTermApp {
             )
             .child(
                 accent_button(self.tr("Continue"), theme)
-                    .clickable(cx.listener(|this, _, window, cx| this.confirm_dialog(window, cx))),
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
             )
             .into_any_element();
         let title = if prompt.name.trim().is_empty() {
@@ -2627,14 +2627,7 @@ impl EdgeTermApp {
         self.dialog_panel(title, 440.0, theme, body, buttons)
     }
 
-    fn render_paste_warning(
-        &self,
-        session_id: &str,
-        text: &str,
-        theme: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let _ = session_id;
+    fn render_paste_warning(&self, text: &str, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let lines: Vec<&str> = text.split('\n').collect();
         let line_count = lines.len();
         let char_count = text.chars().count();
@@ -2990,11 +2983,8 @@ impl EdgeTermApp {
                 })),
             )
             .child(
-                accent_button(self.tr(submit_label), theme).clickable(cx.listener(
-                    |this, _, window, cx| {
-                        this.confirm_dialog(window, cx);
-                    },
-                )),
+                accent_button(self.tr(submit_label), theme)
+                    .clickable(cx.listener(|this, _, _, cx| this.confirm_dialog(cx))),
             )
             .into_any_element();
         self.dialog_panel(

@@ -142,11 +142,18 @@ fn main() {
                         .unwrap_or(false);
                     if !blocked {
                         // Flush queued background writes before the process exits.
-                        let _ = weak.update(cx, |app, _| {
-                            app.persist_window_geometry(window);
-                            app.service.store.flush();
-                            crate::settings::Settings::flush();
-                        });
+                        if weak
+                            .update(cx, |app, _| {
+                                app.persist_window_geometry(window);
+                                app.service.store.flush();
+                            })
+                            .is_err()
+                        {
+                            edgeterm_core::log_error!(
+                                "EdgeTerm: could not flush queued writes before the window closed"
+                            );
+                        }
+                        crate::settings::Settings::flush();
                     }
                     !blocked
                 });

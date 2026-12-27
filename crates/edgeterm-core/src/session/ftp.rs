@@ -384,8 +384,10 @@ fn remove_remote_tree(
     // connection started and put it back even when the walk fails halfway.
     let restore = connection.stream.pwd().ok();
     let result = remove_remote_tree_inner(connection, path, progress, cancel, restore.as_deref());
-    if let Some(cwd) = restore {
-        let _ = connection.stream.cwd(cwd);
+    if result.is_ok()
+        && let Some(cwd) = restore
+    {
+        connection.stream.cwd(cwd)?;
     }
     result
 }
@@ -414,7 +416,7 @@ fn remove_remote_tree_inner(
         // is about to remove; servers that resolve paths relative to a dead
         // cwd would then reject the rest of the walk.
         if let Some(cwd) = restore {
-            let _ = connection.stream.cwd(cwd);
+            connection.stream.cwd(cwd)?;
         }
         for entry in entries {
             cancel.check()?;
@@ -915,8 +917,8 @@ where
             None => format!("cannot commit the uploaded file to {remote}: {error}"),
         }));
     }
-    if had_previous {
-        let _ = ftp.rm(&backup);
+    if had_previous && let Err(error) = ftp.rm(&backup) {
+        crate::log_error!("EdgeTerm: could not remove remote backup {backup}: {error}");
     }
     Ok(transferred)
 }

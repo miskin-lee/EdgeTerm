@@ -58,7 +58,6 @@ impl EdgeTermApp {
         }
         let chars: Vec<char> = value.chars().collect();
         let cursor = cursor.min(chars.len());
-        let mut offset = 0;
         let segments: Vec<String> = if multiline {
             let mut lines = Vec::new();
             let mut current = String::new();
@@ -110,9 +109,7 @@ impl EdgeTermApp {
                 row = row.child(div().child(line.clone()));
             }
             field = field.child(row);
-            offset += 1;
         }
-        let _ = offset;
         field
     }
 

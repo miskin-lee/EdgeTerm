@@ -228,7 +228,9 @@ pub fn spawn(
                     other => reject_unsupported(other, SessionKind::Local),
                 }
             }
-            let _ = child.wait();
+            if let Err(error) = child.wait() {
+                crate::log_error!("EdgeTerm: could not reap the local shell: {error}");
+            }
         })
         .map_err(err)?;
 

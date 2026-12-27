@@ -43,47 +43,47 @@
 ### 2.1 结构与运行时
 
 - 常量：`MAX_APP_DATA_BYTES = 64 MiB`、`MAX_BACKGROUND_BYTES = 8 MiB`、`EVENT_QUEUE_CAPACITY = 2048`（`app.rs:40-44`）。
-- `runtime()`（`app.rs:72-81`）：进程级 tokio 多线程 runtime（线程名前缀 `edgeterm-core`），SSH/SFTP/FTP/Telnet 及需要 `spawn_blocking` 的文件操作共用。
-- `spawn_detached`（`app.rs:50-66`）：`Command::spawn` 后交给 `edgeterm-open` 线程 `wait()`，打开路径/URL/外部应用不阻塞调用方；Windows 下先给命令加上 `CREATE_NO_WINDOW`，避免无控制台的 GUI 进程通过 `cmd /C start` 打开文件/URL 时弹出控制台窗口。
-- `AppService` 字段（`app.rs:84-94`）：`sessions: SessionManager`、`store: Store`、`auth_prompts: AuthPrompts`、`host_key_changes: HostKeyChanges`、`transfers: Transfers`、`ssh_transports: SshTransports`、`transfer_access: TransferAccess`、`local_scope: LocalScope`、`host: ChannelHost`。
-- `AppService::new()`（`app.rs:98-112`）：创建有界事件通道并载入 `Store::load()`，返回 `(Arc<Self>, Receiver<CoreEvent>)`。
-- `event_sink()` / `progress(transfer)`（`app.rs:114-120`）分别返回 `Arc<dyn EventSink>` 与带 transfer id 的 `Arc<dyn ProgressSink>`。
+- `runtime()`（`app.rs:75-84`）：进程级 tokio 多线程 runtime（线程名前缀 `edgeterm-core`），SSH/SFTP/FTP/Telnet 及需要 `spawn_blocking` 的文件操作共用。
+- `spawn_detached`（`app.rs:50-69`）：`Command::spawn` 后交给 `edgeterm-open` 线程 `wait()`，打开路径/URL/外部应用不阻塞调用方；Windows 下先给命令加上 `CREATE_NO_WINDOW`，避免无控制台的 GUI 进程通过 `cmd /C start` 打开文件/URL 时弹出控制台窗口。
+- `AppService` 字段（`app.rs:87-97`）：`sessions: SessionManager`、`store: Store`、`auth_prompts: AuthPrompts`、`host_key_changes: HostKeyChanges`、`transfers: Transfers`、`ssh_transports: SshTransports`、`transfer_access: TransferAccess`、`local_scope: LocalScope`、`host: ChannelHost`。
+- `AppService::new()`（`app.rs:101-115`）：创建有界事件通道并载入 `Store::load()`，返回 `(Arc<Self>, Receiver<CoreEvent>)`。
+- `event_sink()` / `progress(transfer)`（`app.rs:117-123`）分别返回 `Arc<dyn EventSink>` 与带 transfer id 的 `Arc<dyn ProgressSink>`。
 
 ### 2.2 公开 API 分组
 
 | 分组 | 方法（`app.rs` 行号） | 说明 |
 | --- | --- | --- |
-| 档案/分组 | `list_profiles`(116)、`recovery_warnings`(120)、`save_profile`(124)、`duplicate_profile`(128)、`delete_profile`(132)、`list_session_groups`(136)、`save_session_group`(140)、`delete_session_group`(144) | 透传 `Store`，返回 `Result` |
-| Sender/历史 | `list_sender_commands`(150)、`save_sender_command`(154)、`delete_sender_command`(158)、`list_command_history`(162)、`record_command`(166)、`delete_command_history`(170)、`clear_command_history`(174) | 透传 `Store` |
-| 数据导入导出 | `export_session_data`(180)、`export_settings_data`(195)、`read_app_data`(214)、`import_app_data`(228) | 仅接受 `.edgeterm` 绝对路径无 `..`；导出不含秘密；`export_settings_data` 只写 `settings`；`read_app_data` 有界读取（≤64 MiB）、校验 `app`/`format` 并剥离凭据；`import_app_data` 拒绝空会话数据 |
-| SSH 配置导入 | `default_ssh_config_path`(239)、`read_ssh_config`(246)、`import_ssh_config`(251) | 经 `ssh_config::{preview, parse_file, import}`，`Context::from_environment()` |
-| 会话 | `open_session`(267)、`accept_host_key`(463)、`answer_auth_prompt`(472)、`close_session`(476)、`list_sessions`(497)、`write_session`(501)、`write_session_bytes`(505)、`resize_session`(509)、`session_cwd`(514) | 见 2.3 |
-| 配置查询 | `default_recording_dir`(518)、`list_serial_ports`(522) | |
-| 本地文件 | `local_home`(528)、`local_hostname`(532)、`local_list`(536)、`local_parent`(542)、`local_mkdir`(546)、`local_create_file`(551)、`local_is_directory`(556)、`open_local_path`(560)、`open_with_dialog`(578)、`open_url`(597)、`open_local_with_app`(615)、`local_rename`(632)、`local_remove`(638)、`local_copy_into`(652) | `local_list` 会把结果目录登记进 `LocalScope`；写操作先 `require_entry`/`require_dir`；`open_*` 用 `spawn_detached` |
-| 远端文件 | `sftp_home`(667)、`sftp_list`(671)、`sftp_canonicalize`(675)、`sftp_mkdir`(683)、`sftp_create_file`(688)、`sftp_rename`(695)、`sftp_remove`(702)、`sftp_download`(726)、`sftp_upload`(753)、`sftp_download_directory`(781)、`sftp_upload_directory`(809)、`cancel_transfer`(836)、`grant_transfer_path`(842) | 组装 `SftpRequest`；下载/上传及目录传输方法以 `checked_absolute` 校验本地路径，并要求 `LocalScope` 允许或 `TransferAccess` 已授权（`app.rs:734-843`）；`sftp_remove` 只作用于远端路径 |
-| ZMODEM/XMODEM 磁盘 | `zmodem_file_info`(846)、`zmodem_read_chunk`(850)、`zmodem_create_file`(854)、`zmodem_write_chunk`(858)、`zmodem_finish_file`(862) | 经 `transfer_io`，只接受 `TransferAccess` 已授权路径 |
-| 字体/外观 | `list_system_fonts`(868)、`system_monospace_family`(872)、`save_startup_theme`(878)、`save_startup_compatibility_mode`(882)、`save_background_image`(886)、`background_image_path`(934)、`read_background_image`(940)、`delete_background_image`(950) | 背景图校验格式/大小、复制到配置目录并清理未引用的旧副本 |
-| 工具 | `progress_callback`(1036)、`block_on`(1043) | `block_on` 供 UI 层在非 async 上下文中执行 core future |
+| 档案/分组 | `list_profiles`(119)、`recovery_warnings`(123)、`save_profile`(127)、`duplicate_profile`(131)、`delete_profile`(135)、`list_session_groups`(139)、`save_session_group`(143)、`delete_session_group`(147) | 透传 `Store`，返回 `Result` |
+| Sender/历史 | `list_sender_commands`(153)、`save_sender_command`(157)、`delete_sender_command`(161)、`list_command_history`(165)、`record_command`(169)、`delete_command_history`(173)、`clear_command_history`(177) | 透传 `Store` |
+| 数据导入导出 | `export_session_data`(183)、`export_settings_data`(198)、`read_app_data`(217)、`import_app_data`(231) | 仅接受 `.edgeterm` 绝对路径无 `..`；导出不含秘密；`export_settings_data` 只写 `settings`；`read_app_data` 有界读取（≤64 MiB）、校验 `app`/`format` 并剥离凭据；`import_app_data` 拒绝空会话数据 |
+| SSH 配置导入 | `default_ssh_config_path`(242)、`read_ssh_config`(244)、`import_ssh_config`(254) | 经 `ssh_config::{preview, parse_file, import}`，`Context::from_environment()` |
+| 会话 | `open_session`(270)、`accept_host_key`(466)、`answer_auth_prompt`(475)、`close_session`(479)、`list_sessions`(500)、`write_session`(504)、`write_session_bytes`(508)、`resize_session`(512)、`session_cwd`(517) | 见 2.3 |
+| 配置查询 | `default_recording_dir`(521)、`list_serial_ports`(525) | |
+| 本地文件 | `local_home`(531)、`local_hostname`(535)、`local_list`(539)、`local_parent`(545)、`local_mkdir`(549)、`local_create_file`(554)、`local_is_directory`(559)、`open_local_path`(563)、`open_with_dialog`(581)、`open_url`(600)、`open_local_with_app`(618)、`local_rename`(635)、`local_remove`(641)、`local_copy_into`(655) | `local_list` 会把结果目录登记进 `LocalScope`；写操作先 `require_entry`/`require_dir`；`open_*` 用 `spawn_detached` |
+| 远端文件 | `sftp_home`(670)、`sftp_list`(674)、`sftp_canonicalize`(678)、`sftp_mkdir`(686)、`sftp_create_file`(691)、`sftp_rename`(698)、`sftp_remove`(705)、`sftp_download`(729)、`sftp_upload`(756)、`sftp_download_directory`(784)、`sftp_upload_directory`(812)、`cancel_transfer`(839)、`grant_transfer_path`(845) | 组装 `SftpRequest`；下载/上传及目录传输方法以 `checked_absolute` 校验本地路径，并要求 `LocalScope` 允许或 `TransferAccess` 已授权（`app.rs:737-846`）；`sftp_remove` 只作用于远端路径 |
+| ZMODEM/XMODEM 磁盘 | `zmodem_file_info`(849)、`zmodem_read_chunk`(853)、`zmodem_create_file`(857)、`zmodem_write_chunk`(861)、`zmodem_finish_file`(865) | 经 `transfer_io`，只接受 `TransferAccess` 已授权路径 |
+| 字体/外观 | `list_system_fonts`(871)、`system_monospace_family`(875)、`save_startup_theme`(881)、`save_startup_compatibility_mode`(885)、`save_background_image`(889)、`background_image_path`(933)、`read_background_image`(943)、`delete_background_image`(959) | 背景图校验格式/大小、复制到配置目录并清理未引用的旧副本 |
+| 工具 | `progress_callback`(1045)、`block_on`(1052) | `block_on` 供 UI 层在非 async 上下文中执行 core future |
 
 ### 2.3 `open_session` / `start_session` 流程
 
-`open_session`（`app.rs:274-293`）调用 `start_session`（`app.rs:294-469`）并在非取消错误时写日志：
+`open_session`（`app.rs:277-296`）调用 `start_session`（`app.rs:297-472`）并在非取消错误时写日志：
 
-1. **会话 id 与连接取消登记**：id 为空则生成 UUID；`ssh_transports.begin_connect(&id)` 返回 `ActiveConnect`，若已取消立即返回 `ConnectionClosed` 风格错误（`app.rs:303-313`）。
-2. **档案解析与密码合并**：`profile.id` 非空时从 `store.get` 取出已保存档案并 `merge_secrets`（Dialog 新输入的非空密码/口令覆盖旧值，否则沿用已存值）；否则使用内联 profile（快速连接）（`app.rs:314-321`）。
-3. **命令通道**：`tokio_mpsc::channel(COMMAND_QUEUE=256)`；`make_info` 生成 `SessionInfo`；录制器按 `profile.record` 按需创建（SSH/SFTP 在握手成功后创建，避免认证失败留下空文件）（`app.rs:322-330, 422`）。
-4. **按协议启动**（`app.rs:333-459`）：
+1. **会话 id 与连接取消登记**：id 为空则生成 UUID；`ssh_transports.begin_connect(&id)` 返回 `ActiveConnect`，若已取消立即返回 `ConnectionClosed` 风格错误（`app.rs:306-316`）。
+2. **档案解析与密码合并**：`profile.id` 非空时从 `store.get` 取出已保存档案并 `merge_secrets`（Dialog 新输入的非空密码/口令覆盖旧值，否则沿用已存值）；否则使用内联 profile（快速连接）（`app.rs:317-324`）。
+3. **命令通道**：`tokio_mpsc::channel(COMMAND_QUEUE=256)`；`make_info` 生成 `SessionInfo`；录制器按 `profile.record` 按需创建（SSH/SFTP 在握手成功后创建，避免认证失败留下空文件）（`app.rs:325-333, 425`）。
+4. **按协议启动**（`app.rs:336-462`）：
    - `Ftp`：`spawn_blocking(ftp::connect)` 后 `ftp::spawn` 启动 owner 线程，并保留控制 socket 克隆用于关闭时 `shutdown` 唤醒阻塞读；
    - `Local`：`local::spawn(..., cols, rows)` 启动 PTY 线程；
    - `Serial`：`serial::spawn` 返回 owner 线程 `JoinHandle`；
    - `Telnet`：`telnet::connect().await` 后 `telnet::spawn`，附加 `AutoLogin::new(&profile, now)`；
    - `Ssh`：优先尝试 `reuse_session_id` 对应的 `SshTransports::get` → `connect_on` 复用已认证传输；否则 `AuthPrompter::ui(...)` + `ssh::connect(profile, jump_chain, prompter, cancel, cols, rows)`；返回 `HostKeyChanged` 时注册一次性 id 并直接返回 `OpenSessionOutcome::HostKeyChanged`；成功后 `ssh_transports.register(&id, ...)` 再 `ssh::spawn`；
    - `Sftp`：同样支持复用（`connect_sftp_on`）或 `ssh::connect_sftp`（新认证），`ssh::spawn_sftp` 无终端界面。
-5. **登记会话**：`sessions.insert(SessionHandle { info, tx, encoding: terminal_encoding(&profile), owner_thread, close_cancel, close_socket })`，返回 `Connected { info }`（`app.rs:460-468`）。
+5. **登记会话**：`sessions.insert(SessionHandle { info, tx, encoding: terminal_encoding(&profile), owner_thread, close_cancel, close_socket })`，返回 `Connected { info }`（`app.rs:463-471`）。
 
-`close_session(id, cancel_pending)`（`app.rs:489-508`）：撤销连接中状态并注销 SSH 传输映射 → 移除 `SessionHandle` → 置位 `close_cancel` → 若是 FTP 则 `close_socket.shutdown(Both)` → 发送 `SessionCommand::Close` 并丢弃发送端 → 串口会话 `join` owner 线程并处理 panic 错误。
+`close_session(id, cancel_pending)`（`app.rs:492-511`）：撤销连接中状态并注销 SSH 传输映射 → 移除 `SessionHandle` → 置位 `close_cancel` → 若是 FTP 则 `close_socket.shutdown(Both)` → 发送 `SessionCommand::Close` 并丢弃发送端 → 串口会话 `join` owner 线程并处理 panic 错误。
 
-`accept_host_key(id)`（`app.rs:476-483`）：`host_key_changes.peek(id)`（过期/未知返回错误）→ `ssh::accept_host_key(host, port, public_key)` 重写 `known_hosts` → 成功后 `forget(id)`。
+`accept_host_key(id)`（`app.rs:479-486`）：`host_key_changes.peek(id)`（过期/未知返回错误）→ `ssh::accept_host_key(host, port, public_key)` 重写 `known_hosts` → 成功后 `forget(id)`。
 
 ---
 
@@ -135,9 +135,9 @@
 
 ### 6.1 文件布局与常量
 
-- 路径辅助：`credentials_path_for`(1371)、`groups_path_for`(1375)、`sender_commands_path_for`(1379)、`command_history_path_for`(1383)、`appearance_path_for`(1387)；`portable_data_dir()`(1396) 检查可执行文件旁 `data/`；`config_dir()`(1408) 返回便携目录或 `dirs::config_dir()/EdgeTerm`。
+- 路径辅助：`credentials_path_for`(1373)、`groups_path_for`(1377)、`sender_commands_path_for`(1381)、`command_history_path_for`(1385)、`appearance_path_for`(1389)；`portable_data_dir()`(1398) 检查可执行文件旁 `data/`；`config_dir()`(1410) 返回便携目录或 `dirs::config_dir()/EdgeTerm`。
 - 上限：`MAX_SAVED_COMMANDS = 1000`、`MAX_COMMAND_HISTORY = 5000`、`MAX_HISTORY_COMMAND_LEN = 500`（`store.rs:20-22`）。
-- 文件：`sessions.json`、`credentials.json`、`session_groups.json`、`sender_commands.json`、`command_history.json`、`appearance.json`（后者的 `Appearance`/`WindowGeometry` 定义在 892/910）；背景图副本位于配置目录 `backgrounds/`（由 `app.rs:894-968` 管理）。
+- 文件：`sessions.json`、`credentials.json`、`session_groups.json`、`sender_commands.json`、`command_history.json`、`appearance.json`（后者的 `Appearance`/`WindowGeometry` 定义在 892/910）；背景图副本位于配置目录 `backgrounds/`（由 `app.rs:897-977` 管理）。
 
 ### 6.2 凭据保险库
 
@@ -148,9 +148,9 @@
 
 ### 6.3 加载、迁移与恢复
 
-`Store::load_from(path)`（`store.rs:222-297`）：
+`Store::load_from(path)`（`store.rs:222-299`）：
 
-1. 通过 `read_json_or_recover` 读取 `sessions.json`、`credentials.json`、分组、Sender、历史；JSON 损坏时原文件改名隔离并写入 `recovery_warnings`（隔离命名在 `store.rs:1254-1300` 附近）。
+1. 通过 `read_json_or_recover` 读取 `sessions.json`、`credentials.json`、分组、Sender、历史；JSON 损坏时原文件改名隔离并写入 `recovery_warnings`（隔离命名在 `store.rs:1256-1302` 附近）。
 2. 凭据加载：
    - `Encrypted` 信封 → `open_credentials` 解密；失败（换机器/换账户/损坏）则记日志、隔离 `credentials.json`、以空表和 `VaultKey::fresh()` 继续运行；
    - 旧明文 `Plain` → 立即标记 `reseal`，随后重写为加密信封；
@@ -158,25 +158,25 @@
 3. 遍历档案：调用 `fold_legacy_compat()`；把旧版内嵌的 `password`/`passphrase` 迁移进内存凭据表并清空字段。
 4. 若发生迁移或重新封印，立即 `store.persist()` 尽力落盘。
 
-写盘前检查：`persist` / `persist_credentials` / `persist_groups` / `persist_sender_commands` / `persist_command_history`（`store.rs:824-880`）都先调用 `ensure_recovery_writes_allowed`，存在未处理的恢复警告时拒绝写入。
+写盘前检查：`persist` / `persist_credentials` / `persist_groups` / `persist_sender_commands` / `persist_command_history`（`store.rs:826-882`）都先调用 `ensure_recovery_writes_allowed`，存在未处理的恢复警告时拒绝写入。
 
 ### 6.4 原子写入与后台写线程
 
-- `Writer`（`store.rs:1422-1510`）：持有 `mpsc::Sender<WriteJob>` 与线程 `edgeterm-store`；`WriteJob::Write{path, contents}` 由线程调用 `write_owner_only`，`WriteJob::Flush(done)` 作为退出屏障。`write()` 在序列化（调用方，持锁取快照）之后把字符串入队；线程不可用时回退为当前线程直写。`Drop` 先关闭队列排空任务再 `join`。`Store::flush()`（`store.rs:820-822`）等待屏障。
-- `write_owner_only(path, contents)`（`store.rs:1516-1545`）：生成同目录 `.edgeterm-<pid>-<serial>.tmp`，写入（Unix 0600）并刷盘后 `rename` 覆盖；失败时删除临时文件。`staging_path` 只用进程号 + 原子序号命名，避免文件名过长。
-- 外观文件 `appearance.json` 通过 `read_appearance`/`write_appearance`（`store.rs:1003-1013`）与 `APPEARANCE_LOCK`（921）单独序列化，提供 `startup_theme()`/`startup_compatibility_mode()`/`startup_window()`（926/936/946）及保存函数（931/941/951）。
+- `Writer`（`store.rs:1424-1512`）：持有 `mpsc::Sender<WriteJob>` 与线程 `edgeterm-store`；`WriteJob::Write{path, contents}` 由线程调用 `write_owner_only`，`WriteJob::Flush(done)` 作为退出屏障。`write()` 在序列化（调用方，持锁取快照）之后把字符串入队；线程不可用时回退为当前线程直写。`Drop` 先关闭队列排空任务再 `join`。`Store::flush()`（`store.rs:822-824`）等待屏障。
+- `write_owner_only(path, contents)`（`store.rs:1518-1547`）：生成同目录 `.edgeterm-<pid>-<serial>.tmp`，写入（Unix 0600）并刷盘后 `rename` 覆盖；失败时删除临时文件。`staging_path` 只用进程号 + 原子序号命名，避免文件名过长。
+- 外观文件 `appearance.json` 通过 `read_appearance`/`write_appearance`（`store.rs:1005-1015`）与 `APPEARANCE_LOCK`（923）单独序列化，提供 `startup_theme()`/`startup_compatibility_mode()`/`startup_window()`（928/938/948）及保存函数（933/943/953）。
 
 ### 6.5 业务校验与导入合并
 
-- `save`（`store.rs:365-423`）：生成 id、`fold_legacy_compat`、校验跳板链（存在性、循环、≤ `MAX_JUMP_HOPS`）、校验 `group_id` 类别匹配，更新档案与凭据并持久化。
-- `jump_chain`（`store.rs:333-363`）：递归解析跳板链并拒绝循环/缺失/非 SSH 传输类型。
-- `duplicate`（`store.rs:430`）：复制档案与秘密，名称用 `(copy)` / `(copy N)` 去重（`copy_name`，1042）。
-- `delete`（`store.rs:455`）：删除档案、其凭据、以及 `profile` 作用域的 Sender 命令。
-- 分组：`save_group`(481) 校验非空名称、不可改类别、父组存在且类别一致、禁止自环/移入子树；`delete_group`(531) 级联删除子树，把组内档案移到被删组的父组（`group_category`/`same_group_category` 在 1076/1084）。
-- Sender：`save_sender_command`(589) 校验非空、生成 id、上限 1000；`delete_sender_command`(611)。
-- 历史：`record_command`(631) 裁剪长度 ≤ 500、按 `(command, host)` 合并计数与 `last_used`、超 5000 按 LRU 淘汰；`delete_command_history`(674)、`clear_command_history`(686)。
-- 导出/导入：`snapshot`(695) 生成不含秘密的 `AppData`；`validate_app_data`(1023) 校验 `app`、`format` 在 1..=3；`redact_profile`(1063) 清空秘密；`import_data`(721-819) 合并分组（保类别、清无效父组、断环）、档案（redact、fold、清无效 `group_id`、秘密不迁移）、Sender 命令（scope 解析、按 id 替换、上限计入 `skipped_sender_commands`），最后依次持久化。
-- `is_data_file_path`(1016)：扩展名为 `.edgeterm`。
+- `save`（`store.rs:367-425`）：生成 id、`fold_legacy_compat`、校验跳板链（存在性、循环、≤ `MAX_JUMP_HOPS`）、校验 `group_id` 类别匹配，更新档案与凭据并持久化。
+- `jump_chain`（`store.rs:335-365`）：递归解析跳板链并拒绝循环/缺失/非 SSH 传输类型。
+- `duplicate`（`store.rs:432`）：复制档案与秘密，名称用 `(copy)` / `(copy N)` 去重（`copy_name`，1042）。
+- `delete`（`store.rs:457`）：删除档案、其凭据、以及 `profile` 作用域的 Sender 命令。
+- 分组：`save_group`(483) 校验非空名称、不可改类别、父组存在且类别一致、禁止自环/移入子树；`delete_group`(533) 级联删除子树，把组内档案移到被删组的父组（`group_category`/`same_group_category` 在 1076/1084）。
+- Sender：`save_sender_command`(591) 校验非空、生成 id、上限 1000；`delete_sender_command`(613)。
+- 历史：`record_command`(633) 裁剪长度 ≤ 500、按 `(command, host)` 合并计数与 `last_used`、超 5000 按 LRU 淘汰；`delete_command_history`(676)、`clear_command_history`(688)。
+- 导出/导入：`snapshot`(697) 生成不含秘密的 `AppData`；`validate_app_data`(1025) 校验 `app`、`format` 在 1..=3；`redact_profile`(1065) 清空秘密；`import_data`(723-821) 合并分组（保类别、清无效父组、断环）、档案（redact、fold、清无效 `group_id`、秘密不迁移）、Sender 命令（scope 解析、按 id 替换、上限计入 `skipped_sender_commands`），最后依次持久化。
+- `is_data_file_path`(1018)：扩展名为 `.edgeterm`。
 
 ---
 
@@ -193,7 +193,7 @@
 
 - `SftpRequest`（118-173）：`Home`、`List`、`Canonicalize`、`Mkdir`、`CreateFile`（不覆盖已有）、`Remove{is_dir, recursive, progress, cancel}`、`Rename`、`Download`、`DownloadDirectory`、`Upload`、`UploadDirectory`（复制类请求都携带 `progress: Arc<dyn ProgressSink>` 与 `CancelFlag`）。
 - `SftpResponse`（176-180）：`Listing(DirListing)` / `Path(String)` / `Done`。
-- `TransferProgress`（182-187）：`{ transferred: u64, total: u64 }`（camelCase）。
+- `TransferProgress`（184-187）：`{ transferred: u64, total: u64 }`（camelCase）。
 - `SessionCommand`（189-212）：`Write(Vec<u8>)`、`WriteConfirmed{data, reply}`、`Resize{cols, rows}`、`Sftp{request, reply}`、`QueryCwd{reply}`、`Close`。
 - `SessionHandle`（214-228）：`info`、`tx`（命令发送端）、`encoding: &'static Encoding`、`owner_thread: Option<JoinHandle<()>>`（串口）、`close_cancel: Arc<CancelFlag>`、`close_socket: Option<TcpStream>`（FTP）。
 - 上限：`COMMAND_QUEUE = 256`（233）、`MAX_WRITE_BYTES = 4 * 1024 * 1024`（237）。
@@ -259,7 +259,7 @@
 - `KEX_ORDER`（65-77）现代优先含 `MLKEM768X25519_SHA256`、`CURVE25519`、NIST ECDH、GEX/DH 组；`LEGACY_KEX`（93）= DH_G14_SHA1 / DH_GEX_SHA1 / DH_G1_SHA1；`KEX_EXTENSIONS`（97）；`CIPHER_ORDER`（103）含 ChaCha20-Poly1305、AES-GCM/CTR；`LEGACY_CIPHERS`（113）AES-CBC；`MAC_ORDER`（119）与 `LEGACY_MACS`（127）。
 - 时间与次数：`HANDSHAKE_TIMEOUT = 120s`、`AUTH_REPLY_TIMEOUT = 120s`、`CHANNEL_OPEN_TIMEOUT = 60s`、`CHANNEL_CLOSE_TIMEOUT = 2s`、`CHANNEL_WRITE_TIMEOUT = 30s`（139-146）、`MAX_AUTH_ROUNDS = 16`、`PASSWORD_ATTEMPTS = 3`、`SFTP_SUBSYSTEM_TIMEOUT = 5s`、`SFTP_HEALTH_INTERVAL = 5s`（42-56）、`GEX_MIN_GROUP_BITS = 2048`（132）。
 - `handshake_failure`（216）：把 russh 错误翻译为可操作提示，列出服务器实际算法；若服务器只提供 legacy 集合则提示开启兼容模式。
-- `client_config(profile)`（151）：按 `legacy_compat` 追加快照算法并启用宽松主机密钥编码；`pty_terminal_type`（1354）：legacy 档案请求 `xterm`，否则 `xterm-256color`。
+- `client_config(profile)`（151）：按 `legacy_compat` 追加快照算法并启用宽松主机密钥编码；`pty_terminal_type`（1356）：legacy 档案请求 `xterm`，否则 `xterm-256color`。
 
 **主机密钥（TOFU + 变更拒绝）**：
 
@@ -272,15 +272,15 @@
 - `SshConnection`（903，带 `transport()`）；`SftpConnection`（1053）；`SshTransports`（926）：`register`(958)/`forget`(964)/`begin_connect`(971)/`finish_connect`(994)/`cancel_connect`(1006)/`get`(1020)，配合 `ActiveConnect`（934-952）提供连接取消令牌。
 - `connect_handle`（1099）→ `connect_hop`（1158）：逐跳 TCP+握手+认证，后续跳通过上一跳的 `direct-tcpip` 通道连接；`run_cancellable`（1145）包装取消。
 - `connect`（1298）：新建共享传输后 `open_shell`；`connect_on`（1327）：复用已认证传输，仅开新 channel（复制标签页不重复 MFA）。
-- `open_shell`（1364）：开 session channel、请求 PTY（列宽按前端 `cols`/`rows`）、设置环境（`COLORTERM`/`TERM_PROGRAM`/LANG）、启动 shell；由 `spawn`（1977）驱动命令队列与读循环（`ssh.rs:2017-2050` 的聚合刷新）。`wait_channel_success`（1430）等待通道确认。
-- `authenticate` / `authenticate_inner`（1508/1538）：先 `none` 认证（获取可用方法并支持无密码设备）；按 `AuthKind` 执行 `password_method`（1645，最多 3 次并支持复用输入密码）、加载私钥（含 `expand_tilde`、`best_supported_rsa_hash`）、`authenticate_agent`（1890）；若服务器要求 `keyboard-interactive` 则进入 `keyboard_interactive`（1792，最多 16 轮，经 `AuthPrompter` 向 UI 提问）；`auth_failure`（1757）按认证方式生成错误。
-- `remote_cwd`（2234）与 `REMOTE_CWD_SCRIPT` 配合查询工作目录（超时 `REMOTE_CWD_TIMEOUT`，2230）。
+- `open_shell`（1366）：开 session channel、请求 PTY（列宽按前端 `cols`/`rows`）、设置环境（`COLORTERM`/`TERM_PROGRAM`/LANG）、启动 shell；由 `spawn`（1979）驱动命令队列与读循环（`ssh.rs:2017-2050` 的聚合刷新）。`wait_channel_success`（1432）等待通道确认。
+- `authenticate` / `authenticate_inner`（1508/1538）：先 `none` 认证（获取可用方法并支持无密码设备）；按 `AuthKind` 执行 `password_method`（1645，最多 3 次并支持复用输入密码）、加载私钥（含 `expand_tilde`、`best_supported_rsa_hash`）、`authenticate_agent`（1892）；若服务器要求 `keyboard-interactive` 则进入 `keyboard_interactive`（1792，最多 16 轮，经 `AuthPrompter` 向 UI 提问）；`auth_failure`（1759）按认证方式生成错误。
+- `remote_cwd`（2242）与 `REMOTE_CWD_SCRIPT` 配合查询工作目录（超时 `REMOTE_CWD_TIMEOUT`，2230）。
 
 **SFTP 实现**：
 
-- `connect_sftp`/`connect_sftp_on`（1466/1491）；`spawn_sftp`（2160）为纯 SFTP 会话（无终端），带 5s 健康检查，传输断开时上报。
-- `ensure_sftp`（2276）/`ensure_sftp_shared`（2324）：懒加载 SFTP 子系统，带 `SFTP_SUBSYSTEM_TIMEOUT`。
-- `run_sftp`（2332）将 `SftpRequest` 映射到 russh-sftp：Home/List/Canonicalize/Mkdir/CreateFile/Rename；`remove_remote_tree`（2494，拒绝远端根、不跟随符号链接、上报进度、响应 cancel）；`download_file`(2453)/`download_directory`(2534)/`upload_file`(2695)/`upload_directory`(2729)/`ensure_remote_directory`(2785)/`copy_local_file`(2785 后)/`copy_in_chunks`(2908)；进度经 `report_transfer_progress`(2935) 节流。
+- `connect_sftp`/`connect_sftp_on`（1466/1491）；`spawn_sftp`（2168）为纯 SFTP 会话（无终端），带 5s 健康检查，传输断开时上报。
+- `ensure_sftp`（2284）/`ensure_sftp_shared`（2332）：懒加载 SFTP 子系统，带 `SFTP_SUBSYSTEM_TIMEOUT`。
+- `run_sftp`（2340）将 `SftpRequest` 映射到 russh-sftp：Home/List/Canonicalize/Mkdir/CreateFile/Rename；`remove_remote_tree`（2494，拒绝远端根、不跟随符号链接、上报进度、响应 cancel）；`download_file`(2461)/`download_directory`(2542)/`upload_file`(2703)/`upload_directory`(2737)/`ensure_remote_directory`(2791)/`copy_local_file`(2785 后)/`copy_in_chunks`(2918)；进度经 `report_transfer_progress`(2945) 节流。
 - 文件传输安全统一走 `session/transfer.rs`。
 
 ### 8.7 `session/ftp.rs`
@@ -288,17 +288,17 @@
 - 常量：`CONNECT_TIMEOUT = 15s`、`IO_TIMEOUT = 60s`、进度间隔 50ms、块 1 MiB、编码标记 UTF8/GBK（`ftp.rs:25-30`）。
 - `FtpConnection`（32）、`connect`（44）：逐地址尝试连接（`connect_control`，110）、被动模式（`connect_data`，137，IPv6 用 EPSV）；`FtpEncoding`（148，`impl Encoding`）实现首个非 ASCII 字节判 UTF-8/GBK 的粘性编码探测；`configure_socket`（179）设置超时与 `TCP_NODELAY`。
 - `spawn`（188）：在阻塞线程顺序处理命令；`run_ftp`（250）实现 `SftpRequest` 委托（`canonicalize`，363；`remove_remote_tree`，377/393；`list_directory`，434）。
-- 目录列表降级：`list_directory` 优先 MLSD（`parse_listing`，490；`entry_from_file`，515），遇 `mlsd_unsupported`（479）永久降级 LIST，再失败用 `list_names`（539，NLST + CWD 探测）。
-- 传输：`download_file`(589)/`download_directory`(615)/`copy_remote_file`(708)/`upload_file`(753)/`upload_directory`(778)/`ensure_remote_directory`(814)/`copy_local_file`(828)/`copy_in_chunks`(927)；进度 `report_transfer_progress`(952)。安全落盘、临时名与备份复用 `session/transfer.rs`。
+- 目录列表降级：`list_directory` 优先 MLSD（`parse_listing`，490；`entry_from_file`，515），遇 `mlsd_unsupported`（481）永久降级 LIST，再失败用 `list_names`（539，NLST + CWD 探测）。
+- 传输：`download_file`(591)/`download_directory`(617)/`copy_remote_file`(710)/`upload_file`(755)/`upload_directory`(780)/`ensure_remote_directory`(816)/`copy_local_file`(830)/`copy_in_chunks`(929)；进度 `report_transfer_progress`(954)。安全落盘、临时名与备份复用 `session/transfer.rs`。
 
 ### 8.8 `session/transfer.rs`
 
 - `TRANSFER_PROGRESS_INTERVAL = 50ms`（20）。
-- 路径与目标安全：`safe_local_child(parent, name)`（25，拒绝 `/`、`\`、NUL、`.`、`..` 等）；`ensure_local_directory`（48）；`validate_local_file_target`（69，只允许新建或覆盖普通文件）；`temporary_target`（88）；`LocalCommit`（110-166，下载先写临时文件，提交时备份旧文件、原子替换、失败回滚、成功后清备份）；`backup_path`（168）。
-- 远端临时名与保护：`remote_temporary_target`（179）、`remote_backup_target`（196）、`is_remote_filesystem_root`（206）。
-- 上传计划：`UploadJob`/`UploadPlan`（234/242）、`plan_local_upload`（254）：远端目录父先子后、跳过符号链接目录与非普通文件、文件名须有效 UTF-8、总大小溢出报错。
-- `ProgressReporter`（330-368）：最多每 `TRANSFER_PROGRESS_INTERVAL` 回调一次，首尾强制上报。
-- 取消与登记：`TRANSFER_CANCELLED` 常量（369）、`CancelFlag`（376-424）、`Transfers`（426-460，按 id 保存活动取消标记）、`ActiveTransfer`（462-475，Drop 自动清理登记）。
+- 路径与目标安全：`safe_local_child(parent, name)`（25，拒绝 `/`、`\`、NUL、`.`、`..` 等）；`ensure_local_directory`（48）；`validate_local_file_target`（69，只允许新建或覆盖普通文件）；`temporary_target`（88）；`LocalCommit`（110-166，下载先写临时文件，提交时备份旧文件、原子替换、失败回滚、成功后清备份）；`backup_path`（173）。
+- 远端临时名与保护：`remote_temporary_target`（184）、`remote_backup_target`（201）、`is_remote_filesystem_root`（211）。
+- 上传计划：`UploadJob`/`UploadPlan`（239/247）、`plan_local_upload`（259）：远端目录父先子后、跳过符号链接目录与非普通文件、文件名须有效 UTF-8、总大小溢出报错。
+- `ProgressReporter`（335-373）：最多每 `TRANSFER_PROGRESS_INTERVAL` 回调一次，首尾强制上报。
+- 取消与登记：`TRANSFER_CANCELLED` 常量（374）、`CancelFlag`（381-429）、`Transfers`（426-460，按 id 保存活动取消标记）、`ActiveTransfer`（462-475，Drop 自动清理登记）。
 
 ### 8.9 `session/recording.rs`
 
@@ -345,11 +345,11 @@
 
 ## 10. 平台与辅助模块
 
-- `fonts.rs`（150 行实现）：`FontFamily { name, monospaced, symbols }`（27）；`system_font_families()`(35) 用 `fontdb` 扫系统字体、`latin_widths_agree`(92) 判等宽、`draws_nerd_font_icons`(115) 判私有区字形；`system_monospace_family()`(64) 在 Linux 上调用 fontconfig。供 GPUI 终端字体回退（`state.rs:1472-1488`）。
+- `fonts.rs`（150 行实现）：`FontFamily { name, monospaced, symbols }`（27）；`system_font_families()`(35) 用 `fontdb` 扫系统字体、`latin_widths_agree`(92) 判等宽、`draws_nerd_font_icons`(115) 判私有区字形；`system_monospace_family()`(64) 在 Linux 上调用 fontconfig。供 GPUI 终端字体回退（`state.rs:1470-1486`）。
 - `graphics_compat.rs`：`InjectedVariable`（23）与被注入变量全局表 `INJECTED`（29）；`apply()`(43) 在应用启动前按配置写入环境变量（Linux 禁用 WebKitGTK dmabuf 等；WebView2 参数用于旧环境兼容）；`injected()`(33) 供本地 shell 启动时恢复原始环境，避免污染子进程。
-- `nvidia_quirk.rs`：仅在 Linux 启用；`collect`(57) 读 sysfs 判 NVIDIA 专有驱动主 GPU，`session_type`(94)/`is_hyprland`(125) 判会话环境，`plan`(143) 决定是否注入 `WEBKIT_DISABLE_DMABUF_RENDERER`/`__NV_DISABLE_EXPLICIT_SYNC` 等（尊重用户已有设置，`ESCAPE_HATCH_VARS` 40），`apply`(186)、`injected`(178)。
+- `nvidia_quirk.rs`：仅在 Linux 启用；`collect`(59) 读 sysfs 判 NVIDIA 专有驱动主 GPU，`session_type`(94)/`is_hyprland`(125) 判会话环境，`plan`(143) 决定是否注入 `WEBKIT_DISABLE_DMABUF_RENDERER`/`__NV_DISABLE_EXPLICIT_SYNC` 等（尊重用户已有设置，`ESCAPE_HATCH_VARS` 40），`apply`(186)、`injected`(178)。
 - `logging.rs`：`MAX_BYTES = 1 MiB`（18），`LOG` 文件全局锁（20）；`install()`(24) 打开日志并安装 panic hook；`record(level, args)`(31) 格式化写入；`open_log()`(60) 轮转保留一个 `.1`；`log_dir()`(116) 与 `timestamp()`(126)。
-- 日志宏在 core 内广泛使用（如 `crate::log_error!`，见 `app.rs:290`、`session/ssh.rs`、`store.rs` 等）。
+- 日志宏在 core 内广泛使用（如 `crate::log_error!`，见 `app.rs:293`、`session/ssh.rs`、`store.rs` 等）。
 
 ---
 
@@ -359,8 +359,8 @@
 - 核心不变量速查：
   1. 事件队列有界（2048）+ 背压（`host.rs:44-56`）；命令队列有界（256）+ 满则报错（`session/mod.rs:289-302`）；输入单次上限 4 MiB。
   2. 输出先 8ms/64KiB 聚合（`session/mod.rs:25-29, 349-385`），减少事件与 UI 重绘。
-  3. 所有持久化写入走 `write_owner_only` 原子替换 + 独立写线程；损坏文件隔离并阻止覆盖（`store.rs:824-880, 1254-1300, 1422-1545`）。
+  3. 所有持久化写入走 `write_owner_only` 原子替换 + 独立写线程；损坏文件隔离并阻止覆盖（`store.rs:826-882, 1256-1302, 1424-1547`）。
   4. 凭据与公开档案分离，信封使用机器+用户派生密钥加密；跨机/跨账户不可解密（`store.rs:42-116`）。
-  5. 主机密钥变更必须由后端一次性 id 确认后重写 `known_hosts`（`app.rs:476-483`、`session/host_keys.rs:16-64`、`session/ssh.rs:719-783`）。
-  6. 本地写入受 `LocalScope` 与 `TransferAccess` 双重白名单限制；递归删除拒绝根且不跟随符号链接；传输落盘使用临时文件 + 备份 + 原子替换（`fs_local.rs:350-428`、`session/transfer.rs:25-230`）。
+  5. 主机密钥变更必须由后端一次性 id 确认后重写 `known_hosts`（`app.rs:479-486`、`session/host_keys.rs:16-64`、`session/ssh.rs:719-783`）。
+  6. 本地写入受 `LocalScope` 与 `TransferAccess` 双重白名单限制；递归删除拒绝根且不跟随符号链接；传输落盘使用临时文件 + 备份 + 原子替换（`fs_local.rs:350-428`、`session/transfer.rs:25-235`）。
   7. 错误结构化：`ErrorCode` + 模板 + 参数，`classify_message` 保证跨越通道后仍可本地化（`error.rs:29, 234, 548-680`）。

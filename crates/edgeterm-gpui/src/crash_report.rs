@@ -60,8 +60,14 @@ pub fn report_path() -> PathBuf {
 
 pub fn write_report(report: &str) -> Option<PathBuf> {
     let path = report_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        eprintln!(
+            "EdgeTerm: cannot create crash report folder {}: {error}",
+            parent.display()
+        );
+        return None;
     }
     std::fs::File::create(&path)
         .and_then(|mut file| file.write_all(report.as_bytes()))

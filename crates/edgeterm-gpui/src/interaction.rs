@@ -243,7 +243,7 @@ impl EdgeTermApp {
         };
         match drag {
             DockDrag::PanelSize { .. } => {
-                let _ = self.settings.save();
+                self.save_settings();
                 self.refresh_terminal_sizes(cx);
             }
             DockDrag::PanelMove {
@@ -922,7 +922,7 @@ impl EdgeTermApp {
             return;
         }
         self.settings.sender_collapsed = !self.settings.sender_collapsed;
-        let _ = self.settings.save();
+        self.save_settings();
         self.refresh_terminal_sizes(cx);
         cx.notify();
     }

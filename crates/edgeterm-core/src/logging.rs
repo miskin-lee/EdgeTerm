@@ -78,7 +78,13 @@ fn open_log() -> Option<File> {
         let previous = dir.join("edgeterm.log.1");
         // Windows refuses to rename onto an existing file.
         let _ = std::fs::remove_file(&previous);
-        let _ = std::fs::rename(&path, previous);
+        if let Err(error) = std::fs::rename(&path, &previous) {
+            eprintln!(
+                "EdgeTerm: cannot rotate {} to {}: {error}",
+                path.display(),
+                previous.display()
+            );
+        }
     }
 
     let mut options = OpenOptions::new();
@@ -106,8 +112,12 @@ fn open_log() -> Option<File> {
         if file
             .metadata()
             .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0)
+            && let Err(error) = file.set_permissions(std::fs::Permissions::from_mode(0o600))
         {
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            eprintln!(
+                "EdgeTerm: cannot restrict permissions on {}: {error}",
+                path.display()
+            );
         }
     }
     Some(file)

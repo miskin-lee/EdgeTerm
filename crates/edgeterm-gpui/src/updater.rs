@@ -306,9 +306,18 @@ fn update_format(path: &std::path::Path) -> UpdateFormat {
 pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
     match update_format(path) {
         UpdateFormat::RawExecutable => replace_running_binary(lang, path),
+        #[cfg(target_os = "linux")]
         UpdateFormat::AppImage => install_appimage(lang, path),
+        #[cfg(not(target_os = "linux"))]
+        UpdateFormat::AppImage => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+        #[cfg(target_os = "linux")]
         UpdateFormat::Deb => install_deb(path),
+        #[cfg(not(target_os = "linux"))]
+        UpdateFormat::Deb => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+        #[cfg(target_os = "windows")]
         UpdateFormat::Msi => install_msi(path),
+        #[cfg(not(target_os = "windows"))]
+        UpdateFormat::Msi => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
         UpdateFormat::Other => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
     }
 }
@@ -325,9 +334,24 @@ fn replace_running_binary(lang: &str, path: &std::path::Path) -> Result<InstallO
     copy_staged(lang, path, &staged)?;
     let backup = current.with_extension("old");
     let _ = std::fs::remove_file(&backup);
-    let _ = std::fs::rename(&current, &backup);
+    std::fs::rename(&current, &backup).map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot replace the running binary: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     if let Err(error) = std::fs::rename(&staged, &current) {
-        let _ = std::fs::rename(&backup, &current);
+        if let Err(restore) = std::fs::rename(&backup, &current) {
+            return Err(crate::i18n::translate(
+                lang,
+                "Cannot replace the running binary: {error}; restoring the previous binary also failed: {restore}",
+                &[
+                    ("error", &error.to_string()),
+                    ("restore", &restore.to_string()),
+                ],
+            ));
+        }
         return Err(crate::i18n::translate(
             lang,
             "Cannot replace the running binary: {error}",
@@ -352,105 +376,92 @@ fn copy_staged(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o755));
+        std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o755)).map_err(
+            |error| {
+                crate::i18n::translate(
+                    lang,
+                    "Cannot make the update executable: {error}",
+                    &[("error", &error.to_string())],
+                )
+            },
+        )?;
     }
     Ok(())
 }
 
 /// Replaces the AppImage this process was started from. Running unpacked (no
 /// `APPIMAGE` path) leaves the download for the person to move into place.
+#[cfg(target_os = "linux")]
 fn install_appimage(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let target = std::env::var_os("APPIMAGE")
-            .filter(|value| !value.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::current_exe().ok().filter(|current| {
-                    current
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
-                })
-            });
-        let Some(target) = target else {
-            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
-        };
-        let staged = target.with_file_name(format!(
-            ".{}.new",
-            target
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "EdgeTerm.AppImage".into())
-        ));
-        if copy_staged(lang, path, &staged).is_err() {
-            let _ = std::fs::remove_file(&staged);
-            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
-        }
-        if std::fs::rename(&staged, &target).is_err() {
-            let _ = std::fs::remove_file(&staged);
-            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
-        }
-        Ok(InstallOutcome::Replaced)
+    let target = std::env::var_os("APPIMAGE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe().ok().filter(|current| {
+                current
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
+            })
+        });
+    let Some(target) = target else {
+        return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
+    };
+    let staged = target.with_file_name(format!(
+        ".{}.new",
+        target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "EdgeTerm.AppImage".into())
+    ));
+    if copy_staged(lang, path, &staged).is_err() {
+        let _ = std::fs::remove_file(&staged);
+        return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (lang, path);
-        Ok(InstallOutcome::Downloaded(path.to_path_buf()))
+    if std::fs::rename(&staged, &target).is_err() {
+        let _ = std::fs::remove_file(&staged);
+        return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
     }
+    Ok(InstallOutcome::Replaced)
 }
 
 /// Installs a `.deb` through the system package manager. A cancelled polkit
 /// prompt or a dependency error leaves the file on disk for a manual install.
+#[cfg(target_os = "linux")]
 fn install_deb(path: &std::path::Path) -> Result<InstallOutcome, String> {
-    #[cfg(target_os = "linux")]
-    {
-        let attempts: [(&str, &[&str]); 3] = [
-            ("pkexec", &["dpkg", "-i"]),
-            ("sudo", &["-n", "dpkg", "-i"]),
-            ("dpkg", &["-i"]),
-        ];
-        for (program, prefix) in attempts {
-            let mut command = std::process::Command::new(program);
-            command.args(prefix).arg(path);
-            match command.status() {
-                Ok(status) if status.success() => return Ok(InstallOutcome::Replaced),
-                Ok(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
-            }
+    let attempts: [(&str, &[&str]); 3] = [
+        ("pkexec", &["dpkg", "-i"]),
+        ("sudo", &["-n", "dpkg", "-i"]),
+        ("dpkg", &["-i"]),
+    ];
+    for (program, prefix) in attempts {
+        let mut command = std::process::Command::new(program);
+        command.args(prefix).arg(path);
+        match command.status() {
+            Ok(status) if status.success() => return Ok(InstallOutcome::Replaced),
+            Ok(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
         }
-        Ok(InstallOutcome::Downloaded(path.to_path_buf()))
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        Ok(InstallOutcome::Downloaded(std::path::PathBuf::from(path)))
-    }
+    Ok(InstallOutcome::Downloaded(path.to_path_buf()))
 }
 
 /// Runs the Windows Installer passively so the package replaces the running
 /// copy and restarts EdgeTerm afterwards.
+#[cfg(target_os = "windows")]
 fn install_msi(path: &std::path::Path) -> Result<InstallOutcome, String> {
-    #[cfg(target_os = "windows")]
+    match helper_command("msiexec")
+        .arg("/i")
+        .arg(path)
+        .arg("/passive")
+        .arg("/norestart")
+        .status()
     {
-        match helper_command("msiexec")
-            .arg("/i")
-            .arg(path)
-            .arg("/passive")
-            .arg("/norestart")
-            .status()
-        {
-            Ok(status) if status.success() || status.code() == Some(3010) => {
-                Ok(InstallOutcome::Replaced)
-            }
-            _ => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+        Ok(status) if status.success() || status.code() == Some(3010) => {
+            Ok(InstallOutcome::Replaced)
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        Ok(InstallOutcome::Downloaded(std::path::PathBuf::from(path)))
+        _ => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
     }
 }
 

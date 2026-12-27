@@ -676,8 +676,11 @@ impl TmuxSession {
         }
         let bytes = text.as_bytes().to_vec();
         let pane = pane.to_string();
+        let tx = self.event_tx.clone();
         runtime().spawn(async move {
-            let _ = send_tmux_bytes(&client, &pane, &bytes).await;
+            if let Err(error) = send_tmux_bytes(&client, &pane, &bytes).await {
+                let _ = tx.try_send(TmuxUiEvent::Error(error));
+            }
         });
         true
     }
@@ -687,8 +690,11 @@ impl TmuxSession {
             return;
         };
         let command = command.to_string();
+        let tx = self.event_tx.clone();
         runtime().spawn(async move {
-            let _ = client.request(&command).await;
+            if let Err(error) = client.request(&command).await {
+                let _ = tx.try_send(TmuxUiEvent::Error(error));
+            }
         });
     }
 
@@ -775,11 +781,15 @@ impl TmuxSession {
         let Some(client) = self.client.clone() else {
             return;
         };
+        let tx = self.event_tx.clone();
         runtime().spawn(async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            let _ = client
+            if let Err(error) = client
                 .request(&format!("refresh-client -C {window_id}:{cols}x{rows}"))
-                .await;
+                .await
+            {
+                let _ = tx.try_send(TmuxUiEvent::Error(error));
+            }
         });
     }
 }

@@ -446,9 +446,6 @@ mod tests {
         let f = fixture();
         let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         let order_cb = order.clone();
-        let output_order = order.clone();
-        let outputs = f.outputs.clone();
-        let _ = outputs;
         let completed: TmuxCompleted = Arc::new(move |_| {
             order_cb.lock().push("completed");
             Ok(())
@@ -489,7 +486,6 @@ mod tests {
         lines(&f.client, &["%begin 1 3 1", "%error 1 3 1"]);
         let error = runtime().block_on(next).unwrap_err();
         assert_eq!(error, "tmux command failed");
-        let _ = output_order;
         f.client.stop(None);
     }
 

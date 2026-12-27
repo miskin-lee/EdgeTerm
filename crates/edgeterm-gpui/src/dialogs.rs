@@ -1,6 +1,6 @@
 //! Session / authentication / confirmation dialogs and dialog key routing.
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, KeyDownEvent};
 
 use edgeterm_core::model::{AuthKind, AuthPrompt, SessionGroup, SessionKind, SessionProfile};
 
@@ -555,10 +555,9 @@ impl EdgeTermApp {
 
     pub fn open_auth_dialog(&mut self, prompt: AuthPrompt, cx: &mut Context<Self>) {
         self.form.clear();
-        for (i, field) in prompt.prompts.iter().enumerate() {
+        for i in 0..prompt.prompts.len() {
             let key = format!("auth-{i}");
             self.form.set(&key, String::new());
-            let _ = field;
         }
         self.form.active = Some("auth-0".into());
         self.dialog = Some(Dialog::Auth { prompt });
@@ -852,11 +851,11 @@ impl EdgeTermApp {
         match key {
             "confirm_close" => {
                 self.settings.confirm_close = self.form.bool("confirm_close");
-                let _ = self.settings.save();
+                self.save_settings();
             }
             "record" => {
                 self.settings.default_record = self.form.bool("record");
-                let _ = self.settings.save();
+                self.save_settings();
             }
             "legacy_compat"
                 if self.form.bool("legacy_compat")
@@ -1055,12 +1054,7 @@ impl EdgeTermApp {
 
     // --- dialog key handling ------------------------------------------------
 
-    pub fn handle_dialog_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn handle_dialog_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
 
@@ -1135,7 +1129,7 @@ impl EdgeTermApp {
                     let remember = self.paste_warning_remember;
                     self.confirm_paste_warning(remember, cx);
                 }
-                _ => self.confirm_dialog(window, cx),
+                _ => self.confirm_dialog(cx),
             }
             return;
         }
@@ -1216,10 +1210,7 @@ impl EdgeTermApp {
     pub fn cancel_dialog(&mut self, cx: &mut Context<Self>) {
         let dialog = self.dialog.take();
         match dialog {
-            Some(Dialog::HostKey {
-                change, session_id, ..
-            }) => {
-                let _ = change;
+            Some(Dialog::HostKey { session_id, .. }) => {
                 self.close_session_now(&session_id, cx);
             }
             Some(Dialog::Auth { prompt }) => {
@@ -1314,19 +1305,13 @@ impl EdgeTermApp {
         .detach();
     }
 
-    pub fn confirm_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.dialog.clone() else {
             return;
         };
-        let _ = window;
         match dialog {
             Dialog::Session(_) => self.session_dialog_save(true, cx),
-            Dialog::HostKey {
-                change,
-                session_id,
-                profile,
-                pane_id,
-            } => {
+            Dialog::HostKey { change, session_id } => {
                 if let Err(error) = self.service.accept_host_key(&change.id) {
                     self.toast(self.tr_args(
                         "Could not accept host key: {error}",
@@ -1336,9 +1321,7 @@ impl EdgeTermApp {
                     return;
                 }
                 self.dialog = None;
-                let _ = pane_id;
                 self.reconnect_session(&session_id, cx);
-                let _ = profile;
                 self.focus_kind = FocusKind::Terminal;
                 cx.notify();
             }
@@ -1450,7 +1433,7 @@ impl EdgeTermApp {
             Dialog::Shortcuts { .. } => {
                 if let Some(draft) = self.shortcuts_draft.take() {
                     self.settings.shortcuts = draft;
-                    let _ = self.settings.save();
+                    self.save_settings();
                 }
                 self.dialog = None;
                 self.focus_kind = FocusKind::Terminal;
@@ -1481,8 +1464,7 @@ impl EdgeTermApp {
             Dialog::Input(_) => {
                 self.submit_dialog_input(cx);
             }
-            Dialog::ImportSessions { data, path } => {
-                let _ = path;
+            Dialog::ImportSessions { data, .. } => {
                 self.dialog = None;
                 match self.service.import_app_data(data) {
                     Ok(summary) => {
@@ -1570,18 +1552,22 @@ impl EdgeTermApp {
                 self.dialog = None;
                 let old_image = self.settings.background_image.clone();
                 self.settings.import_value(&value);
-                let _ = self.settings.save();
+                let saved = self.save_settings();
                 self.apply_settings_live_change(old_image, cx);
-                self.toast("Settings imported");
+                if saved {
+                    self.toast("Settings imported");
+                }
                 cx.notify();
             }
             Dialog::ConfirmResetSettings => {
                 self.dialog = None;
                 let old_image = self.settings.background_image.clone();
                 self.settings = crate::settings::Settings::default();
-                let _ = self.settings.save();
+                let saved = self.save_settings();
                 self.apply_settings_live_change(old_image, cx);
-                self.toast("Settings restored to defaults");
+                if saved {
+                    self.toast("Settings restored to defaults");
+                }
             }
         }
     }

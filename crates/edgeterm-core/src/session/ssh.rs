@@ -2080,7 +2080,13 @@ pub fn spawn(
                             }
                         }
                         Some(SessionCommand::Resize { cols, rows }) => {
-                            let _ = writer.window_change(cols as u32, rows as u32, 0, 0).await;
+                            if let Err(error) =
+                                writer.window_change(cols as u32, rows as u32, 0, 0).await
+                            {
+                                crate::log_error!(
+                                    "EdgeTerm: could not resize the SSH terminal: {error}"
+                                );
+                            }
                         }
                         Some(SessionCommand::Sftp { request, reply }) => {
                             // The setup runs off the session loop as well: an old
@@ -2887,8 +2893,10 @@ where
                     None => format!("cannot commit the uploaded file to {remote_owned}: {error}"),
                 }));
             }
-            if had_previous {
-                let _ = commit_sftp.remove_file(&backup).await;
+            if had_previous
+                && let Err(error) = commit_sftp.remove_file(&backup).await
+            {
+                crate::log_error!("EdgeTerm: could not remove remote backup {backup}: {error}");
             }
             Ok(())
         }

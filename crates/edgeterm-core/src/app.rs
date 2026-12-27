@@ -57,11 +57,14 @@ fn spawn_detached(command: &mut std::process::Command) -> Result<()> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn().map_err(err)?;
-    let _ = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("edgeterm-open".into())
         .spawn(move || {
-            let _ = child.wait();
-        });
+            if let Err(error) = child.wait() {
+                crate::log_error!("EdgeTerm: could not reap helper process: {error}");
+            }
+        })
+        .map_err(err)?;
     Ok(())
 }
 
@@ -941,9 +944,15 @@ impl AppService {
             for entry in entries.flatten() {
                 let other = entry.file_name();
                 let other = other.to_string_lossy();
-                if other.starts_with("background-") && other != name && Some(other.as_ref()) != keep
+                if other.starts_with("background-")
+                    && other != name
+                    && Some(other.as_ref()) != keep
+                    && let Err(error) = std::fs::remove_file(entry.path())
                 {
-                    let _ = std::fs::remove_file(entry.path());
+                    crate::log_error!(
+                        "EdgeTerm: could not remove old background image {}: {error}",
+                        entry.path().display()
+                    );
                 }
             }
         }

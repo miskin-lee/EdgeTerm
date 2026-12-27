@@ -1559,7 +1559,6 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].start, target.start);
 
-        let _ = (total, sb_len);
         let highlight = build_find_highlight(&matches, 0, None);
         assert_eq!(highlight.rows.len(), 7);
         let first_row = matches[0].segments[0].row;

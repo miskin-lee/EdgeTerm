@@ -348,7 +348,9 @@ impl EdgeTermApp {
                 for path in &paths {
                     self.service.grant_transfer_path(path, TransferKind::Read);
                 }
-                let _ = respond.try_send(paths);
+                if respond.try_send(paths).is_err() {
+                    return Err("The transfer ended before the files were chosen".into());
+                }
                 Ok(())
             }
             InputAction::ZmodemOffer { respond, .. } => {
@@ -360,7 +362,9 @@ impl EdgeTermApp {
                     return Err("Enter an absolute file path".into());
                 }
                 self.service.grant_transfer_path(&path, TransferKind::Write);
-                let _ = respond.try_send(Some(path));
+                if respond.try_send(Some(path)).is_err() {
+                    return Err("The transfer ended before the save location was chosen".into());
+                }
                 Ok(())
             }
         }
@@ -608,13 +612,17 @@ impl EdgeTermApp {
         {
             // The copy made by this dialog is referenced by nothing once the
             // image is removed again, so it can go now.
-            let _ = self.service.delete_background_image(&picked);
+            if let Err(error) = self.service.delete_background_image(&picked) {
+                edgeterm_core::log_error!(
+                    "EdgeTerm: could not delete unused background image {picked}: {error}"
+                );
+            }
         }
         self.settings.background_image = new_image;
         self.settings.background_opacity = draft.background_opacity;
         self.settings.background_fit = draft.background_fit;
         self.settings.normalize();
-        let _ = self.settings.save();
+        self.save_settings();
         self.apply_settings_live_change(old_image, cx);
         self.dialog = None;
         self.focus_kind = FocusKind::Terminal;
@@ -633,12 +641,16 @@ impl EdgeTermApp {
     ) {
         if old_image != self.settings.background_image
             && let Some(old) = old_image
+            && let Err(error) = self.service.delete_background_image(&old)
         {
-            let _ = self.service.delete_background_image(&old);
+            edgeterm_core::log_error!("EdgeTerm: could not delete background image {old}: {error}");
         }
-        let _ = self
+        if let Err(error) = self
             .service
-            .save_startup_theme(crate::state::core_theme(self.settings.theme));
+            .save_startup_theme(crate::state::core_theme(self.settings.theme))
+        {
+            edgeterm_core::log_error!("EdgeTerm: could not save the startup theme: {error}");
+        }
         self.background_image_path = self
             .settings
             .background_image
@@ -648,10 +660,14 @@ impl EdgeTermApp {
         if self.settings.background_image.is_some() && self.background_image_path.is_none() {
             // The copy vanished from disk; clear the dangling setting instead
             // of rendering a broken path on every frame.
-            if let Some(name) = self.settings.background_image.take() {
-                let _ = self.service.delete_background_image(&name);
+            if let Some(name) = self.settings.background_image.take()
+                && let Err(error) = self.service.delete_background_image(&name)
+            {
+                edgeterm_core::log_error!(
+                    "EdgeTerm: could not delete missing background image {name}: {error}"
+                );
             }
-            let _ = self.settings.save();
+            self.save_settings();
         }
         // Scrollback only feeds the parser when a session is built, so tell
         // every open terminal about the new limit now.
@@ -672,8 +688,11 @@ impl EdgeTermApp {
         if let Some(draft) = self.display_draft.take()
             && let Some(name) = draft.picked_image
             && Some(&name) != self.settings.background_image.as_ref()
+            && let Err(error) = self.service.delete_background_image(&name)
         {
-            let _ = self.service.delete_background_image(&name);
+            edgeterm_core::log_error!(
+                "EdgeTerm: could not delete background image {name}: {error}"
+            );
         }
     }
 
@@ -897,7 +916,12 @@ impl EdgeTermApp {
                     cx.notify();
                 });
                 if relaunch {
-                    let _ = crate::updater::relaunch(&relaunch_lang);
+                    if let Err(message) = crate::updater::relaunch(&relaunch_lang) {
+                        let _ = this.update(cx, |app, cx| {
+                            app.update_state = crate::updater::UpdateState::Error { message };
+                            cx.notify();
+                        });
+                    }
                     break;
                 }
                 if done {
@@ -1149,12 +1173,16 @@ impl EdgeTermApp {
 
     // --- settings -----------------------------------------------------------
 
-    pub fn save_settings(&mut self) {
-        if let Err(error) = self.settings.save() {
-            self.toast(self.tr_args(
-                "Could not save settings: {error}",
-                &[("error", &error.to_string())],
-            ));
+    pub fn save_settings(&mut self) -> bool {
+        match self.settings.save() {
+            Ok(()) => true,
+            Err(error) => {
+                self.toast(self.tr_args(
+                    "Could not save settings: {error}",
+                    &[("error", &error.to_string())],
+                ));
+                false
+            }
         }
     }
 

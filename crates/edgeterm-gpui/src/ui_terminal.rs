@@ -502,9 +502,8 @@ impl EdgeTermApp {
                         })
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                let _ = event;
                                 this.request_close_session(&tab_close, cx);
                             }),
                         )
@@ -1927,9 +1926,8 @@ impl EdgeTermApp {
                         .hover(move |style| style.bg(rgb(theme.bg_hover)))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                let _ = event;
                                 this.accept_suggestion(&sid, index, cx);
                             }),
                         )

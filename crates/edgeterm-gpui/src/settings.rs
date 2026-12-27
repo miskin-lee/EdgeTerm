@@ -51,7 +51,7 @@ fn settings_writer() -> &'static mpsc::Sender<SettingsJob> {
 
 fn write_settings_file(path: &std::path::Path, text: &str) -> edgeterm_core::error::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
     store::write_owner_only(path, text)
 }
@@ -547,8 +547,10 @@ impl Settings {
     /// Waits until every queued settings write has reached disk.
     pub fn flush() {
         let (done, wait) = mpsc::channel();
-        if settings_writer().send(SettingsJob::Flush(done)).is_ok() {
-            let _ = wait.recv();
+        if settings_writer().send(SettingsJob::Flush(done)).is_ok() && wait.recv().is_err() {
+            edgeterm_core::log_error!(
+                "EdgeTerm: settings writer stopped before the flush completed"
+            );
         }
     }
 
