@@ -1108,19 +1108,19 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     {
         return Some((ErrorCode::JumpHostTunnelTimeout, values(&[via])));
     }
-    if let Some(rest) = message.strip_prefix("cannot check the host key of ") {
-        if let Some((before, detail)) = rest.split_once(": ") {
-            if let Some((address, via)) = before.split_once(" via ") {
-                return Some((
-                    ErrorCode::HostKeyCheckFailedVia,
-                    values(&[address, via, detail]),
-                ));
-            }
+    if let Some(rest) = message.strip_prefix("cannot check the host key of ")
+        && let Some((before, detail)) = rest.split_once(": ")
+    {
+        if let Some((address, via)) = before.split_once(" via ") {
             return Some((
-                ErrorCode::HostKeyCheckFailed,
-                values(&[before, detail]),
+                ErrorCode::HostKeyCheckFailedVia,
+                values(&[address, via, detail]),
             ));
         }
+        return Some((
+            ErrorCode::HostKeyCheckFailed,
+            values(&[before, detail]),
+        ));
     }
     if let Some(rest) = message.strip_prefix("cannot reach the ssh agent: ") {
         return Some((ErrorCode::AgentUnreachable, values(&[rest])));
@@ -1135,13 +1135,13 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
             values(&[named_pipe, pageant]),
         ));
     }
-    if let Some(rest) = message.strip_prefix("cannot reach ") {
-        if let Some((before, reason)) = rest.split_once(": ") {
-            if let Some((address, via)) = before.split_once(" via ") {
-                return Some((ErrorCode::SshUnreachableVia, values(&[address, via, reason])));
-            }
-            return Some((ErrorCode::SshUnreachable, values(&[before, reason])));
+    if let Some(rest) = message.strip_prefix("cannot reach ")
+        && let Some((before, reason)) = rest.split_once(": ")
+    {
+        if let Some((address, via)) = before.split_once(" via ") {
+            return Some((ErrorCode::SshUnreachableVia, values(&[address, via, reason])));
         }
+        return Some((ErrorCode::SshUnreachable, values(&[before, reason])));
     }
     if let Some(error) = message.strip_prefix("the server refused another channel on this connection (sshd limits them with MaxSessions, 10 by default): ") {
         return Some((ErrorCode::SshChannelLimitRefused, values(&[error])));
@@ -1251,10 +1251,10 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     {
         return Some((ErrorCode::RemoteCommitTaskStopped, values(&[backup, remote])));
     }
-    if let Some(rest) = message.strip_prefix("cannot read ") {
-        if let Some((path, error)) = rest.split_once(": ") {
-            return Some((ErrorCode::CannotReadPath, values(&[path, error])));
-        }
+    if let Some(rest) = message.strip_prefix("cannot read ")
+        && let Some((path, error)) = rest.split_once(": ")
+    {
+        return Some((ErrorCode::CannotReadPath, values(&[path, error])));
     }
 
     // Telnet.

@@ -484,10 +484,6 @@ impl EdgeTermApp {
             .display_edit
             .as_ref()
             .filter(|edit| edit.field == field);
-        let shown = match editing {
-            Some(edit) => edit.text.value.clone(),
-            None => value,
-        };
         let bounds_map = self.display_slider_bounds.clone();
         let track = div()
             .relative()
@@ -530,7 +526,7 @@ impl EdgeTermApp {
                 .left_0()
                 .size_full(),
             );
-        let boxed = div()
+        let mut boxed = div()
             .w(px(56.0))
             .h(px(30.0))
             .flex_shrink_0()
@@ -555,8 +551,26 @@ impl EdgeTermApp {
                     cx.stop_propagation();
                     this.begin_display_edit(field, cx);
                 }),
-            )
-            .child(shown);
+            );
+        boxed = match editing {
+            Some(edit) => {
+                let (before, preedit, after) =
+                    self.field_parts(&edit.text.value, edit.text.cursor, true);
+                let mut content = boxed.child(before);
+                if !preedit.is_empty() {
+                    content = content.child(
+                        div()
+                            .text_color(rgb(theme.accent))
+                            .underline()
+                            .child(preedit),
+                    );
+                }
+                content
+                    .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
+                    .child(after)
+            }
+            None => boxed.child(value),
+        };
         div()
             .flex()
             .flex_row()
@@ -608,29 +622,46 @@ impl EdgeTermApp {
             .display_edit
             .as_ref()
             .filter(|edit| edit.field == field)
-            .map(|edit| edit.text.value.clone());
+            .map(|edit| edit.text.clone());
         let open = self.display_font_menu == Some(panel) || editing.is_some();
-        let typed = editing.clone().unwrap_or_default();
+        let typed = editing
+            .as_ref()
+            .map(|text| text.value.clone())
+            .unwrap_or_default();
         let mut label_box = div()
+            .flex()
+            .flex_row()
+            .items_center()
             .flex_1()
             .min_w(px(0.0))
-            .truncate()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .text_size(px(12.0))
-            .text_color(rgb(theme.fg))
-            .child(match &editing {
-                Some(text) if !text.is_empty() => text.clone(),
-                Some(_) => String::new(),
-                None if current.is_empty() => self.tr("System default").to_string(),
-                None => current.clone(),
-            });
+            .text_color(rgb(theme.fg));
         if let Some(text) = &editing {
-            if text.is_empty() {
+            let (before, preedit, after) = self.field_parts(&text.value, text.cursor, true);
+            if text.value.is_empty() && preedit.is_empty() {
                 label_box = label_box
                     .text_color(rgb(theme.fg_faint))
                     .child(self.tr("System default").to_string());
+            } else {
+                label_box = label_box.child(before);
+                if !preedit.is_empty() {
+                    label_box = label_box.child(
+                        div()
+                            .text_color(rgb(theme.accent))
+                            .underline()
+                            .child(preedit),
+                    );
+                }
+                label_box = label_box
+                    .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
+                    .child(after);
             }
-        } else if !current.is_empty() {
-            label_box = label_box.font_family(current.clone());
+        } else if current.is_empty() {
+            label_box = label_box.child(self.tr("System default").to_string());
+        } else {
+            label_box = label_box.font_family(current.clone()).child(current.clone());
         }
         let mut picker = div().flex().flex_col().gap_1().w_full().child(
             div()

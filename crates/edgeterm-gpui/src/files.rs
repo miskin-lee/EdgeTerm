@@ -643,29 +643,37 @@ impl EdgeTermApp {
         } else {
             item.name.clone()
         };
-        let local = match edgeterm_core::fs_local::drag_staging_path(&name) {
-            Ok(path) => path,
+        let local = match self
+            .remote_edits
+            .local_path(self.lang(), &session_id, &item.path, &name)
+        {
+            Ok(local) => local,
             Err(error) => {
-                self.toast(self.tr_args(
-                    "Cannot open file: {error}",
-                    &[("error", &error.to_string())],
-                ));
+                self.toast(error);
                 cx.notify();
                 return;
             }
         };
+        let transfer_id = self.begin_transfer(
+            Some(session_id.clone()),
+            crate::state::TransferKindUi::Download,
+            name.clone(),
+        );
+        let transfer_for_task = transfer_id.clone();
         let chosen_app = app;
         let service = self.service.clone();
         let remote_path = item.path.clone();
-        let item_path = item.path.clone();
+        let remote_edit_path = item.path.clone();
+        let local_clone = local.clone();
         let local_str = local.to_string_lossy().to_string();
+        let session = session_id.clone();
         let handle = crate::state::runtime().spawn_blocking(move || {
             crate::state::runtime()
                 .block_on(service.sftp_download(
-                    &session_id,
+                    &session,
                     remote_path,
                     local_str,
-                    Some("open-with".into()),
+                    Some(transfer_for_task),
                 ))
                 .map_err(|error| error.to_string())
         });
@@ -674,6 +682,7 @@ impl EdgeTermApp {
             let _ = this.update(cx, |app, cx| {
                 match result {
                     Ok(()) => {
+                        app.settle_transfer(&transfer_id, Ok(Ok(())), false);
                         let local_str = local.to_string_lossy().to_string();
                         let opened = match chosen_app.as_deref() {
                             Some(app_name) => app.service.open_local_with_app(&local_str, app_name),
@@ -684,6 +693,16 @@ impl EdgeTermApp {
                                 if let Some(app_name) = chosen_app.as_deref() {
                                     app.remember_open_with_app(app_name);
                                 }
+                                app.remote_edits.watch(
+                                    &session_id,
+                                    &remote_edit_path,
+                                    local_clone,
+                                );
+                                let message = app.tr_args(
+                                    "Editing {name} from {path} — saves upload back",
+                                    &[("name", &name), ("path", &remote_edit_path)],
+                                );
+                                app.toast(message);
                             }
                             Err(error) => app.toast(app.tr_args(
                                 "Cannot open file: {error}",
@@ -691,10 +710,13 @@ impl EdgeTermApp {
                             )),
                         }
                     }
-                    Err(error) => app.toast(app.tr_args(
-                        "Cannot download {path}: {error}",
-                        &[("path", &item_path), ("error", &error)],
-                    )),
+                    Err(error) => {
+                        app.settle_transfer(&transfer_id, Ok(Err(error.clone())), false);
+                        app.toast(app.tr_args(
+                            "Cannot download {path}: {error}",
+                            &[("path", &remote_edit_path), ("error", &error)],
+                        ));
+                    }
                 }
                 cx.notify();
             });
@@ -734,15 +756,21 @@ impl EdgeTermApp {
 
     /// Downloads a remote file into the staging folder a system drag hands
     /// out; the pointer's press starts it so a drag can pick it up.
-    pub fn prepare_remote_drag(&mut self, side: SideRef, item: FileItem, cx: &mut Context<Self>) {
+    pub fn prepare_remote_drag(&mut self, side: SideRef, item: FileItem) {
         if item.is_dir {
             return;
         }
         let Some(session_id) = self.remote_session_for(&side) else {
             return;
         };
-        if self.remote_drag_staging.lock().contains_key(&item.path) {
-            return;
+        if let Some(existing) = self.remote_drag_staging.lock().get(&item.path).cloned() {
+            match existing.state() {
+                crate::state::RemoteDragState::Downloading
+                | crate::state::RemoteDragState::Ready => return,
+                crate::state::RemoteDragState::Failed => {
+                    self.remote_drag_staging.lock().remove(&item.path);
+                }
+            }
         }
         let name = if item.name.is_empty() {
             "file".to_string()
@@ -752,26 +780,55 @@ impl EdgeTermApp {
         let Ok(local) = edgeterm_core::fs_local::drag_staging_path(&name) else {
             return;
         };
+        let transfer_id = format!("drag-stage-{}", uuid::Uuid::new_v4());
+        let entry = std::sync::Arc::new(crate::state::RemoteDragStaging::new(
+            local.clone(),
+            transfer_id.clone(),
+        ));
+        self.remote_drag_staging
+            .lock()
+            .insert(item.path.clone(), entry.clone());
         let service = self.service.clone();
         let remote_path = item.path.clone();
         let key = item.path.clone();
         let staged = self.remote_drag_staging.clone();
         let local_str = local.to_string_lossy().to_string();
-        let handle = crate::state::runtime().spawn_blocking(move || {
+        crate::state::runtime().spawn_blocking(move || {
             let result = crate::state::runtime().block_on(service.sftp_download(
                 &session_id,
                 remote_path,
                 local_str,
-                Some("drag".into()),
+                Some(transfer_id),
             ));
-            if result.is_ok() {
-                staged.lock().insert(key, local);
+            entry.finish(result.is_ok());
+            if result.is_err() {
+                let _ = std::fs::remove_file(&entry.path);
+                let mut map = staged.lock();
+                if map
+                    .get(&key)
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &entry))
+                {
+                    map.remove(&key);
+                }
             }
         });
-        cx.spawn(async move |_, _| {
-            let _ = handle.await;
-        })
-        .detach();
+    }
+
+    /// Cancels a staging download whose drag ended before the system picked
+    /// the payload up, matching the baseline release-to-cancel behavior.
+    pub fn release_remote_drag(&mut self, key: &str) {
+        let entry = self.remote_drag_staging.lock().get(key).cloned();
+        let Some(entry) = entry else {
+            return;
+        };
+        if entry.handed.load(std::sync::atomic::Ordering::Relaxed)
+            || entry.state() != crate::state::RemoteDragState::Downloading
+        {
+            return;
+        }
+        self.service.cancel_transfer(&entry.transfer_id);
+        entry.finish(false);
+        self.remote_drag_staging.lock().remove(key);
     }
 
     /// Downloads a remote file into its temp copy, opens it with the default
@@ -1328,6 +1385,17 @@ impl EdgeTermApp {
         id: &str,
         result: Result<Result<(), String>, tokio::task::JoinError>,
     ) {
+        self.settle_transfer(id, result, true);
+    }
+
+    /// Records the finished transfer; when `announce` is false the caller
+    /// shows its own follow-up message instead of the generic completion toast.
+    pub fn settle_transfer(
+        &mut self,
+        id: &str,
+        result: Result<Result<(), String>, tokio::task::JoinError>,
+        announce: bool,
+    ) {
         let error = match result {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(error),
@@ -1340,6 +1408,9 @@ impl EdgeTermApp {
             transfer.done = true;
             transfer.cancelling = false;
             transfer.error = error.clone();
+        }
+        if !announce {
+            return;
         }
         if let Some(error) = error {
             self.toast(error);

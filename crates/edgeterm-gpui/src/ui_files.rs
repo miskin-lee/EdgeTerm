@@ -479,20 +479,32 @@ impl EdgeTermApp {
                 );
             if self.side_is_remote(side) {
                 // A remote file is downloaded into the staging folder while
-                // the pointer is held; once it lands the drag offers it.
+                // the pointer is held; the payload resolver waits for a large
+                // file to finish landing instead of dropping the drag.
                 let staged = self.remote_drag_staging.clone();
                 let drag_side = side.clone();
                 let drag_item = item.clone();
+                let release_item = item.clone();
                 row = row
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.prepare_remote_drag(drag_side.clone(), drag_item.clone(), cx);
+                        cx.listener(move |this, _, _, _| {
+                            this.prepare_remote_drag(drag_side.clone(), drag_item.clone());
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            this.release_remote_drag(&release_item.path);
                         }),
                     )
                     .on_drag(item.clone(), |_, _, _, cx| cx.new(|_| gpui::Empty))
                     .external_drag_payload(move |item: &FileItem, _, _| {
-                        let path = staged.lock().get(&item.path).cloned()?;
+                        let entry = staged.lock().get(&item.path).cloned()?;
+                        entry
+                            .handed
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        let path = entry.wait_ready()?;
                         Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
                             vec![(path, item.is_dir)],
                         )))

@@ -21,13 +21,85 @@ use crate::tmux_protocol::{
 
 const WINDOW_FORMAT: &str = "#{window_id}\t#{window_active}\t#{window_visible_layout}\t#{window_layout}\t#{pane_id}\t#{q:window_name}";
 
+const MODE_FORMAT: &str = "#{cursor_x},#{cursor_y},#{alternate_on},#{cursor_flag},#{insert_flag},#{keypad_cursor_flag},#{keypad_flag},#{mouse_standard_flag},#{mouse_button_flag},#{mouse_all_flag},#{mouse_utf8_flag},#{mouse_sgr_flag},#{bracket_paste_flag},#{scroll_region_upper},#{scroll_region_lower},#{wrap_flag},#{alternate_saved_x},#{alternate_saved_y},#{pane_width},#{pane_height}";
+
+/// Pane state reported by `display-message`, in the order of `MODE_FORMAT`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TmuxRestoreModes {
+    cursor_x: u16,
+    cursor_y: u16,
+    alternate_on: bool,
+    cursor_flag: bool,
+    insert_flag: bool,
+    keypad_cursor_flag: bool,
+    keypad_flag: bool,
+    mouse_standard_flag: bool,
+    mouse_button_flag: bool,
+    mouse_all_flag: bool,
+    mouse_utf8_flag: bool,
+    mouse_sgr_flag: bool,
+    bracket_paste_flag: bool,
+    scroll_region_upper: u16,
+    scroll_region_lower: u16,
+    wrap_flag: bool,
+    alternate_saved_x: u16,
+    alternate_saved_y: u16,
+    pane_width: u16,
+    pane_height: u16,
+}
+
+impl TmuxRestoreModes {
+    fn parse(lines: &[Vec<u8>]) -> Option<Self> {
+        let line = lines.first()?;
+        let text = String::from_utf8_lossy(line);
+        let values: Vec<i64> = text
+            .trim()
+            .split(',')
+            .map(|part| part.trim().parse::<i64>().unwrap_or(0))
+            .collect();
+        if values.len() < 20 {
+            return None;
+        }
+        let number = |index: usize| values[index].clamp(0, i64::from(u16::MAX)) as u16;
+        let flag = |index: usize| values[index] != 0;
+        Some(Self {
+            cursor_x: number(0),
+            cursor_y: number(1),
+            alternate_on: flag(2),
+            cursor_flag: flag(3),
+            insert_flag: flag(4),
+            keypad_cursor_flag: flag(5),
+            keypad_flag: flag(6),
+            mouse_standard_flag: flag(7),
+            mouse_button_flag: flag(8),
+            mouse_all_flag: flag(9),
+            mouse_utf8_flag: flag(10),
+            mouse_sgr_flag: flag(11),
+            bracket_paste_flag: flag(12),
+            scroll_region_upper: number(13),
+            scroll_region_lower: number(14),
+            wrap_flag: flag(15),
+            alternate_saved_x: number(16),
+            alternate_saved_y: number(17),
+            pane_width: number(18),
+            pane_height: number(19),
+        })
+    }
+}
+
 pub enum TmuxUiEvent {
     Output { pane: String, bytes: Vec<u8> },
     Notify(String),
     Failure(String),
     Error(String),
     Windows(Vec<Vec<u8>>),
-    Restored { pane: String, lines: Vec<Vec<u8>> },
+    Restored {
+        pane: String,
+        saved: Vec<Vec<u8>>,
+        screen: Vec<Vec<u8>>,
+        modes: Vec<Vec<u8>>,
+        pending: Vec<Vec<u8>>,
+    },
     Refresh,
 }
 
@@ -293,12 +365,26 @@ impl TmuxSession {
         let tx = self.event_tx.clone();
         let pane_id = pane.to_string();
         runtime().spawn(async move {
-            let command = format!("capture-pane -p -e -C -J -S -{history} -t {pane_id}");
-            match client.request(&command).await {
-                Ok(lines) => {
+            let commands = vec![
+                format!("capture-pane -p -e -C -J -a -q -t {pane_id}"),
+                format!("capture-pane -p -e -C -J -S -{history} -t {pane_id}"),
+                format!("display-message -p -t {pane_id} '{MODE_FORMAT}'"),
+                format!("capture-pane -p -P -C -t {pane_id}"),
+            ];
+            // One command list keeps live pane output from slipping between
+            // the screen snapshots and the mode query.
+            match client.batch(commands, None).await {
+                Ok(mut groups) => {
+                    let pending = groups.pop().unwrap_or_default();
+                    let modes = groups.pop().unwrap_or_default();
+                    let screen = groups.pop().unwrap_or_default();
+                    let saved = groups.pop().unwrap_or_default();
                     let _ = tx.try_send(TmuxUiEvent::Restored {
                         pane: pane_id,
-                        lines,
+                        saved,
+                        screen,
+                        modes,
+                        pending,
                     });
                 }
                 Err(error) => {
@@ -336,16 +422,22 @@ impl TmuxSession {
                 self.apply_windows(lines);
                 true
             }
-            TmuxUiEvent::Restored { pane, lines } => {
+            TmuxUiEvent::Restored {
+                pane,
+                saved,
+                screen,
+                modes,
+                pending,
+            } => {
                 if let Some(entry) = self.panes.get_mut(&pane) {
-                    entry.view.process(b"\x1bc");
-                    let count = lines.len();
-                    for (index, line) in lines.into_iter().enumerate() {
-                        entry.view.process(&tmux_bytes(&line));
-                        if index + 1 < count {
-                            entry.view.process(b"\r\n");
-                        }
-                    }
+                    apply_restore(
+                        &mut entry.view,
+                        &saved,
+                        &screen,
+                        TmuxRestoreModes::parse(&modes),
+                        &pending,
+                        &mut entry.stream,
+                    );
                     entry.ready = true;
                     entry.restoring = false;
                 }
@@ -709,6 +801,87 @@ impl TmuxSession {
     }
 }
 
+/// Replays the captured screens and modes into a fresh pane view before live
+/// output resumes: history, alternate screen, cursor, scroll region, mouse
+/// reporting and bracketed paste all have to match the pane the user left.
+fn apply_restore(
+    view: &mut TerminalView,
+    saved: &[Vec<u8>],
+    screen: &[Vec<u8>],
+    modes: Option<TmuxRestoreModes>,
+    pending: &[Vec<u8>],
+    stream: &mut TmuxPaneStream,
+) {
+    if let Some(modes) = modes
+        && modes.pane_width > 0
+        && modes.pane_height > 0
+    {
+        view.resize(modes.pane_width, modes.pane_height);
+    }
+    view.process(b"\x1bc");
+    let write_lines = |view: &mut TerminalView, lines: &[Vec<u8>]| {
+        let count = lines.len();
+        for (index, line) in lines.iter().enumerate() {
+            view.process(&tmux_bytes(line));
+            if index + 1 < count {
+                view.process(b"\r\n");
+            }
+        }
+    };
+    if let Some(modes) = modes
+        && modes.alternate_on
+    {
+        write_lines(view, saved);
+        let enter = format!(
+            "\x1b[{};{}H\x1b[?1049h\x1b[H",
+            u32::from(modes.alternate_saved_y) + 1,
+            u32::from(modes.alternate_saved_x) + 1
+        );
+        view.process(enter.as_bytes());
+    }
+    write_lines(view, screen);
+    if let Some(modes) = modes {
+        let dec = |number: u32, enabled: bool| {
+            format!("\x1b[?{number}{}", if enabled { 'h' } else { 'l' })
+        };
+        let mut sequence = String::from("\x1b[0m");
+        sequence.push_str(&format!(
+            "\x1b[{};{}r",
+            u32::from(modes.scroll_region_upper) + 1,
+            u32::from(modes.scroll_region_lower) + 1
+        ));
+        sequence.push_str(&format!(
+            "\x1b[{};{}H",
+            u32::from(modes.cursor_y) + 1,
+            u32::from(modes.cursor_x) + 1
+        ));
+        sequence.push_str(&dec(25, modes.cursor_flag));
+        sequence.push_str(&dec(1, modes.keypad_cursor_flag));
+        sequence.push_str(&dec(7, modes.wrap_flag));
+        sequence.push_str(if modes.keypad_flag { "\x1b=" } else { "\x1b>" });
+        sequence.push_str(if modes.insert_flag {
+            "\x1b[4h"
+        } else {
+            "\x1b[4l"
+        });
+        for (number, enabled) in [
+            (1000, modes.mouse_standard_flag),
+            (1002, modes.mouse_button_flag),
+            (1003, modes.mouse_all_flag),
+            (1005, modes.mouse_utf8_flag),
+            (1006, modes.mouse_sgr_flag),
+            (2004, modes.bracket_paste_flag),
+        ] {
+            sequence.push_str(&dec(number, enabled));
+        }
+        view.process(sequence.as_bytes());
+    }
+    for line in pending {
+        let filtered = stream.feed(&tmux_bytes(line));
+        view.process(&filtered);
+    }
+}
+
 fn tmux_unescape_name(value: &str) -> String {
     let mut output = String::new();
     let mut chars = value.chars();
@@ -722,4 +895,65 @@ fn tmux_unescape_name(value: &str) -> String {
         }
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pane_modes_from_display_message() {
+        let line = b"12,7,1,1,0,1,1,1,1,0,0,1,1,2,23,1,5,6,120,40".to_vec();
+        let modes = TmuxRestoreModes::parse(&[line]).expect("modes");
+        assert_eq!(modes.cursor_x, 12);
+        assert_eq!(modes.cursor_y, 7);
+        assert!(modes.alternate_on);
+        assert!(modes.cursor_flag);
+        assert!(!modes.insert_flag);
+        assert!(modes.keypad_cursor_flag);
+        assert!(modes.keypad_flag);
+        assert!(modes.mouse_standard_flag);
+        assert!(modes.mouse_button_flag);
+        assert!(!modes.mouse_all_flag);
+        assert!(modes.mouse_sgr_flag);
+        assert!(modes.bracket_paste_flag);
+        assert_eq!(modes.scroll_region_upper, 2);
+        assert_eq!(modes.scroll_region_lower, 23);
+        assert!(modes.wrap_flag);
+        assert_eq!(modes.alternate_saved_x, 5);
+        assert_eq!(modes.alternate_saved_y, 6);
+        assert_eq!(modes.pane_width, 120);
+        assert_eq!(modes.pane_height, 40);
+        assert!(TmuxRestoreModes::parse(&[]).is_none());
+        assert!(TmuxRestoreModes::parse(&[b"1,2,3".to_vec()]).is_none());
+    }
+
+    #[test]
+    fn restore_replays_alt_screen_mouse_and_paste_modes() {
+        let mut view = TerminalView::new(80, 24, None, 100);
+        let mut stream = TmuxPaneStream::new();
+        let modes = TmuxRestoreModes::parse(&[
+            b"3,4,1,1,0,1,0,1,1,0,0,1,1,2,22,1,5,6,80,24".to_vec()
+        ]);
+        apply_restore(
+            &mut view,
+            &[b"alternate".to_vec()],
+            &[b"normal".to_vec()],
+            modes,
+            &[],
+            &mut stream,
+        );
+        assert!(view.screen().alternate_screen());
+        assert_eq!(view.screen().cursor_position(), (4, 3));
+        assert_ne!(
+            view.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::None
+        );
+        assert_eq!(
+            view.screen().mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+        assert!(view.screen().bracketed_paste());
+        assert!(view.screen().application_cursor());
+    }
 }

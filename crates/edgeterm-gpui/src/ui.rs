@@ -1530,6 +1530,11 @@ impl EdgeTermApp {
 
         let filter_focused = self.focus_kind == FocusKind::SessionFilter;
         let filter_value = self.session_filter.value.clone();
+        let (filter_before, filter_preedit, filter_after) = self.field_parts(
+            &self.session_filter.value,
+            self.session_filter.cursor,
+            filter_focused,
+        );
         let mut filter_input = div()
             .flex()
             .flex_row()
@@ -1561,20 +1566,39 @@ impl EdgeTermApp {
                     .text_size(px(11.0))
                     .child("⌕"),
             );
-        if filter_value.is_empty() {
+        if filter_value.is_empty() && filter_preedit.is_empty() {
             filter_input = filter_input.child(
                 div()
                     .text_color(rgb(theme.fg_faint))
                     .child(self.tr("Filter sessions").to_string()),
             );
         } else {
-            filter_input = filter_input.child(
-                div()
-                    .flex_grow(1.0)
-                    .min_w(px(0.0))
-                    .truncate()
-                    .child(filter_value),
-            );
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_grow(1.0)
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap();
+            if !filter_before.is_empty() {
+                row = row.child(filter_before);
+            }
+            if !filter_preedit.is_empty() {
+                row = row.child(
+                    div()
+                        .text_color(rgb(theme.accent))
+                        .underline()
+                        .child(filter_preedit),
+                );
+            }
+            if filter_focused {
+                row = row.child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)));
+            }
+            if !filter_after.is_empty() {
+                row = row.child(filter_after);
+            }
+            filter_input = filter_input.child(row);
         }
 
         div()

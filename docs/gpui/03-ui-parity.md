@@ -3,7 +3,7 @@
 > 基准：分支 `oi-io_update-fixd`（Tauri 2 + React 19 + Zustand + xterm.js，前端源码在 `src/`）
 > 重构：分支 `gpui`（纯 Rust + GPUI，`crates/edgeterm-gpui`、`crates/edgeterm-core`）
 > 说明：表中“基准”列给 `src/...:行号`，“gpui”列给 `crates/edgeterm-gpui/src/...:行号`。状态标记：**已修复**（本轮改动）／**保留**（有意保留的实现差异）／**待办**（仍未移植）。
-> 校验方式：`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets`（无告警）、`cargo test --workspace`（core 127 passed / 2 ignored + gpui 123 passed 全绿）。本机的 X 会话无法创建 GL 上下文，二进制启动即 abort，基准提交同样如此，因此界面部分以代码比对 + 单测验证，未做运行截图。
+> 校验方式：`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets`（无告警）、`cargo test --workspace`（core 127 passed / 2 ignored + gpui 130 passed 全绿）。本机的 X 会话无法创建 GL 上下文，二进制启动即 abort，基准提交同样如此，因此界面部分以代码比对 + 单测验证，未做运行截图。
 
 ---
 
@@ -62,10 +62,10 @@
 | 41 | 标签条 tooltip | 协议·地址·活动 | 无 | **已修复** |
 | 42 | 崩溃页说明 | “界面已停止渲染，会话仍在运行…” | 缺 | **已修复** |
 | 43 | 底栏最小高度 | 只有“底栏仅含 Sender”才 120 | Sender 可见即 120 | **已修复** |
-| 44 | 应用内更新 | 下载/安装/重启 | 仅打开 Releases | **已修复**（§5.2；安装包类型见 §5.3 剩余项） |
+| 44 | 应用内更新 | 下载/安装/重启 | 仅打开 Releases | **已修复**（§5.2；§5.4 补 `.deb`/`.msi`/`.AppImage` 安装） |
 | 45 | 远端文件“打开 + 回写监视” | `remoteEditPath` + `watchRemoteEdit` | 双击=下载到本地目录且不打开 | **已修复**（§5.2） |
-| 46 | 拖出到系统 | 本地/远端三路（promised/staging） | 无 | **已修复**（§5.1/§5.2） |
-| 47 | tmux 窗格 | 每窗格完整终端（选区/复制/查找/滚动/拖拽 resize） | 只读文本 + 点击选中 | **已修复**（§5.2/§5.3） |
+| 46 | 拖出到系统 | 本地/远端三路（promised/staging） | 无 | **已修复**（§5.1/§5.2；§5.4 远端大文件等待暂存完成、松手取消） |
+| 47 | tmux 窗格 | 每窗格完整终端（选区/复制/查找/滚动/拖拽 resize/模式恢复） | 只读文本 + 点击选中 | **已修复**（§5.2/§5.3；§5.4 模式恢复补全） |
 | 48 | 面板拖拽插入线 | 3px 插入线 | 只画区域 | **已修复**（§5.1） |
 | 49 | 文件图标 | material-icon-theme 精确映射 | 6 类字形 | **已修复**（§5.2） |
 | 50 | 自绘窗口按钮 | Win/Linux 右上三角 | 原生装饰 | **已修复**（§5.2；macOS 保留系统红绿灯） |
@@ -149,7 +149,7 @@
 2. **远端文件打开与回写监视**：**已修复**（§5.2 `remote_edit.rs`）。
 3. **拖出到系统**：**已修复**（§5.1/§5.2 本地与远端暂存拖出）；大文件时序见 §5.3 剩余项。
 4. **tmux 窗格内的选区/复制/查找/滚动/拖拽 resize**：**已修复**（§5.2 选区/复制/查找/resize，§5.3 滚轮/全选）。
-5. **面板拖拽插入线、标签序号、material 图标、自绘窗口按钮**：**已修复**（§5.1/§5.2）；仅标签活动粒子动画、macOS 红绿灯保留系统实现。
+5. **面板拖拽插入线、标签序号、material 图标、自绘窗口按钮**：**已修复**（§5.1/§5.2）；标签活动粒子动画已在 §5.4 补齐，macOS 红绿灯保留系统实现。
 6. **查找导航超过 1000 条**：**已修复**（§5.1）。
 7. **回滚行数热改**：**已修复**（§5.1 `set_scrollback_limit`；构造前无历史时立即生效）。
 8. **设置对话框本地化**：**已修复**（§5.2；§5.3 再补 toast 与文件选择器提示）。
@@ -203,8 +203,8 @@
 
 1. ~~tmux 窗格滚轮回滚与窗格内全选~~ —— **第三轮已补齐**（§5.3）。
 2. macOS 上窗口按钮交给系统红绿灯，未画自绘按钮（平台差异）。
-3. 更新安装只处理裸二进制；`.deb`/`.msi`/`.AppImage` 只提示文件位置。
-4. 远端文件拖出依赖下载在拖动开始前完成，大文件可能来不及。
+3. ~~更新安装只处理裸二进制；`.deb`/`.msi`/`.AppImage` 只提示文件位置。~~ —— **第四轮已补齐**（§5.4）。
+4. ~~远端文件拖出依赖下载在拖动开始前完成，大文件可能来不及。~~ —— **第四轮已补齐**（§5.4）。
 
 > 校验：第二轮改动后 `cargo clippy --workspace --all-targets` 零告警，`cargo test --workspace` 全绿（core 148 passed / 2 ignored，gpui 120 passed），`zh-CN.json` 补齐 12 个新键（共 937 条）。
 
@@ -239,9 +239,23 @@
 ### 5.3.3 仍保留的后续项
 
 1. macOS 窗口按钮保留系统红绿灯（平台差异）。
-2. 更新安装只处理裸二进制；`.deb`/`.msi`/`.AppImage` 只提示文件位置。
-3. 远端拖出 / 远端 Open With 依赖提前完成下载，大文件存在时序窗口。
-4. tmux 恢复仍以普通屏文本为主，`restoreTmuxPane` 的 alt screen / 鼠标 / bracketed paste / scroll region 模式未完整恢复。
-5. 标签活动粒子动画未移植。
-6. 崩溃页 `role=alert` 与“再次渲染异常”兜底在 GPUI 无 DOM/错误边界对应物，未单独实现。
-7. 自定义文本字段的 IME 已支持提交与组合态按键保护，但未绘制内联 preedit 文本；终端内仍显示 preedit 叠加。
+2. 崩溃页 `role=alert` 与“再次渲染异常”兜底在 GPUI 无 DOM/错误边界对应物，未单独实现。
+
+---
+
+## 5.4 第四轮收尾（剩余五项）
+
+| 区域 | 问题 / 差异 | 处理 |
+|---|---|---|
+| 应用内更新安装 | 只替换裸 ELF/PE，`.deb`/`.msi`/`.AppImage` 仅提示文件路径 | `updater.rs` 增加 `classify_update`：按扩展名与 AppImage 魔数识别格式，避免把 AppImage 当裸 ELF 覆盖。AppImage 替换 `$APPIMAGE`（或 `.AppImage` 自身）并 `relaunch` 优先启动该路径；`.deb` 依次尝试 `pkexec dpkg -i` / `sudo -n dpkg -i` / `dpkg -i`；`.msi` 调用 `msiexec /i … /passive /norestart` 并接受 3010；安装器不可用或失败时回退保留文件并提示路径 |
+| 远端拖出大文件 | 仅当暂存副本已下载完成才返回 payload，大文件拖动会变成无 payload | `RemoteDragStaging` 以状态机 + condvar 记录暂存：按下开始下载、`external_drag_payload` 等待暂存落盘后再把本地路径交给系统；松手时若尚未交出 payload 则取消传输并移除暂存项；新增单测覆盖成功/失败唤醒 |
+| 远端 Open With 大文件 | 每次下载到新暂存目录、无进度、打开后不回写监视 | 改用 `remote_edits.local_path` 复用远端编辑副本，创建 `Download` 传输项显示进度/可取消，下载完成后再打开并注册 `watch` 回写，成功后沿用“Editing … saves upload back”提示 |
+| tmux 恢复模式 | 只恢复普通屏文本，alt screen / 鼠标 / bracketed paste / scroll region 丢失 | `request_restore` 改为一次 `client.batch` 取 alt 屏、主屏历史、`display-message` 20 项模式与 pending 输出；`apply_restore` 依次重置、按 alt 屏状态恢复并切回、恢复滚动区域/光标/自动换行/插入/应用键盘/应用光标/鼠标三种追踪与 UTF-8·SGR 编码/括号粘贴，再喂入 pending；补解析与模式恢复单测 |
+| 标签活动粒子 | 只有活动点与 tooltip，无粒子动画 | 新增 `render_tab_particles`：后台运行标签绘制流光线与 6 个按基准时长/延迟下落的粒子，后台完成标签绘制 12% 会话色底、顶部 2px 色条与 680ms 完成爆散；`state.rs` 启动自适应 33ms/100ms ticker 并记录 `completed_at`，无动画时停止刷新；补粒子帧与混色单测 |
+| 自定义字段 IME preedit | 可提交并保护组合态，但输入框不显示内联 preedit | `field_parts` 统一按光标拆分文本并插入 preedit；接入 `render_text_field`（Sender 三字段/Filer 路径）、Find 查询、会话过滤、表单字段（密码框以圆点掩码）、Display 数值与字体内联编辑；preedit 用强调色下划线绘制；补 `split_field_parts` 单测 |
+
+### 5.4.1 本轮验证
+
+- `cargo check --workspace --all-targets`：通过。
+- `cargo clippy --workspace --all-targets`：零告警。
+- `cargo test --workspace`：core 127 passed / 2 ignored，gpui 130 passed，全绿。

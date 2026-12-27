@@ -988,10 +988,12 @@ impl EdgeTermApp {
             .get(key)
             .map(|text| text.cursor)
             .unwrap_or(0);
-        let chars: Vec<char> = display.chars().collect();
-        let cursor = cursor.min(chars.len());
-        let before: String = chars[..cursor].iter().collect();
-        let after: String = chars[cursor..].iter().collect();
+        let (before, mut preedit, after) =
+            self.field_parts(&display, cursor, active && self.dialog.is_some());
+        if secret && !show_secret && !preedit.is_empty() {
+            preedit = "•".repeat(preedit.chars().count());
+        }
+        let showing_preedit = !preedit.is_empty();
         let key_owned = key.to_string();
         let mut input = div()
             .flex()
@@ -1017,14 +1019,23 @@ impl EdgeTermApp {
                     cx.notify();
                 }),
             )
-            .child(before)
+            .child(before);
+        if !preedit.is_empty() {
+            input = input.child(
+                div()
+                    .text_color(rgb(theme.accent))
+                    .underline()
+                    .child(preedit),
+            );
+        }
+        input = input
             .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(if active {
                 theme.accent
             } else {
                 theme.bg_field
             })))
             .child(after);
-        if display.is_empty() && !placeholder.is_empty() {
+        if display.is_empty() && !showing_preedit && !placeholder.is_empty() {
             input = input.child(
                 div()
                     .ml(px(-1.0))

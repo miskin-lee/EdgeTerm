@@ -105,6 +105,8 @@ pub struct SessionUi {
     /// Whether the running command is an agentic CLI session.
     pub activity_kind_ai: bool,
     pub command_activity: CommandActivity,
+    /// When a background command finished, driving the completion particles.
+    pub completed_at: Option<std::time::Instant>,
     /// Whether the submitted command is an agentic CLI session.
     pub ai_session: bool,
     /// Whether the CLI has an open turn (a keystroke opened it, quiet ends it).
@@ -148,6 +150,7 @@ impl SessionUi {
         if self.command_activity == CommandActivity::Running || self.ai_session {
             return;
         }
+        self.completed_at = None;
         let ai = command.map(is_ai_session_command).unwrap_or(false);
         if ai {
             // An agentic CLI runs until the user quits it, so the session
@@ -180,6 +183,8 @@ impl SessionUi {
                     CommandActivity::Complete
                 };
             }
+            self.completed_at = (self.command_activity == CommandActivity::Complete)
+                .then(std::time::Instant::now);
             return;
         }
         if ai {
@@ -193,6 +198,8 @@ impl SessionUi {
         } else {
             CommandActivity::Complete
         };
+        self.completed_at = (self.command_activity == CommandActivity::Complete)
+            .then(std::time::Instant::now);
     }
 
     pub fn clear_activity(&mut self) {
@@ -200,6 +207,7 @@ impl SessionUi {
         self.activity_kind_ai = false;
         self.ai_session = false;
         self.ai_turn = false;
+        self.completed_at = None;
     }
 
     pub fn activity_label(&self) -> Option<String> {
@@ -1115,6 +1123,74 @@ impl Default for FindUi {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteDragState {
+    Downloading,
+    Ready,
+    Failed,
+}
+
+/// A remote file being staged for a system drag. The drag payload resolver
+/// waits for the download to finish instead of dropping the drag when a large
+/// file is not ready the moment the pointer leaves the window.
+pub struct RemoteDragStaging {
+    pub path: PathBuf,
+    pub transfer_id: String,
+    state: Mutex<RemoteDragState>,
+    ready: parking_lot::Condvar,
+    pub handed: AtomicBool,
+}
+
+impl RemoteDragStaging {
+    pub fn new(path: PathBuf, transfer_id: String) -> Self {
+        Self {
+            path,
+            transfer_id,
+            state: Mutex::new(RemoteDragState::Downloading),
+            ready: parking_lot::Condvar::new(),
+            handed: AtomicBool::new(false),
+        }
+    }
+
+    pub fn state(&self) -> RemoteDragState {
+        *self.state.lock()
+    }
+
+    pub fn finish(&self, ok: bool) {
+        *self.state.lock() = if ok {
+            RemoteDragState::Ready
+        } else {
+            RemoteDragState::Failed
+        };
+        self.ready.notify_all();
+    }
+
+    /// Blocks until the staging download settles, then returns the local copy
+    /// when it succeeded.
+    pub fn wait_ready(&self) -> Option<PathBuf> {
+        let mut state = self.state.lock();
+        while *state == RemoteDragState::Downloading {
+            self.ready.wait(&mut state);
+        }
+        (*state == RemoteDragState::Ready).then(|| self.path.clone())
+    }
+}
+
+fn split_field_parts(
+    value: &str,
+    cursor: usize,
+    preedit: Option<&str>,
+) -> (String, String, String) {
+    let chars: Vec<char> = value.chars().collect();
+    let cursor = cursor.min(chars.len());
+    let before: String = chars[..cursor].iter().collect();
+    let after: String = chars[cursor..].iter().collect();
+    let preedit = preedit
+        .map(|text| text.replace(['\r', '\n'], " "))
+        .unwrap_or_default();
+    (before, preedit, after)
+}
+
 #[derive(Clone)]
 pub struct ScheduleState {
     pub token: u64,
@@ -1341,6 +1417,8 @@ pub struct EdgeTermApp {
     pub pane_bounds: Arc<Mutex<HashMap<PaneId, Bounds<Pixels>>>>,
     pub window_size: (f32, f32),
     pub cursor_visible: bool,
+    /// Start of the tab activity animation clock.
+    pub activity_origin: std::time::Instant,
     /// Horizontal advance of one terminal cell, measured from the buffer font
     /// so mouse mapping matches the rendered text grid.
     pub terminal_cell_w: f32,
@@ -1358,7 +1436,7 @@ pub struct EdgeTermApp {
     pub transfer_events: async_channel::Sender<TransferEvent>,
     pub remote_edits: crate::remote_edit::RemoteEdits,
     /// Remote files already downloaded for an external drag, keyed by path.
-    pub remote_drag_staging: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
+    pub remote_drag_staging: Arc<Mutex<HashMap<String, Arc<RemoteDragStaging>>>>,
     /// The terminal scrollbar being dragged and each terminal's track bounds.
     pub terminal_scrollbar_drag: Option<String>,
     pub terminal_scrollbar_bounds: Arc<Mutex<HashMap<String, Bounds<Pixels>>>>,
@@ -1506,6 +1584,7 @@ impl EdgeTermApp {
             pane_bounds: Arc::new(Mutex::new(HashMap::new())),
             window_size,
             cursor_visible: true,
+            activity_origin: std::time::Instant::now(),
             terminal_cell_w: initial_cell_w,
             monospace_family,
             symbol_fonts,
@@ -1575,6 +1654,7 @@ impl EdgeTermApp {
         app.start_remote_edit_pump(remote_edit_rx, cx);
         app.start_crash_watch(cx);
         app.start_cursor_blink(cx);
+        app.start_activity_animation(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
@@ -1610,7 +1690,7 @@ impl EdgeTermApp {
         let mut text = t(language, key).to_string();
         for (name, value) in args {
             let value = if *name == "error" {
-                crate::i18n::localize_diagnostic_text(language, *value)
+                crate::i18n::localize_diagnostic_text(language, value)
             } else {
                 (*value).to_string()
             };
@@ -1627,6 +1707,21 @@ impl EdgeTermApp {
             text = text.replacen("{}", arg, 1);
         }
         text
+    }
+
+    /// Splits a text field around its cursor, inserting the active IME
+    /// composition text when the field has focus so it can be drawn inline.
+    pub fn field_parts(
+        &self,
+        value: &str,
+        cursor: usize,
+        focused: bool,
+    ) -> (String, String, String) {
+        split_field_parts(
+            value,
+            cursor,
+            focused.then_some(self.ime_marked.as_str()),
+        )
     }
 
     /// Inserts committed input-method text into whichever non-terminal text
@@ -1648,10 +1743,10 @@ impl EdgeTermApp {
                     .filter(|ch| *ch != '\0')
                     .collect()
             };
-            if let Some(field) = self.form.active_text_mut() {
-                if !cleaned.is_empty() {
-                    field.insert(&cleaned);
-                }
+            if let Some(field) = self.form.active_text_mut()
+                && !cleaned.is_empty()
+            {
+                field.insert(&cleaned);
             }
             return true;
         }
@@ -1727,6 +1822,53 @@ impl EdgeTermApp {
                 if ok.is_err() {
                     break;
                 }
+            }
+        })
+        .detach();
+    }
+
+    pub fn tab_is_visible(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .and_then(|session| self.panes.get(&session.pane_id))
+            .is_some_and(|pane| pane.active_tab.as_deref() == Some(session_id))
+    }
+
+    fn has_tab_animation(&self) -> bool {
+        let now = std::time::Instant::now();
+        self.sessions.values().any(|session| {
+            if self.tab_is_visible(&session.id) {
+                return false;
+            }
+            match session.command_activity {
+                CommandActivity::Running => true,
+                CommandActivity::Complete => session
+                    .completed_at
+                    .is_some_and(|started| now.duration_since(started).as_millis() < 900),
+                CommandActivity::Idle => false,
+            }
+        })
+    }
+
+    fn start_activity_animation(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut was_animating = false;
+            loop {
+                let mut animate = false;
+                let ok = this.update(cx, |app, cx| {
+                    animate = app.has_tab_animation();
+                    if animate || was_animating {
+                        cx.notify();
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+                was_animating = animate;
+                let interval = if animate { 33 } else { 100 };
+                cx.background_executor()
+                    .timer(Duration::from_millis(interval))
+                    .await;
             }
         })
         .detach();
@@ -2002,6 +2144,7 @@ impl EdgeTermApp {
                 reported_cwd: None,
                 activity_kind_ai: false,
                 command_activity: CommandActivity::Idle,
+                completed_at: None,
                 ai_session: false,
                 ai_turn: false,
                 ai_last_activity_at: None,
@@ -3119,6 +3262,7 @@ impl EdgeTermApp {
                 } else {
                     session.ai_turn = true;
                     session.command_activity = CommandActivity::Running;
+                    session.completed_at = None;
                     session.activity_kind_ai = true;
                     true
                 }
@@ -7452,5 +7596,35 @@ mod tests {
             group_delete_consequence("en", 1, 0),
             "Its subgroups, 1 session will be deleted with it. This cannot be undone."
         );
+    }
+
+    #[test]
+    fn field_parts_insert_preedit_at_the_cursor() {
+        assert_eq!(
+            split_field_parts("abcd", 2, Some("ni\nhao")),
+            ("ab".into(), "ni hao".into(), "cd".into())
+        );
+        assert_eq!(
+            split_field_parts("ab", 99, None),
+            ("ab".into(), String::new(), String::new())
+        );
+        assert_eq!(
+            split_field_parts("", 0, Some("zhong")),
+            (String::new(), "zhong".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn remote_drag_staging_wakes_for_success_and_failure() {
+        let entry = RemoteDragStaging::new(PathBuf::from("/tmp/staged"), "id".into());
+        assert_eq!(entry.state(), RemoteDragState::Downloading);
+        entry.finish(true);
+        assert_eq!(entry.state(), RemoteDragState::Ready);
+        assert_eq!(entry.wait_ready(), Some(PathBuf::from("/tmp/staged")));
+
+        let failed = RemoteDragStaging::new(PathBuf::from("/tmp/staged"), "id".into());
+        failed.finish(false);
+        assert_eq!(failed.state(), RemoteDragState::Failed);
+        assert_eq!(failed.wait_ready(), None);
     }
 }

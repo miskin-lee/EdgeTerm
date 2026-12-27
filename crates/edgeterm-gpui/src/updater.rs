@@ -227,19 +227,71 @@ pub enum InstallOutcome {
     Downloaded(std::path::PathBuf),
 }
 
-/// Installs a downloaded update: a plain executable replaces this binary,
-/// anything else is left for the platform installer.
-pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
-    let mut head = [0u8; 4];
-    let executable = std::fs::File::open(path)
-        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
-        .map(|()| {
-            head.starts_with(b"\x7fELF") || (head[0] == b'M' && head[1] == b'Z')
-        })
-        .unwrap_or(false);
-    if !executable {
-        return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateFormat {
+    RawExecutable,
+    AppImage,
+    Deb,
+    Msi,
+    Other,
+}
+
+/// Picks the installation path from the asset name and its first bytes, so an
+/// AppImage is never mistaken for the plain ELF binary it is wrapped around.
+fn classify_update(name: &str, head: &[u8]) -> UpdateFormat {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".appimage") {
+        return UpdateFormat::AppImage;
     }
+    if lower.ends_with(".deb") {
+        return UpdateFormat::Deb;
+    }
+    if lower.ends_with(".msi") {
+        return UpdateFormat::Msi;
+    }
+    let appimage = head.len() >= 11 && (&head[8..11] == b"AI\x01" || &head[8..11] == b"AI\x02");
+    if appimage {
+        return UpdateFormat::AppImage;
+    }
+    let elf = head.starts_with(b"\x7fELF");
+    let pe = head.len() >= 2 && head[0] == b'M' && head[1] == b'Z';
+    if elf || pe {
+        UpdateFormat::RawExecutable
+    } else {
+        UpdateFormat::Other
+    }
+}
+
+fn update_format(path: &std::path::Path) -> UpdateFormat {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let mut head = [0u8; 16];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .unwrap_or(0);
+    classify_update(name, &head[..read])
+}
+
+/// Installs a downloaded update according to its package format: plain
+/// executables and AppImages replace the running copy, `.deb` and `.msi`
+/// packages are handed to the platform installer, and anything else stays on
+/// disk for the person to install.
+pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
+    match update_format(path) {
+        UpdateFormat::RawExecutable => replace_running_binary(lang, path),
+        UpdateFormat::AppImage => install_appimage(lang, path),
+        UpdateFormat::Deb => install_deb(path),
+        UpdateFormat::Msi => install_msi(path),
+        UpdateFormat::Other => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+    }
+}
+
+fn replace_running_binary(
+    lang: &str,
+    path: &std::path::Path,
+) -> Result<InstallOutcome, String> {
     let current = std::env::current_exe().map_err(|error| {
         crate::i18n::translate(
             lang,
@@ -248,18 +300,7 @@ pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, Str
         )
     })?;
     let staged = current.with_extension("new");
-    std::fs::copy(path, &staged).map_err(|error| {
-        crate::i18n::translate(
-            lang,
-            "Cannot stage the update: {error}",
-            &[("error", &error.to_string())],
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
-    }
+    copy_staged(lang, path, &staged)?;
     let backup = current.with_extension("old");
     let _ = std::fs::remove_file(&backup);
     let _ = std::fs::rename(&current, &backup);
@@ -274,6 +315,121 @@ pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, Str
     Ok(InstallOutcome::Replaced)
 }
 
+fn copy_staged(lang: &str, source: &std::path::Path, staged: &std::path::Path) -> Result<(), String> {
+    std::fs::copy(source, staged).map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot stage the update: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(())
+}
+
+/// Replaces the AppImage this process was started from. Running unpacked (no
+/// `APPIMAGE` path) leaves the download for the person to move into place.
+fn install_appimage(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let target = std::env::var_os("APPIMAGE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .filter(|current| {
+                        current
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
+                    })
+            });
+        let Some(target) = target else {
+            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
+        };
+        let staged = target.with_file_name(format!(
+            ".{}.new",
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "EdgeTerm.AppImage".into())
+        ));
+        if let Err(error) = copy_staged(lang, path, &staged) {
+            let _ = std::fs::remove_file(&staged);
+            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
+        }
+        if std::fs::rename(&staged, &target).is_err() {
+            let _ = std::fs::remove_file(&staged);
+            return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
+        }
+        Ok(InstallOutcome::Replaced)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (lang, path);
+        Ok(InstallOutcome::Downloaded(path.to_path_buf()))
+    }
+}
+
+/// Installs a `.deb` through the system package manager. A cancelled polkit
+/// prompt or a dependency error leaves the file on disk for a manual install.
+fn install_deb(path: &std::path::Path) -> Result<InstallOutcome, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let attempts: [(&str, &[&str]); 3] = [
+            ("pkexec", &["dpkg", "-i"]),
+            ("sudo", &["-n", "dpkg", "-i"]),
+            ("dpkg", &["-i"]),
+        ];
+        for (program, prefix) in attempts {
+            let mut command = std::process::Command::new(program);
+            command.args(prefix).arg(path);
+            match command.status() {
+                Ok(status) if status.success() => return Ok(InstallOutcome::Replaced),
+                Ok(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+            }
+        }
+        Ok(InstallOutcome::Downloaded(path.to_path_buf()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Ok(InstallOutcome::Downloaded(std::path::PathBuf::from(path)))
+    }
+}
+
+/// Runs the Windows Installer passively so the package replaces the running
+/// copy and restarts EdgeTerm afterwards.
+fn install_msi(path: &std::path::Path) -> Result<InstallOutcome, String> {
+    #[cfg(target_os = "windows")]
+    {
+        match std::process::Command::new("msiexec")
+            .arg("/i")
+            .arg(path)
+            .arg("/passive")
+            .arg("/norestart")
+            .status()
+        {
+            Ok(status) if status.success() || status.code() == Some(3010) => {
+                Ok(InstallOutcome::Replaced)
+            }
+            _ => Ok(InstallOutcome::Downloaded(path.to_path_buf())),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Ok(InstallOutcome::Downloaded(std::path::PathBuf::from(path)))
+    }
+}
+
 /// Starts the new binary and ends this process.
 pub fn relaunch(lang: &str) -> Result<(), String> {
     let current = std::env::current_exe().map_err(|error| {
@@ -283,7 +439,15 @@ pub fn relaunch(lang: &str) -> Result<(), String> {
             &[("error", &error.to_string())],
         )
     })?;
-    std::process::Command::new(current)
+    #[cfg(target_os = "linux")]
+    let executable = std::env::var_os("APPIMAGE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.exists())
+        .unwrap_or(current);
+    #[cfg(not(target_os = "linux"))]
+    let executable = current;
+    std::process::Command::new(executable)
         .spawn()
         .map_err(|error| {
             crate::i18n::translate(
@@ -377,5 +541,39 @@ mod tests {
         assert!(release.download.is_some());
         assert!(parse_release("{}").is_none());
         assert!(parse_release("not json").is_none());
+    }
+
+    #[test]
+    fn classifies_update_packages_before_bare_executables() {
+        let elf = b"\x7fELF\x02\x01\x01\x00";
+        let appimage = b"\x7fELF\x02\x01\x01\x00AI\x02";
+        assert_eq!(
+            classify_update("edgeterm-linux-x86_64.AppImage", elf),
+            UpdateFormat::AppImage
+        );
+        assert_eq!(
+            classify_update("edgeterm-linux-x86_64", appimage),
+            UpdateFormat::AppImage
+        );
+        assert_eq!(
+            classify_update("edgeterm_1.2.3_amd64.deb", b"!<arch>\n"),
+            UpdateFormat::Deb
+        );
+        assert_eq!(
+            classify_update("edgeterm-windows-x64.msi", b"\xd0\xcf\x11\xe0"),
+            UpdateFormat::Msi
+        );
+        assert_eq!(
+            classify_update("edgeterm-linux-x86_64", elf),
+            UpdateFormat::RawExecutable
+        );
+        assert_eq!(
+            classify_update("edgeterm-windows-x64.exe", b"MZ\x90\x00"),
+            UpdateFormat::RawExecutable
+        );
+        assert_eq!(
+            classify_update("edgeterm.tar.gz", b"\x1f\x8b\x08\x00"),
+            UpdateFormat::Other
+        );
     }
 }

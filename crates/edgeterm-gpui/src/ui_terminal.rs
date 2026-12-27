@@ -3,8 +3,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ScrollDelta, Window, canvas, div, px, rgb,
-    rgba,
+    AnyElement, Context, MouseButton, MouseDownEvent, ScrollDelta, Window, canvas, div,
+    linear_color_stop, linear_gradient, px, rgb, rgba,
 };
 
 use edgeterm_core::model::SessionKind;
@@ -36,6 +36,118 @@ fn tab_menu_item(
 
 fn shortcut_or_none(label: String) -> Option<String> {
     (!label.is_empty()).then_some(label)
+}
+
+/// One of the six particles that fall through a running tab.
+struct TabParticle {
+    left: f32,
+    width: f32,
+    height: f32,
+    duration: f32,
+    delay: f32,
+    finish_delay: f32,
+}
+
+const TAB_PARTICLES: [TabParticle; 6] = [
+    TabParticle {
+        left: 0.18,
+        width: 3.0,
+        height: 4.0,
+        duration: 1.42,
+        delay: 0.0,
+        finish_delay: 0.0,
+    },
+    TabParticle {
+        left: 0.32,
+        width: 4.0,
+        height: 4.0,
+        duration: 1.55,
+        delay: -0.92,
+        finish_delay: 70.0,
+    },
+    TabParticle {
+        left: 0.46,
+        width: 3.0,
+        height: 4.0,
+        duration: 1.18,
+        delay: -0.34,
+        finish_delay: 140.0,
+    },
+    TabParticle {
+        left: 0.61,
+        width: 3.0,
+        height: 3.0,
+        duration: 1.72,
+        delay: -1.14,
+        finish_delay: 0.0,
+    },
+    TabParticle {
+        left: 0.75,
+        width: 4.0,
+        height: 4.0,
+        duration: 1.38,
+        delay: -0.58,
+        finish_delay: 70.0,
+    },
+    TabParticle {
+        left: 0.87,
+        width: 3.0,
+        height: 4.0,
+        duration: 1.90,
+        delay: -1.42,
+        finish_delay: 140.0,
+    },
+];
+
+struct ParticleFrame {
+    opacity: f32,
+    scale: f32,
+    dx: f32,
+    dy: f32,
+}
+
+fn running_particle(particle: &TabParticle, elapsed: f32) -> ParticleFrame {
+    let local = ((elapsed - particle.delay) / particle.duration).rem_euclid(1.0);
+    let opacity = if local < 0.14 {
+        0.95 * (local / 0.14)
+    } else if local < 0.74 {
+        0.95 + (0.58 - 0.95) * ((local - 0.14) / 0.60)
+    } else {
+        0.58 * (1.0 - (local - 0.74) / 0.26)
+    };
+    ParticleFrame {
+        opacity,
+        scale: 0.7 - 0.35 * local,
+        dx: -1.0 + 3.0 * local,
+        dy: -3.0 + 35.0 * local,
+    }
+}
+
+fn finish_particle(particle: &TabParticle, elapsed_ms: f32) -> Option<ParticleFrame> {
+    let local = (elapsed_ms - particle.finish_delay) / 680.0;
+    if !(0.0..=1.0).contains(&local) {
+        return None;
+    }
+    let opacity = if local < 0.24 {
+        local / 0.24
+    } else {
+        1.0 - (local - 0.24) / 0.76
+    };
+    Some(ParticleFrame {
+        opacity,
+        scale: 0.7 + 0.65 * local,
+        dx: local,
+        dy: -3.0 + 27.0 * local,
+    })
+}
+
+fn blend_rgb(from: u32, to: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let left = ((from >> shift) & 0xff) as f32;
+        let right = ((to >> shift) & 0xff) as f32;
+        ((left + (right - left) * amount).round().clamp(0.0, 255.0) as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
 }
 
 impl EdgeTermApp {
@@ -243,16 +355,22 @@ impl EdgeTermApp {
             let drag_pane = pane_id.to_string();
             let tab_bounds = self.tab_bounds.clone();
             let bounds_key = tab_id.clone();
+            let completing = !selected
+                && session.command_activity == crate::state::CommandActivity::Complete;
             // Over a backdrop the strip already carries the translucent terminal
             // tint; tabs only add a light overlay so the image stays visible.
             let tab_bg = if has_backdrop {
                 if selected {
                     rgba((theme.bg_active << 8) | 0x40)
+                } else if completing {
+                    rgba((color << 8) | 0x1f)
                 } else {
                     rgba(0x00000000)
                 }
             } else if selected {
                 rgb(theme.bg_active)
+            } else if completing {
+                rgb(blend_rgb(theme.bg_panel, color, 0.12))
             } else {
                 rgb(theme.bg_panel)
             };
@@ -272,6 +390,7 @@ impl EdgeTermApp {
                 .px_2()
                 .max_w(px(210.0))
                 .flex_shrink_0()
+                .overflow_hidden()
                 .bg(tab_bg)
                 .when(selected, |d| d.border_b_2().border_color(rgb(color)))
                 .when(has_cross_pane_target, |d| d.opacity(0.55))
@@ -332,6 +451,26 @@ impl EdgeTermApp {
                     .left(px(0.0))
                     .size_full(),
                 )
+                .when(completing, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .h(px(2.0))
+                            .bg(rgb(color)),
+                    )
+                });
+            let tab = if !selected {
+                match self.render_tab_particles(session, color) {
+                    Some(layer) => tab.child(layer),
+                    None => tab,
+                }
+            } else {
+                tab
+            };
+            let tab = tab
                 .child(dot(state_color))
                 .when(
                     session.command_activity == crate::state::CommandActivity::Running,
@@ -592,6 +731,91 @@ impl EdgeTermApp {
             .bg(rgb(theme.accent))
             .rounded_sm()
             .into_any_element()
+    }
+
+    /// Draws the animated stream bar and falling particles over a background
+    /// tab whose command is still running, or the completion burst once it
+    /// finishes.
+    fn render_tab_particles(&self, session: &SessionUi, color: u32) -> Option<AnyElement> {
+        let elapsed = self.activity_origin.elapsed().as_secs_f32();
+        let base: gpui::Hsla = rgb(color).into();
+        let mut layer = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden();
+        let mut visible = false;
+        match session.command_activity {
+            crate::state::CommandActivity::Running => {
+                visible = true;
+                let cycle = (elapsed / 1.7).rem_euclid(2.0);
+                let phase = if cycle > 1.0 { 2.0 - cycle } else { cycle };
+                let eased = phase * phase * (3.0 - 2.0 * phase);
+                let left = -0.45 + 0.9 * eased;
+                let transparent = gpui::Hsla { a: 0.0, ..base };
+                let bright = gpui::Hsla {
+                    l: (base.l + 0.18).min(1.0),
+                    a: 0.95,
+                    ..base
+                };
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(gpui::relative(left))
+                        .w(gpui::relative(1.0))
+                        .h(px(2.0))
+                        .bg(linear_gradient(
+                            90.0,
+                            linear_color_stop(transparent, 0.0),
+                            linear_color_stop(bright, 1.0),
+                        ))
+                        .opacity(0.9),
+                );
+                for particle in &TAB_PARTICLES {
+                    let frame = running_particle(particle, elapsed);
+                    layer = layer.child(
+                        div()
+                            .absolute()
+                            .top(px(-4.0 + frame.dy))
+                            .left(gpui::relative(particle.left))
+                            .ml(px(frame.dx))
+                            .w(px(particle.width * frame.scale))
+                            .h(px(particle.height * frame.scale))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .opacity(frame.opacity),
+                    );
+                }
+            }
+            crate::state::CommandActivity::Complete => {
+                if let Some(started) = session.completed_at {
+                    let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
+                    if elapsed_ms < 900.0 {
+                        for particle in &TAB_PARTICLES {
+                            if let Some(frame) = finish_particle(particle, elapsed_ms) {
+                                visible = true;
+                                layer = layer.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-4.0 + frame.dy))
+                                        .left(gpui::relative(particle.left))
+                                        .ml(px(frame.dx))
+                                        .w(px(particle.width * frame.scale))
+                                        .h(px(particle.height * frame.scale))
+                                        .rounded_full()
+                                        .bg(rgb(color))
+                                        .opacity(frame.opacity),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            crate::state::CommandActivity::Idle => {}
+        }
+        visible.then(|| layer.into_any_element())
     }
 
     pub fn tab_context_menu(&mut self, id: String, x: f32, y: f32, cx: &mut Context<Self>) {
@@ -1947,10 +2171,10 @@ impl EdgeTermApp {
 
     pub fn render_find_overlay(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let query = &self.find.query;
-        let chars: Vec<char> = query.value.chars().collect();
-        let cursor = query.cursor.min(chars.len());
-        let before: String = chars[..cursor].iter().collect();
-        let after: String = chars[cursor..].iter().collect();
+        let query_focused = self.focus_kind == FocusKind::Find;
+        let (before, preedit, after) =
+            self.field_parts(&query.value, query.cursor, query_focused);
+        let has_preedit = !preedit.is_empty();
         let error = self.find.error.as_deref();
         let status = if let Some(notice) = self.find.notice {
             (self.tr(notice).to_string(), true)
@@ -2026,6 +2250,14 @@ impl EdgeTermApp {
                     .border_color(rgb(field_border))
                     .whitespace_nowrap()
                     .child(before)
+                    .when(has_preedit, |el| {
+                        el.child(
+                            div()
+                                .text_color(rgb(theme.accent))
+                                .underline()
+                                .child(preedit),
+                        )
+                    })
                     .child(
                         div()
                             .w(px(1.0))
@@ -2034,7 +2266,7 @@ impl EdgeTermApp {
                             .child(" "),
                     )
                     .child(after)
-                    .when(query.value.is_empty(), |el| {
+                    .when(query.value.is_empty() && !has_preedit, |el| {
                         el.child(
                             div()
                                 .text_color(rgb(theme.fg_faint))
@@ -2175,4 +2407,33 @@ fn tmux_dividers(root: &crate::tmux_protocol::TmuxLayout) -> Vec<TmuxDivider> {
     let mut out = Vec::new();
     walk(root, root, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn particle_frames_stay_in_their_animation_bounds() {
+        let particle = &TAB_PARTICLES[0];
+        let start = running_particle(particle, 0.0);
+        assert!(start.opacity.abs() < 0.001);
+        assert!((start.scale - 0.7).abs() < 0.001);
+        let mid = running_particle(particle, 0.4);
+        assert!(mid.opacity > 0.5);
+        assert!(mid.dy > 0.0);
+
+        assert!(finish_particle(particle, -10.0).is_none());
+        let burst = finish_particle(particle, 680.0 * 0.24).expect("burst frame");
+        assert!((burst.opacity - 1.0).abs() < 0.001);
+        let end = finish_particle(particle, 680.0).expect("last frame");
+        assert!(end.opacity.abs() < 0.001);
+        assert!(finish_particle(particle, 690.0).is_none());
+    }
+
+    #[test]
+    fn completion_tint_blends_session_color_into_panel() {
+        assert_eq!(blend_rgb(0x101010, 0xff0000, 0.12), 0x2d0e0e);
+        assert_eq!(blend_rgb(0xabcdef, 0xabcdef, 0.12), 0xabcdef);
+    }
 }

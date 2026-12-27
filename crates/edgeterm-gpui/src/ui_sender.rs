@@ -40,7 +40,7 @@ impl EdgeTermApp {
             .text_color(rgb(theme.fg))
             .text_size(px(12.0))
             .whitespace_nowrap();
-        if value.is_empty() {
+        if value.is_empty() && !(focused && !self.ime_marked.is_empty()) {
             field = field.child(
                 div()
                     .text_color(rgb(theme.fg_faint))
@@ -95,12 +95,18 @@ impl EdgeTermApp {
         for (index, line) in segments.iter().enumerate() {
             let mut row = div().flex().flex_row().h(px(16.0)).flex_shrink_0();
             if focused && index == cursor_line {
-                let chars: Vec<char> = line.chars().collect();
-                let col = cursor_col.min(chars.len());
-                let before: String = chars[..col].iter().collect();
-                let after: String = chars[col..].iter().collect();
+                let (before, preedit, after) =
+                    self.field_parts(line, cursor_col.min(line.chars().count()), true);
+                row = row.child(div().child(before));
+                if !preedit.is_empty() {
+                    row = row.child(
+                        div()
+                            .text_color(rgb(theme.accent))
+                            .underline()
+                            .child(preedit),
+                    );
+                }
                 row = row
-                    .child(div().child(before))
                     .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
                     .child(div().child(after));
             } else {
