@@ -941,6 +941,8 @@
     "The session is gone": "会话已关闭",
     "The session will be disconnected and its terminal output discarded.": "该会话将断开，其终端输出将被丢弃。",
     "The sessions will be disconnected and their terminal output discarded.": "这些会话将断开，其终端输出将被丢弃。",
+    "The transfer ended before the files were chosen": "传输已结束，无法再选择文件",
+    "The transfer ended before the save location was chosen": "传输已结束，无法再选择保存位置",
     "Theme": "主题",
     "This cannot be undone.": "此操作不可撤销。",
     "This compatibility mode accepts cryptography old firmware can do — SHA-1 algorithms, or host keys encoded in violation of RFC 4251. Keep it off unless this device needs it.": "该兼容模式允许老旧固件才支持的加密方式——SHA-1 算法，或违反 RFC 4251 编码的主机密钥。仅在该设备确有需要时开启。",
