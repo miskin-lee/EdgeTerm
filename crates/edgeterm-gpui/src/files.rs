@@ -706,7 +706,10 @@ impl EdgeTermApp {
         } else {
             item.name.clone()
         };
-        let local = match self.remote_edits.local_path(&session_id, &item.path, &name) {
+        let local = match self
+            .remote_edits
+            .local_path(self.lang(), &session_id, &item.path, &name)
+        {
             Ok(local) => local,
             Err(error) => {
                 self.toast(error);
@@ -879,7 +882,7 @@ impl EdgeTermApp {
     ) {
         let entries: Vec<FileEntry> = items.iter().map(file_item_entry).collect();
         let fold_case = cfg!(any(target_os = "macos", windows));
-        let collisions = batch_collisions(&entries, &present, true, fold_case);
+        let collisions = batch_collisions(self.lang(), &entries, &present, true, fold_case);
         if let Some(blocked) = collisions.blocked {
             self.toast(blocked);
             return;
@@ -1041,7 +1044,7 @@ impl EdgeTermApp {
         // Remote servers are often case-insensitive (Windows, macOS); treat
         // names that way when this machine would.
         let fold_case = cfg!(any(target_os = "macos", windows));
-        let collisions = batch_collisions(&entries, &present, false, fold_case);
+        let collisions = batch_collisions(self.lang(), &entries, &present, false, fold_case);
         if let Some(blocked) = collisions.blocked {
             self.toast(blocked);
             return;

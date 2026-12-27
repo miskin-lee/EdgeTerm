@@ -1839,6 +1839,7 @@ impl EdgeTermApp {
                     .or_else(|| self.settings.default_encoding.clone()),
                 self.settings.terminal_scrollback as usize,
                 tmux_tx,
+                self.lang(),
             ))
         };
         self.sessions.insert(
@@ -1878,11 +1879,13 @@ impl EdgeTermApp {
                     self.service.clone(),
                     session_id.clone(),
                     self.transfer_events.clone(),
+                    self.lang(),
                 ),
                 zmodem: crate::zmodem::ZmodemController::new(
                     self.service.clone(),
                     session_id.clone(),
                     self.transfer_events.clone(),
+                    self.lang(),
                 ),
                 transfer_notice: None,
                 ime_preedit: String::new(),

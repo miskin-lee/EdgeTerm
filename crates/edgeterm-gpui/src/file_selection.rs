@@ -182,6 +182,7 @@ pub struct BatchCollisions {
 /// Checks a batch of `items` against the folder they are about to land in,
 /// which already holds `present`, before anything is sent.
 pub fn batch_collisions(
+    lang: &str,
     items: &[FileEntry],
     present: &[FileEntry],
     destination_local: bool,
@@ -198,9 +199,10 @@ pub fn batch_collisions(
     for item in items {
         if destination_local && !is_plain_name(&item.name) {
             return BatchCollisions {
-                blocked: Some(format!(
-                    "“{}” is not a file name that can be saved here.",
-                    item.name
+                blocked: Some(crate::i18n::translate(
+                    lang,
+                    "“{name}” is not a file name that can be saved here.",
+                    &[("name", &item.name)],
                 )),
                 existing: Vec::new(),
             };
@@ -213,20 +215,26 @@ pub fn batch_collisions(
         };
         if destination_local && taken.is_symlink {
             return BatchCollisions {
-                blocked: Some(format!(
-                    "Refusing to replace local symlink “{}”.",
-                    taken.name
+                blocked: Some(crate::i18n::translate(
+                    lang,
+                    "Refusing to replace local symlink “{name}”.",
+                    &[("name", &taken.name)],
                 )),
                 existing: Vec::new(),
             };
         }
         if taken.is_dir != item.is_dir {
-            let location = if destination_local { "local" } else { "remote" };
-            let kind = if taken.is_dir { "folder" } else { "file" };
+            let key = match (destination_local, taken.is_dir) {
+                (true, true) => "A local folder named “{name}” already exists.",
+                (true, false) => "A local file named “{name}” already exists.",
+                (false, true) => "A remote folder named “{name}” already exists.",
+                (false, false) => "A remote file named “{name}” already exists.",
+            };
             return BatchCollisions {
-                blocked: Some(format!(
-                    "A {location} {kind} named “{}” already exists.",
-                    taken.name
+                blocked: Some(crate::i18n::translate(
+                    lang,
+                    key,
+                    &[("name", &taken.name)],
                 )),
                 existing: Vec::new(),
             };
@@ -552,12 +560,12 @@ mod tests {
     fn batch_collisions_block_kind_mismatch_and_collect_same_kind() {
         let present = vec![entry("a.txt", false, 1), entry("dir", true, 0)];
         let items = vec![entry("a.txt", false, 9)];
-        let result = batch_collisions(&items, &present, true, false);
+        let result = batch_collisions("en", &items, &present, true, false);
         assert!(result.blocked.is_none());
         assert_eq!(result.existing.len(), 1);
-        let mismatch = batch_collisions(&[entry("dir", false, 1)], &present, true, false);
+        let mismatch = batch_collisions("en", &[entry("dir", false, 1)], &present, true, false);
         assert!(mismatch.blocked.unwrap().contains("local folder"));
-        let blocked = batch_collisions(&[entry("../x", false, 1)], &present, true, false);
+        let blocked = batch_collisions("en", &[entry("../x", false, 1)], &present, true, false);
         assert!(blocked.blocked.is_some());
     }
 

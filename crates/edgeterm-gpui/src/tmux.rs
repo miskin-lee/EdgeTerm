@@ -56,6 +56,7 @@ pub struct TmuxSession {
     encoding: Option<String>,
     scrollback: usize,
     event_tx: Sender<TmuxUiEvent>,
+    language: crate::i18n::LanguageContext,
     stream: TmuxStream,
     client: Option<TmuxClient>,
     pub visible: bool,
@@ -107,6 +108,7 @@ impl TmuxSession {
         encoding: Option<String>,
         scrollback: usize,
         event_tx: Sender<TmuxUiEvent>,
+        language: &str,
     ) -> Self {
         Self {
             base_id,
@@ -114,6 +116,7 @@ impl TmuxSession {
             encoding,
             scrollback,
             event_tx,
+            language: crate::i18n::LanguageContext::new(language),
             stream: TmuxStream::new(),
             client: None,
             visible: false,
@@ -125,6 +128,19 @@ impl TmuxSession {
             panes: HashMap::new(),
             refresh_pending: false,
             disposed: false,
+        }
+    }
+
+    pub fn set_language(&self, language: &str) {
+        self.language.set(language);
+    }
+
+    fn error_text(&self, message: &str) -> String {
+        let translated = self.language.t(message);
+        if translated != message {
+            translated
+        } else {
+            message.to_string()
         }
     }
 
@@ -233,7 +249,7 @@ impl TmuxSession {
         if let Some(client) = &self.client {
             client.stop(Some(&message));
         }
-        self.error = Some(message);
+        self.error = Some(self.error_text(&message));
         self.connected = false;
     }
 
@@ -308,12 +324,12 @@ impl TmuxSession {
                 true
             }
             TmuxUiEvent::Failure(message) => {
-                self.error = Some(message);
+                self.error = Some(self.error_text(&message));
                 self.connected = false;
                 true
             }
             TmuxUiEvent::Error(message) => {
-                self.error = Some(message);
+                self.error = Some(self.error_text(&message));
                 true
             }
             TmuxUiEvent::Windows(lines) => {
@@ -373,7 +389,9 @@ impl TmuxSession {
                             window.layout = layout;
                         }
                     }
-                    (Err(error), _) | (_, Err(error)) => self.error = Some(error),
+                    (Err(error), _) | (_, Err(error)) => {
+                        self.error = Some(self.error_text(&error))
+                    }
                 }
             }
         } else if let Some(rest) = line.strip_prefix("%window-renamed ") {
@@ -404,7 +422,7 @@ impl TmuxSession {
                     .and_then(|window| window.active_pane.clone());
             }
         } else if let Some(message) = line.strip_prefix("%config-error ") {
-            self.error = Some(message.to_string());
+            self.error = Some(self.error_text(message));
         }
         if line.starts_with("%window-")
             || line.starts_with("%session-")

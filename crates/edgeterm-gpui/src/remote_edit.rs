@@ -63,7 +63,13 @@ impl RemoteEdits {
     /// Where a remote file opened in a local app is downloaded to. While the
     /// file is being watched this is the same path again, so reopening it
     /// refreshes the copy the editor already has.
-    pub fn local_path(&self, session_id: &str, remote: &str, name: &str) -> Result<PathBuf, String> {
+    pub fn local_path(
+        &self,
+        lang: &str,
+        session_id: &str,
+        remote: &str,
+        name: &str,
+    ) -> Result<PathBuf, String> {
         let mut safe: String = name
             .chars()
             .map(|ch| {
@@ -81,8 +87,16 @@ impl RemoteEdits {
             .join("EdgeTerm")
             .join("remote-edit")
             .join(format!("{}-{:x}", short_session(session_id), path_hash(remote)));
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            crate::i18n::translate(
+                lang,
+                "Cannot create {dir}: {error}",
+                &[
+                    ("dir", &dir.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
         Ok(dir.join(safe))
     }
 
@@ -208,12 +222,12 @@ mod tests {
             AppService::new().0,
             async_channel::unbounded().0,
         );
-        let a = edits.local_path("s1", "/etc/hosts", "hosts").unwrap();
-        let b = edits.local_path("s1", "/etc/hosts", "hosts").unwrap();
+        let a = edits.local_path("en", "s1", "/etc/hosts", "hosts").unwrap();
+        let b = edits.local_path("en", "s1", "/etc/hosts", "hosts").unwrap();
         assert_eq!(a, b);
-        let other = edits.local_path("s1", "/var/hosts", "hosts").unwrap();
+        let other = edits.local_path("en", "s1", "/var/hosts", "hosts").unwrap();
         assert_ne!(a, other);
-        let hostile = edits.local_path("s1", "/tmp", "../escape").unwrap();
+        let hostile = edits.local_path("en", "s1", "/tmp", "../escape").unwrap();
         assert!(hostile.starts_with(std::env::temp_dir().join("EdgeTerm")));
         assert!(!hostile.to_string_lossy().contains(".."));
     }

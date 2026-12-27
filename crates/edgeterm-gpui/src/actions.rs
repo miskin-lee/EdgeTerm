@@ -568,6 +568,7 @@ impl EdgeTermApp {
                 term.set_scrollback_limit(scrollback);
             }
         }
+        self.sync_controller_languages();
         self.refresh_terminal_sizes(cx);
         cx.notify();
     }
@@ -1215,6 +1216,7 @@ impl EdgeTermApp {
 
     pub fn set_language(&mut self, lang: &str, cx: &mut Context<Self>) {
         self.settings.ui_language = crate::i18n::normalize_language(lang).to_string();
+        self.sync_controller_languages();
         self.save_settings();
         cx.notify();
     }
@@ -1224,9 +1226,21 @@ impl EdgeTermApp {
         crate::i18n::reload(dir.as_deref().map(std::path::Path::new));
         self.settings.ui_language =
             crate::i18n::normalize_language(&self.settings.ui_language).to_string();
+        self.sync_controller_languages();
         self.save_settings();
         self.toast(self.tr("Language list reloaded").to_string());
         cx.notify();
+    }
+
+    pub fn sync_controller_languages(&mut self) {
+        let language = self.lang().to_string();
+        for session in self.sessions.values() {
+            session.xmodem.set_language(&language);
+            session.zmodem.set_language(&language);
+            if let Some(tmux) = session.tmux.as_ref() {
+                tmux.set_language(&language);
+            }
+        }
     }
 
     pub fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {

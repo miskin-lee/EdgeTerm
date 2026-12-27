@@ -584,7 +584,10 @@ impl EdgeTermApp {
                             .child(self.tr("Always allow programs to set the clipboard")),
                     ),
             );
-        let hint = format!("Enter {} · Esc {}", self.tr("allow"), self.tr("deny"));
+        let hint = self.tr_format(
+            "Enter {} · Esc {}",
+            &[self.tr("allow"), self.tr("deny")],
+        );
         let buttons = div()
             .flex()
             .flex_row()
@@ -2843,10 +2846,9 @@ impl EdgeTermApp {
                     .flex_grow(1.0)
                     .text_color(rgb(theme.fg_faint))
                     .text_size(px(10.0))
-                    .child(format!(
+                    .child(self.tr_format(
                         "Enter {} · Esc {}",
-                        self.tr("delete"),
-                        self.tr("cancel")
+                        &[self.tr("delete"), self.tr("cancel")],
                     )),
             )
             .child(
@@ -2980,11 +2982,10 @@ impl EdgeTermApp {
                     .flex_grow(1.0)
                     .text_color(rgb(theme.fg_faint))
                     .text_size(px(10.0))
-                    .child(format!(
-                        "Enter {} · Esc {}",
-                        self.tr(submit_label).to_lowercase(),
-                        self.tr("cancel")
-                    )),
+                    .child({
+                        let submit = self.tr(submit_label).to_lowercase();
+                        self.tr_format("Enter {} · Esc {}", &[submit.as_str(), self.tr("cancel")])
+                    }),
             )
             .child(
                 ui_button(self.tr("Cancel"), theme).clickable(cx.listener(|this, _, _, cx| {

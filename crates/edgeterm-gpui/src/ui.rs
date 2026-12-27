@@ -2317,7 +2317,7 @@ impl Render for EdgeTermApp {
         if self.sender.more_open {
             root = root.child(self.render_sender_more_popup(theme, cx));
         }
-        if let Some(overlay) = self.render_panel_drop_overlay(theme) {
+        if let Some(overlay) = self.render_panel_drop_overlay(self.lang(), theme) {
             root = root.child(overlay);
         }
         if self.find.open {

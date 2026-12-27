@@ -165,7 +165,7 @@ impl EdgeTermApp {
         self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
     }
 
-    pub fn render_panel_drop_overlay(&self, theme: Theme) -> Option<gpui::Div> {
+    pub fn render_panel_drop_overlay(&self, lang: &str, theme: Theme) -> Option<gpui::Div> {
         let Some(DockDrag::PanelMove {
             active: true,
             target: Some(target),
@@ -175,11 +175,16 @@ impl EdgeTermApp {
             return None;
         };
         let (x, y, w, h) = target.area;
-        let label = match target.dock {
-            DockSlot::Left => "Dock Left",
-            DockSlot::Right => "Dock Right",
-            DockSlot::Bottom => "Dock Bottom",
+        let dock_label = match target.dock {
+            DockSlot::Left => "Left",
+            DockSlot::Right => "Right",
+            DockSlot::Bottom => "Bottom",
         };
+        let label = crate::i18n::translate(
+            lang,
+            "Dock {dock}",
+            &[("dock", crate::i18n::t(lang, dock_label))],
+        );
         let mut overlay = div()
             .absolute()
             .left(px(x))

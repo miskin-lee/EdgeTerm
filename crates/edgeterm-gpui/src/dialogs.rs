@@ -13,6 +13,38 @@ use crate::state::{
 };
 use crate::theme::ThemeMode;
 
+/// Localizes one of the structured warnings returned by `import_ssh_config`.
+fn localize_ssh_warning(language: &str, raw: &str) -> String {
+    if let Some((alias, rest)) = raw.split_once(": ") {
+        if let Some(hops) = rest
+            .strip_prefix("its ProxyJump has ")
+            .and_then(|value| value.split(" hops;").next())
+        {
+            return crate::i18n::translate(
+                language,
+                "{alias}: its ProxyJump has {hops} hops; multi-hop jumps are not imported, so set a jump host by hand if you need one",
+                &[("alias", alias), ("hops", hops)],
+            );
+        }
+        if let Some((hop, error)) = rest
+            .strip_prefix("jump host ")
+            .and_then(|value| value.split_once(": "))
+        {
+            return crate::i18n::translate(
+                language,
+                "{alias}: jump host {hop}: {error}",
+                &[("alias", alias), ("hop", hop), ("error", error)],
+            );
+        }
+        return crate::i18n::translate(
+            language,
+            "{alias}: {error}",
+            &[("alias", alias), ("error", rest)],
+        );
+    }
+    raw.to_string()
+}
+
 /// The default name used when the dialog's Name field is left empty.
 pub fn session_default_name(form: &FormState, kind: SessionKind) -> String {
     match kind {
@@ -1492,17 +1524,16 @@ impl EdgeTermApp {
                     Ok(summary) => {
                         self.refresh_profiles();
                         self.refresh_sender_commands();
-                        self.open_message(
-                            "Sessions imported",
-                            format!(
-                                "{} session(s), {} group(s) and {} sender command(s) imported. {} sender command(s) skipped.",
-                                summary.profiles,
-                                summary.groups,
-                                summary.sender_commands,
-                                summary.skipped_sender_commands
-                            ),
-                            cx,
+                        let body = self.tr_args(
+                            "{profiles} session(s), {groups} group(s) and {commands} sender command(s) imported. {skipped} sender command(s) skipped.",
+                            &[
+                                ("profiles", &summary.profiles.to_string()),
+                                ("groups", &summary.groups.to_string()),
+                                ("commands", &summary.sender_commands.to_string()),
+                                ("skipped", &summary.skipped_sender_commands.to_string()),
+                            ],
                         );
+                        self.open_message("Sessions imported", body, cx);
                     }
                     Err(error) => self.toast(
                         self.tr_args("Import failed: {error}", &[("error", &error.to_string())]),
@@ -1515,21 +1546,24 @@ impl EdgeTermApp {
                 match self.service.import_ssh_config(&preview.path, aliases, None) {
                     Ok(summary) => {
                         self.refresh_profiles();
-                        self.open_message(
-                            "SSH config imported",
-                            format!(
-                                "{} added, {} updated, {} jump host(s) created.{}",
-                                summary.added,
-                                summary.updated,
-                                summary.jump_hosts,
-                                if summary.warnings.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("\n\n{}", summary.warnings.join("\n"))
-                                }
-                            ),
-                            cx,
+                        let mut body = self.tr_args(
+                            "{added} added, {updated} updated, {jumps} jump host(s) created.",
+                            &[
+                                ("added", &summary.added.to_string()),
+                                ("updated", &summary.updated.to_string()),
+                                ("jumps", &summary.jump_hosts.to_string()),
+                            ],
                         );
+                        if !summary.warnings.is_empty() {
+                            let warnings: Vec<String> = summary
+                                .warnings
+                                .iter()
+                                .map(|warning| localize_ssh_warning(self.lang(), warning))
+                                .collect();
+                            body.push_str("\n\n");
+                            body.push_str(&warnings.join("\n"));
+                        }
+                        self.open_message("SSH config imported", body, cx);
                     }
                     Err(error) => self.toast(
                         self.tr_args("Import failed: {error}", &[("error", &error.to_string())]),

@@ -462,6 +462,43 @@ pub fn translate(language: &str, key: &str, params: &[(&str, &str)]) -> String {
     text
 }
 
+/// A cheaply cloneable language handle for background controllers and workers.
+///
+/// `EdgeTermApp::set_language` updates every handle it owns, so long-running
+/// controllers always render notices in the current UI language.
+#[derive(Clone)]
+pub struct LanguageContext {
+    current: std::sync::Arc<parking_lot::Mutex<String>>,
+}
+
+impl LanguageContext {
+    pub fn new(language: &str) -> Self {
+        Self {
+            current: std::sync::Arc::new(parking_lot::Mutex::new(
+                normalize_language(language).to_string(),
+            )),
+        }
+    }
+
+    pub fn set(&self, language: &str) {
+        *self.current.lock() = normalize_language(language).to_string();
+    }
+
+    pub fn code(&self) -> String {
+        self.current.lock().clone()
+    }
+
+    pub fn t(&self, key: &str) -> String {
+        let code = self.code();
+        t(&code, key).to_string()
+    }
+
+    pub fn translate(&self, key: &str, params: &[(&str, &str)]) -> String {
+        let code = self.code();
+        translate(&code, key, params)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

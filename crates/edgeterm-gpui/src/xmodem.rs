@@ -797,6 +797,7 @@ pub struct XmodemController {
     session_id: String,
     service: Arc<AppService>,
     events: async_channel::Sender<TransferEvent>,
+    language: crate::i18n::LanguageContext,
     inner: Arc<Mutex<ControllerInner>>,
 }
 
@@ -815,16 +816,72 @@ impl XmodemController {
         service: Arc<AppService>,
         session_id: String,
         events: async_channel::Sender<TransferEvent>,
+        language: &str,
     ) -> Self {
         Self {
             session_id,
             service,
             events,
+            language: crate::i18n::LanguageContext::new(language),
             inner: Arc::new(Mutex::new(ControllerInner {
                 transfer: None,
                 held: None,
                 disposed: false,
             })),
+        }
+    }
+
+    pub fn set_language(&self, language: &str) {
+        self.language.set(language);
+    }
+
+    fn tr(&self, key: &str) -> String {
+        self.language.t(key)
+    }
+
+    fn tr_args(&self, key: &str, args: &[(&str, &str)]) -> String {
+        self.language.translate(key, args)
+    }
+
+    fn localize_error(&self, raw: &str) -> String {
+        crate::transfer::localize_detail(&self.language, raw)
+    }
+
+    fn localize_failure(&self, message: &str) -> String {
+        if let Some(rest) = message.strip_prefix("block sequence error: expected ")
+            && let Some((expected, received)) = rest.split_once(", received ")
+        {
+            return self.tr_args(
+                "block sequence error: expected {expected}, received {received}",
+                &[("expected", expected), ("received", received)],
+            );
+        }
+        if let Some(rest) = message.strip_prefix("cannot write ")
+            && let Some((name, error)) = rest.split_once(": ")
+        {
+            let detail = self.localize_error(error);
+            return self.tr_args(
+                "cannot write {name}: {error}",
+                &[("name", name), ("error", detail.as_str())],
+            );
+        }
+        if let Some((bytes, rest)) = message.split_once(" bytes do not fit a ")
+            && let Some(size) = rest.strip_suffix("-byte block")
+        {
+            return self.tr_args(
+                "{bytes} bytes do not fit a {size}-byte block",
+                &[("bytes", bytes), ("size", size)],
+            );
+        }
+        self.localize_error(message)
+    }
+
+    fn error_text(&self, error: &TransferError) -> String {
+        match error {
+            TransferError::PeerCanceled => self.tr("the other side canceled the transfer"),
+            TransferError::Timeout => self.tr("timeout"),
+            TransferError::Canceled(message) => self.localize_error(message),
+            TransferError::Failed(message) => self.localize_failure(message),
         }
     }
 
@@ -885,7 +942,10 @@ impl XmodemController {
         if inner.transfer.is_some() || inner.held.is_some() {
             drop(inner);
             self.report(
-                format!("{label}: a transfer is already running"),
+                self.tr_args(
+                    "{label}: a transfer is already running",
+                    &[("label", label)],
+                ),
                 TransferNoticeKind::Error,
             );
             return false;
@@ -967,8 +1027,12 @@ impl XmodemController {
             Ok(info) => info,
             Err(error) => {
                 self.release();
+                let detail = self.localize_error(&error.to_string());
                 self.report(
-                    format!("{label} failed: {error}"),
+                    self.tr_args(
+                        "{label} failed: {error}",
+                        &[("label", label), ("error", detail.as_str())],
+                    ),
                     TransferNoticeKind::Error,
                 );
                 return;
@@ -981,9 +1045,9 @@ impl XmodemController {
 
         let transfer = self.activate();
         self.report(
-            format!(
-                "{label}: waiting for the receiver to ask for {}…",
-                info.name
+            self.tr_args(
+                "{label}: waiting for the receiver to ask for {name}…",
+                &[("label", label), ("name", &info.name)],
             ),
             TransferNoticeKind::Active,
         );
@@ -1009,10 +1073,15 @@ impl XmodemController {
                         return;
                     }
                     last_report = Some(Instant::now());
+                    let progress = format_progress(sent, Some(total));
                     reporter.report(
-                        format!(
-                            "{label} sending {name}: {}",
-                            format_progress(sent, Some(total))
+                        reporter.tr_args(
+                            "{label} sending {name}: {progress}",
+                            &[
+                                ("label", label),
+                                ("name", &name),
+                                ("progress", progress.as_str()),
+                            ],
                         ),
                         TransferNoticeKind::Active,
                     );
@@ -1020,10 +1089,16 @@ impl XmodemController {
             )
             .await;
         match result {
-            Ok(()) => self.report(
-                format!("{label}: sent {} ({})", info.name, format_bytes(info.size)),
-                TransferNoticeKind::Success,
-            ),
+            Ok(()) => {
+                let size = format_bytes(info.size);
+                self.report(
+                    self.tr_args(
+                        "{label}: sent {name} ({size})",
+                        &[("label", label), ("name", &info.name), ("size", size.as_str())],
+                    ),
+                    TransferNoticeKind::Success,
+                );
+            }
             Err(error) => self.report_failure(label, error),
         }
         self.settle(&transfer);
@@ -1034,8 +1109,12 @@ impl XmodemController {
         let label = "XMODEM";
         if let Err(error) = self.service.zmodem_create_file(&target).await {
             self.release();
+            let detail = self.localize_error(&error.to_string());
             self.report(
-                format!("{label} failed: {error}"),
+                self.tr_args(
+                    "{label} failed: {error}",
+                    &[("label", label), ("error", detail.as_str())],
+                ),
                 TransferNoticeKind::Error,
             );
             return;
@@ -1048,7 +1127,10 @@ impl XmodemController {
         let name = file_name(&target);
         let transfer = self.activate();
         self.report(
-            format!("{label}: waiting for the sender to start {name}…"),
+            self.tr_args(
+                "{label}: waiting for the sender to start {name}…",
+                &[("label", label), ("name", &name)],
+            ),
             TransferNoticeKind::Active,
         );
         let sink = Arc::new(WriterSink {
@@ -1063,10 +1145,15 @@ impl XmodemController {
                     return;
                 }
                 last_report = Some(Instant::now());
+                let progress = format_bytes(received);
                 reporter.report(
-                    format!(
-                        "{label} receiving {progress_name}: {}",
-                        format_bytes(received)
+                    reporter.tr_args(
+                        "{label} receiving {name}: {progress}",
+                        &[
+                            ("label", label),
+                            ("name", &progress_name),
+                            ("progress", progress.as_str()),
+                        ],
                     ),
                     TransferNoticeKind::Active,
                 );
@@ -1074,10 +1161,16 @@ impl XmodemController {
             .await;
         match result {
             Ok(_received) => match sink.writer.lock().await.finish().await {
-                Ok(size) => self.report(
-                    format!("{label}: received {name} ({})", format_bytes(size)),
-                    TransferNoticeKind::Success,
-                ),
+                Ok(size) => {
+                    let size = format_bytes(size);
+                    self.report(
+                        self.tr_args(
+                            "{label}: received {name} ({size})",
+                            &[("label", label), ("name", &name), ("size", size.as_str())],
+                        ),
+                        TransferNoticeKind::Success,
+                    );
+                }
                 Err(error) => self.report_failure(
                     label,
                     TransferError::Failed(format!("cannot write {name}: {error}")),
@@ -1092,12 +1185,20 @@ impl XmodemController {
         if self.is_disposed() {
             return;
         }
+        let detail = self.error_text(&error);
         match error {
-            TransferError::Canceled(message) => {
-                self.report(format!("{label}: {message}"), TransferNoticeKind::Success)
-            }
-            error => self.report(
-                format!("{label} failed: {error}"),
+            TransferError::Canceled(_) => self.report(
+                self.tr_args(
+                    "{label}: {message}",
+                    &[("label", label), ("message", detail.as_str())],
+                ),
+                TransferNoticeKind::Success,
+            ),
+            _ => self.report(
+                self.tr_args(
+                    "{label} failed: {error}",
+                    &[("label", label), ("error", detail.as_str())],
+                ),
                 TransferNoticeKind::Error,
             ),
         }

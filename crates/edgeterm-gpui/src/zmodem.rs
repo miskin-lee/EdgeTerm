@@ -53,6 +53,7 @@ pub struct ZmodemController {
     session_id: String,
     service: Arc<AppService>,
     events: async_channel::Sender<TransferEvent>,
+    language: crate::i18n::LanguageContext,
     inner: Arc<Mutex<ZmodemInner>>,
 }
 
@@ -61,11 +62,13 @@ impl ZmodemController {
         service: Arc<AppService>,
         session_id: String,
         events: async_channel::Sender<TransferEvent>,
+        language: &str,
     ) -> Self {
         Self {
             session_id,
             service,
             events,
+            language: crate::i18n::LanguageContext::new(language),
             inner: Arc::new(Mutex::new(ZmodemInner {
                 active: None,
                 pending: Vec::new(),
@@ -73,6 +76,39 @@ impl ZmodemController {
                 disposed: false,
             })),
         }
+    }
+
+    pub fn set_language(&self, language: &str) {
+        self.language.set(language);
+    }
+
+    fn tr(&self, key: &str) -> String {
+        self.language.t(key)
+    }
+
+    fn tr_args(&self, key: &str, args: &[(&str, &str)]) -> String {
+        self.language.translate(key, args)
+    }
+
+    fn localize_detail(&self, raw: &str) -> String {
+        crate::transfer::localize_detail(&self.language, raw)
+    }
+
+    fn report_text(&self, key: &str, kind: TransferNoticeKind) {
+        self.report(self.tr(key), kind);
+    }
+
+    fn report_args(&self, key: &str, args: &[(&str, &str)], kind: TransferNoticeKind) {
+        self.report(self.tr_args(key, args), kind);
+    }
+
+    fn report_error(&self, error: &impl std::fmt::Display, kind: TransferNoticeKind) {
+        let detail = self.localize_detail(&error.to_string());
+        self.report_args(
+            "ZMODEM failed: {error}",
+            &[("error", detail.as_str())],
+            kind,
+        );
     }
 
     pub fn is_active(&self) -> bool {
@@ -229,7 +265,7 @@ impl ZmodemController {
         let mut sender = match Sender::new() {
             Ok(sender) => sender,
             Err(error) => {
-                self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                self.report_error(&error, TransferNoticeKind::Error);
                 return;
             }
         };
@@ -253,15 +289,15 @@ impl ZmodemController {
                     if out.len() >= 64 * 1024
                         && let Err(error) = self.flush_out(&mut out).await
                     {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
                 }
                 SenderStep::ReadFile { offset, max_len } => {
                     let Some(index) = current else {
-                        self.report(
-                            "ZMODEM failed: no file is being sent".into(),
+                        self.report_text(
+                            "ZMODEM failed: no file is being sent",
                             TransferNoticeKind::Error,
                         );
                         failed = true;
@@ -275,17 +311,14 @@ impl ZmodemController {
                     let data = match reader.read(u64::from(offset), max_len).await {
                         Ok(data) => data,
                         Err(error) => {
-                            self.report(
-                                format!("ZMODEM failed: {error}"),
-                                TransferNoticeKind::Error,
-                            );
+                            self.report_error(&error, TransferNoticeKind::Error);
                             failed = true;
                             self.abort_sender(&mut sender, &mut out).await;
                             break;
                         }
                     };
                     if let Err(error) = sender.submit_file(&data) {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         self.abort_sender(&mut sender, &mut out).await;
                         break;
@@ -295,18 +328,17 @@ impl ZmodemController {
                         || last_report.is_none_or(|at| at.elapsed() >= Duration::from_millis(50))
                     {
                         last_report = Some(Instant::now());
-                        self.report(
-                            format!(
-                                "ZMODEM sending {name}: {}",
-                                format_progress(sent, Some(size))
-                            ),
+                        let progress = format_progress(sent, Some(size));
+                        self.report_args(
+                            "ZMODEM sending {name}: {progress}",
+                            &[("name", &name), ("progress", progress.as_str())],
                             TransferNoticeKind::Active,
                         );
                     }
                 }
                 SenderStep::FileCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
@@ -314,14 +346,17 @@ impl ZmodemController {
                         let name = files[index].name.clone();
                         let size = files[index].size;
                         if sender.last_file_skipped() {
-                            self.report(
-                                format!("ZMODEM: peer skipped {name}"),
+                            self.report_args(
+                                "ZMODEM: peer skipped {name}",
+                                &[("name", &name)],
                                 TransferNoticeKind::Active,
                             );
                         } else {
                             sent_count += 1;
-                            self.report(
-                                format!("ZMODEM sent {name} ({})", format_bytes(size)),
+                            let size = format_bytes(size);
+                            self.report_args(
+                                "ZMODEM sent {name} ({size})",
+                                &[("name", &name), ("size", size.as_str())],
                                 TransferNoticeKind::Active,
                             );
                         }
@@ -333,10 +368,7 @@ impl ZmodemController {
                             Some(Position::new(file.size as u32)),
                         );
                         if let Err(error) = sender.start_file(info) {
-                            self.report(
-                                format!("ZMODEM failed: {error}"),
-                                TransferNoticeKind::Error,
-                            );
+                            self.report_error(&error, TransferNoticeKind::Error);
                             failed = true;
                             self.abort_sender(&mut sender, &mut out).await;
                             break;
@@ -345,7 +377,7 @@ impl ZmodemController {
                         next_file += 1;
                         last_report = None;
                     } else if let Err(error) = sender.finish() {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         self.abort_sender(&mut sender, &mut out).await;
                         break;
@@ -353,16 +385,23 @@ impl ZmodemController {
                 }
                 SenderStep::SessionCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if send_canceled {
-                        self.report("ZMODEM: send canceled".into(), TransferNoticeKind::Success);
+                        self.report_text(
+                            "ZMODEM: send canceled",
+                            TransferNoticeKind::Success,
+                        );
                     } else if !failed && !ended && !canceled {
-                        self.report(
-                            format!(
-                                "ZMODEM: sent {sent_count} file{}",
-                                if sent_count == 1 { "" } else { "s" }
-                            ),
+                        let count = sent_count.to_string();
+                        let key = if sent_count == 1 {
+                            "ZMODEM: sent {count} file"
+                        } else {
+                            "ZMODEM: sent {count} files"
+                        };
+                        self.report_args(
+                            key,
+                            &[("count", count.as_str())],
                             TransferNoticeKind::Success,
                         );
                     }
@@ -370,16 +409,16 @@ impl ZmodemController {
                 }
                 SenderStep::Aborted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if canceled {
-                        self.report(
-                            "ZMODEM: transfer canceled".into(),
+                        self.report_text(
+                            "ZMODEM: transfer canceled",
                             TransferNoticeKind::Success,
                         );
                     } else if !failed && !ended {
-                        self.report(
-                            "ZMODEM failed: the other side canceled the transfer".into(),
+                        self.report_text(
+                            "ZMODEM failed: the other side canceled the transfer",
                             TransferNoticeKind::Error,
                         );
                     }
@@ -387,14 +426,14 @@ impl ZmodemController {
                 }
                 SenderStep::Idle => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
                     if !files_selected {
                         files_selected = true;
-                        self.report(
-                            "ZMODEM: choose files to send…".into(),
+                        self.report_text(
+                            "ZMODEM: choose files to send…",
                             TransferNoticeKind::Active,
                         );
                         match self.ask_send_files(&rx, &mut pending_in).await {
@@ -402,10 +441,7 @@ impl ZmodemController {
                                 if paths.is_empty() {
                                     send_canceled = true;
                                     if let Err(error) = sender.finish() {
-                                        self.report(
-                                            format!("ZMODEM failed: {error}"),
-                                            TransferNoticeKind::Error,
-                                        );
+                                        self.report_error(&error, TransferNoticeKind::Error);
                                         failed = true;
                                         self.abort_sender(&mut sender, &mut out).await;
                                         break;
@@ -416,9 +452,9 @@ impl ZmodemController {
                                         match self.service.zmodem_file_info(path).await {
                                             Ok(info) => {
                                                 if info.size > u32::MAX as u64 {
-                                                    problem = Some(format!(
-                                                        "{} is too large for ZMODEM",
-                                                        info.name
+                                                    problem = Some(self.tr_args(
+                                                        "{name} is too large for ZMODEM",
+                                                        &[("name", &info.name)],
                                                     ));
                                                     break;
                                                 }
@@ -433,14 +469,17 @@ impl ZmodemController {
                                                 });
                                             }
                                             Err(error) => {
-                                                problem = Some(error.to_string());
+                                                problem = Some(
+                                                    self.localize_detail(&error.to_string()),
+                                                );
                                                 break;
                                             }
                                         }
                                     }
                                     if let Some(problem) = problem {
-                                        self.report(
-                                            format!("ZMODEM failed: {problem}"),
+                                        self.report_args(
+                                            "ZMODEM failed: {error}",
+                                            &[("error", problem.as_str())],
                                             TransferNoticeKind::Error,
                                         );
                                         failed = true;
@@ -453,10 +492,7 @@ impl ZmodemController {
                                         Some(Position::new(file.size as u32)),
                                     );
                                     if let Err(error) = sender.start_file(info) {
-                                        self.report(
-                                            format!("ZMODEM failed: {error}"),
-                                            TransferNoticeKind::Error,
-                                        );
+                                        self.report_error(&error, TransferNoticeKind::Error);
                                         failed = true;
                                         self.abort_sender(&mut sender, &mut out).await;
                                         break;
@@ -466,8 +502,8 @@ impl ZmodemController {
                                 }
                             }
                             AskResult::Cancel => {
-                                self.report(
-                                    "ZMODEM: transfer canceled".into(),
+                                self.report_text(
+                                    "ZMODEM: transfer canceled",
                                     TransferNoticeKind::Success,
                                 );
                                 self.abort_sender(&mut sender, &mut out).await;
@@ -487,10 +523,7 @@ impl ZmodemController {
                                 continue;
                             }
                             Err(error) => {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_sender(&mut sender, &mut out).await;
                                 break;
@@ -536,13 +569,13 @@ impl ZmodemController {
         let mut receiver = match Receiver::new() {
             Ok(receiver) => receiver,
             Err(error) => {
-                self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                self.report_error(&error, TransferNoticeKind::Error);
                 return;
             }
         };
         receiver.set_manual_file_accept(true);
-        self.report(
-            "ZMODEM: waiting for a file offer…".into(),
+        self.report_text(
+            "ZMODEM: waiting for a file offer…",
             TransferNoticeKind::Active,
         );
         let mut pending_in = initial;
@@ -564,7 +597,7 @@ impl ZmodemController {
                     if out.len() >= 64 * 1024
                         && let Err(error) = self.flush_out(&mut out).await
                     {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
@@ -573,10 +606,7 @@ impl ZmodemController {
                     let len = bytes.len();
                     if let Some(active_writer) = writer.as_mut() {
                         if let Err(error) = active_writer.push(&bytes).await {
-                            self.report(
-                                format!("ZMODEM failed: {error}"),
-                                TransferNoticeKind::Error,
-                            );
+                            self.report_error(&error, TransferNoticeKind::Error);
                             failed = true;
                             self.abort_receiver(&mut receiver, &mut out).await;
                             break;
@@ -589,17 +619,19 @@ impl ZmodemController {
                         {
                             last_bytes = written;
                             last_report = Some(Instant::now());
-                            self.report(
-                                format!(
-                                    "ZMODEM receiving {current_name}: {}",
-                                    format_progress(written, current_size)
-                                ),
+                            let progress = format_progress(written, current_size);
+                            self.report_args(
+                                "ZMODEM receiving {name}: {progress}",
+                                &[
+                                    ("name", current_name.as_str()),
+                                    ("progress", progress.as_str()),
+                                ],
                                 TransferNoticeKind::Active,
                             );
                         }
                     }
                     if let Err(error) = receiver.file_written(len) {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         self.abort_receiver(&mut receiver, &mut out).await;
                         break;
@@ -607,26 +639,32 @@ impl ZmodemController {
                 }
                 ReceiverStep::FileStarted { name, size } => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
                     let safe = safe_offered_name(&name);
-                    self.report(
-                        format!(
-                            "ZMODEM: {safe} offered{}",
-                            size.map(|bytes| format!(" ({})", format_bytes(bytes)))
-                                .unwrap_or_default()
-                        ),
-                        TransferNoticeKind::Active,
-                    );
+                    match size {
+                        Some(bytes) => {
+                            let size = format_bytes(bytes);
+                            self.report_args(
+                                "ZMODEM: {name} offered ({size})",
+                                &[("name", safe.as_str()), ("size", size.as_str())],
+                                TransferNoticeKind::Active,
+                            );
+                        }
+                        None => {
+                            self.report_args(
+                                "ZMODEM: {name} offered",
+                                &[("name", safe.as_str())],
+                                TransferNoticeKind::Active,
+                            );
+                        }
+                    }
                     match self.ask_offer(&safe, size, &rx, &mut pending_in).await {
                         AskResult::Value(Some(path)) => {
                             if let Err(error) = self.service.zmodem_create_file(&path).await {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
@@ -637,10 +675,7 @@ impl ZmodemController {
                             last_report = None;
                             last_bytes = 0;
                             if let Err(error) = receiver.accept_file_at(0) {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
@@ -648,22 +683,20 @@ impl ZmodemController {
                         }
                         AskResult::Value(None) => {
                             if let Err(error) = receiver.skip_file() {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
-                            self.report(
-                                format!("ZMODEM: skipped {safe}"),
+                            self.report_args(
+                                "ZMODEM: skipped {name}",
+                                &[("name", safe.as_str())],
                                 TransferNoticeKind::Active,
                             );
                         }
                         AskResult::Cancel => {
-                            self.report(
-                                "ZMODEM: transfer canceled".into(),
+                            self.report_text(
+                                "ZMODEM: transfer canceled",
                                 TransferNoticeKind::Success,
                             );
                             self.abort_receiver(&mut receiver, &mut out).await;
@@ -677,7 +710,7 @@ impl ZmodemController {
                 }
                 ReceiverStep::FileCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         break;
                     }
@@ -685,19 +718,18 @@ impl ZmodemController {
                         match active_writer.finish().await {
                             Ok(size) => {
                                 received_count += 1;
-                                self.report(
-                                    format!(
-                                        "ZMODEM received {current_name} ({})",
-                                        format_bytes(size)
-                                    ),
+                                let size = format_bytes(size);
+                                self.report_args(
+                                    "ZMODEM received {name} ({size})",
+                                    &[
+                                        ("name", current_name.as_str()),
+                                        ("size", size.as_str()),
+                                    ],
                                     TransferNoticeKind::Active,
                                 );
                             }
                             Err(error) => {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
@@ -707,41 +739,48 @@ impl ZmodemController {
                 }
                 ReceiverStep::SessionCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                     }
                     if canceled {
-                        self.report(
-                            "ZMODEM: transfer canceled".into(),
+                        self.report_text(
+                            "ZMODEM: transfer canceled",
                             TransferNoticeKind::Success,
                         );
                     } else if !failed && !ended {
-                        self.report(
-                            if received_count > 0 {
-                                format!(
-                                    "ZMODEM: received {received_count} file{}",
-                                    if received_count == 1 { "" } else { "s" }
-                                )
+                        if received_count > 0 {
+                            let count = received_count.to_string();
+                            let key = if received_count == 1 {
+                                "ZMODEM: received {count} file"
                             } else {
-                                "ZMODEM: receive session ended".into()
-                            },
-                            TransferNoticeKind::Success,
-                        );
+                                "ZMODEM: received {count} files"
+                            };
+                            self.report_args(
+                                key,
+                                &[("count", count.as_str())],
+                                TransferNoticeKind::Success,
+                            );
+                        } else {
+                            self.report_text(
+                                "ZMODEM: receive session ended",
+                                TransferNoticeKind::Success,
+                            );
+                        }
                     }
                     break;
                 }
                 ReceiverStep::Aborted => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if canceled {
-                        self.report(
-                            "ZMODEM: transfer canceled".into(),
+                        self.report_text(
+                            "ZMODEM: transfer canceled",
                             TransferNoticeKind::Success,
                         );
                     } else if !failed && !ended {
-                        self.report(
-                            "ZMODEM: receive session ended".into(),
+                        self.report_text(
+                            "ZMODEM: receive session ended",
                             TransferNoticeKind::Success,
                         );
                     }
@@ -749,7 +788,7 @@ impl ZmodemController {
                 }
                 ReceiverStep::Idle => {
                     if let Err(error) = self.flush_out(&mut out).await {
-                        self.report(format!("ZMODEM failed: {error}"), TransferNoticeKind::Error);
+                        self.report_error(&error, TransferNoticeKind::Error);
                         failed = true;
                         self.abort_receiver(&mut receiver, &mut out).await;
                         break;
@@ -762,10 +801,7 @@ impl ZmodemController {
                                 continue;
                             }
                             Err(error) => {
-                                self.report(
-                                    format!("ZMODEM failed: {error}"),
-                                    TransferNoticeKind::Error,
-                                );
+                                self.report_error(&error, TransferNoticeKind::Error);
                                 failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
