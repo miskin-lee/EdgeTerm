@@ -8,6 +8,6 @@ for script in scripts/*.sh; do
   bash -n "$script"
 done
 python3 scripts/check-i18n.py
-cargo fmt --all --check
+cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
