@@ -71,7 +71,7 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 1. **core 不依赖任何 GUI 框架**（`crates/edgeterm-core/src/lib.rs:1-5`）。它只通过 `session::EventSink` / `ProgressSink` 两个 trait 向外汇报输出、状态、认证挑战和传输进度（`crates/edgeterm-core/src/session/mod.rs:40-62`），宿主实现位于 `crates/edgeterm-core/src/host.rs`。
 2. **UI 只通过 `AppService` 和两个共享管理员访问 core**：GPUI 层持有一份 `service.store`（用于 `flush()`、`flush` 之外的少量直接访问）与 `service` 其他字段，但所有业务操作都走 `AppService` 上的方法。`AppService` 公开字段包括 `sessions`、`store`、`auth_prompts`、`host_key_changes`、`transfers`、`ssh_transports`、`transfer_access`、`local_scope`（`crates/edgeterm-core/src/app.rs:76-86`）。
 3. **事件传递使用有界队列 + 背压**：`AppService::new` 建立容量 `EVENT_QUEUE_CAPACITY = 2048` 的 `async_channel`（`app.rs:42-44, 90-104`）；`ChannelHost::send` 在队列满时 `send_blocking` 而不是丢弃或无限堆积（`host.rs:44-56`）。
-4. **会话输出先聚合再上报**：每个会话的 `OutputPump` 攒批，最大 64 KiB，读循环空闲时最多等 `OUTPUT_FLUSH_DELAY = 8ms` 再 flush（`session/mod.rs:25-29, 349-385`）；GPUI 侧再按最多 256 条事件一批应用（`crates/edgeterm-gpui/src/state.rs:1771-1803`）。
+4. **会话输出先聚合再上报**：每个会话的 `OutputPump` 攒批，最大 64 KiB，读循环空闲时最多等 `OUTPUT_FLUSH_DELAY = 8ms` 再 flush（`session/mod.rs:25-29, 349-385`）；GPUI 侧再按最多 256 条事件一批应用（`crates/edgeterm-gpui/src/state.rs:1782-1813`）。
 5. **所有本地持久化写盘都在专用后台线程**：`Store` 的 `Writer` 线程（`store.rs:1422-1510`）与 GPUI 设置的单写线程（`settings.rs:22-58`），通过 owner-only 临时文件 + rename 原子替换（`store.rs:1519`，`write_owner_only`）。
 
 ---
@@ -116,7 +116,7 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 | 文件 | 职责（详见 03-gpui-analysis.md） |
 | --- | --- |
 | `main.rs` | 入口：panic hook、日志、`AppService::new`、`Settings::load`、创建窗口与 `EdgeTermApp` |
-| `state.rs` | `EdgeTermApp` 全部 UI 状态、会话/窗格/布局、对话框与菜单模型、事件泵、core 事件应用、键盘分发 |
+| `state.rs` | `EdgeTermApp` 全部 UI 状态、会话/窗格/布局、窗口几何持久化、对话框与菜单模型、事件泵、core 事件应用、键盘分发 |
 | `actions.rs` | 不绑定单一对话框的菜单动作：导入导出、Display 设置应用、更新、快捷键录制、profile/group CRUD、设置开关等 |
 | `ui.rs` | 根渲染：菜单栏/菜单面板、Session 面板树、背景图、workspace 框架、右键菜单、崩溃页、`Render for EdgeTermApp` |
 | `ui_dock.rs` | 停靠面板区域、分隔条与面板拖拽预览 |
@@ -160,27 +160,28 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 ## 4. 启动流程
 
-`crates/edgeterm-gpui/src/main.rs:52-126`：
+`crates/edgeterm-gpui/src/main.rs:52-143`：
 
 1. `crash_report::install_panic_hook()`（`main.rs:53`）与 `edgeterm_core::logging::install()`（`main.rs:54`）。
-2. `let (service, events) = AppService::new();`（`main.rs:55`）——加载 `Store`、创建容量 2048 的事件队列；随后 `Settings::load()`（`main.rs:56`，读取 `config_dir()/gpui-settings.json` 并初始化 i18n 目录）。
-3. `application().with_assets(file_icons::IconAssets).run(...)`（`main.rs:58`）打开窗口：
-   - 默认 1300×820，最小 800×500，`WindowBackgroundAppearance::Opaque`，`app_id = "edgeterm"`（`main.rs:62-78`）。
-   - 非 macOS 请求 `WindowDecorations::Client` 自绘标题栏；macOS 使用 `None` 并保留系统红绿灯（`main.rs:73-77`）。
-4. 在窗口回调里构造 `EdgeTermApp::new(service, events, settings, window, cx)`（`main.rs:81-89`），并聚焦其 `focus` handle。
-5. `on_window_should_close`（`main.rs:95-120`）：
+2. `let (service, events) = AppService::new();`（`main.rs:55`）——加载 `Store`、创建容量 2048 的事件队列；随后 `Settings::load()`（`main.rs:56`，读取 `config_dir()/gpui-settings.json` 并初始化 i18n 目录）；读取上次窗口几何 `service.startup_window()`（`main.rs:57`）。
+3. `application().with_assets(file_icons::IconAssets).run(...)`（`main.rs:59`）打开窗口：
+   - 恢复上次窗口大小（宽/高下限 800×500；`maximized` 时以 `WindowBounds::Maximized(restore_bounds)` 打开），首次默认 1300×820，`WindowBackgroundAppearance::Opaque`，`app_id = "edgeterm"`（`main.rs:63-87`）。
+   - 非 macOS 请求 `WindowDecorations::Client` 自绘标题栏；macOS 使用 `None` 并保留系统红绿灯（`main.rs:88-93`）。
+4. 在窗口回调里构造 `EdgeTermApp::new(service, events, settings, window, cx)`（`main.rs:96-104`），并聚焦其 `focus` handle。
+5. `on_window_should_close`（`main.rs:110-138`）：
    - 若存在 `Connected`/`Connecting` 会话且 `quit_confirm` 开启且未处于 `quitting`，打开 `Dialog::ConfirmQuit` 并阻止关闭；
-   - 否则在返回 `true`（放行退出）前同步执行 `app.service.store.flush()` 与 `Settings::flush()`，保证队列中的写盘任务落盘。
+   - 否则在返回 `true`（放行退出）前同步执行 `app.persist_window_geometry(window)`、`app.service.store.flush()` 与 `Settings::flush()`，保证队列中的写盘任务落盘。
 
-`EdgeTermApp::new`（`state.rs:1451-1631`）初始化顺序：
+`EdgeTermApp::new`（`state.rs:1455-1642`）初始化顺序：
 
-- 读取 `service.list_profiles()`、`list_session_groups()`、`list_sender_commands()`、`list_serial_ports()`、`recovery_warnings()`、系统 monospace 字体与最多 2 个符号回退字体（`state.rs:1472-1488`）；
-- 背景图路径失效时自动清空该设置并保存（`state.rs:1489-1499`）；
-- 按 `suggestions_enabled` 载入命令历史（`state.rs:1500-1503`）；
-- 创建 transfer / remote-edit 事件通道与 `RemoteEdits`（`state.rs:1504-1506`）；
-- 构造根窗格 `pane-1`、初始布局 `LayoutNode::leaf`（`state.rs:1516-1519`）；
-- 载入本地 home 目录到 Filer（`state.rs:1609-1611`）；
-- 启动后台循环：core 事件泵（`start_event_pump`）、传输事件泵、远程编辑事件泵、崩溃监视、光标闪烁（530ms）、活动动画（33ms/100ms 自适应），并在 1.5s 后自动检查更新（`state.rs:1617-1629`）。
+- 读取 `service.list_profiles()`、`list_session_groups()`、`list_sender_commands()`、`list_serial_ports()`、`recovery_warnings()`、系统 monospace 字体与最多 2 个符号回退字体（`state.rs:1476-1496`）；
+- 背景图路径失效时自动清空该设置并保存（`state.rs:1500-1504`）；
+- 按 `suggestions_enabled` 载入命令历史（`state.rs:1504-1507`）；
+- 创建 transfer / remote-edit 事件通道与 `RemoteEdits`（`state.rs:1508-1510`）；
+- 构造根窗格 `pane-1`、初始布局 `LayoutNode::leaf`（`state.rs:1520-1523`）；
+- 注册窗口尺寸监听 `observe_window_bounds` 并记录初始几何（`state.rs:1616-1620`）；
+- 载入本地 home 目录到 Filer（`state.rs:1620-1622`）；
+- 启动后台循环：core 事件泵（`start_event_pump`）、传输事件泵、远程编辑事件泵、崩溃监视、光标闪烁（530ms）、活动动画（33ms/100ms 自适应），并在 1.5s 后自动检查更新（`state.rs:1628-1639`）。
 
 ---
 
@@ -203,15 +204,15 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 1. 会话读循环把字节写入 `OutputPump::push`（`session/mod.rs:368-376`）：同时喂给 `Recorder`（若开启录制）并追加到 64 KiB 缓冲，达到阈值立即 `flush()`；读循环空闲时等待 `OUTPUT_FLUSH_DELAY`（8ms）后 flush（本地 `session/local.rs:128-150`，SSH `session/ssh.rs:2017-2050`，Telnet `session/telnet.rs:704-780`，串口读超时即空闲 `session/serial.rs:105-115`）。
 2. `ChannelHost` 把一次 flush 转成 `CoreEvent::Output { id, data }`；`ChannelHost::send` 对满队列执行阻塞发送（`host.rs:33-57`），从而把压力传回读循环（TCP/PTY 流控），而不是丢数据或无限涨内存。
-3. GPUI 的 `start_event_pump`（`state.rs:1771-1803`）`recv().await` 后连续 `try_recv` 直到 256 条，然后在**一次** `this.update(cx, ...)` 中逐条 `handle_core_event` 并只 `cx.notify()` 一次。
-4. `handle_core_event`（`state.rs:3048-3140`）：
+3. GPUI 的 `start_event_pump`（`state.rs:1782-1813`）`recv().await` 后连续 `try_recv` 直到 256 条，然后在**一次** `this.update(cx, ...)` 中逐条 `handle_core_event` 并只 `cx.notify()` 一次。
+4. `handle_core_event`（`state.rs:3110-3212`）：
    - `Output`：若 tmux 控制模式可见则原样交给终端；否则若 XMODEM 活跃则 `xmodem.consume`；否则经 `zmodem.consume` 过滤出属于终端的字节，再交给 `feed_session_output`（页面不可见时也照常写入缓冲，仅影响绘制成本）。
    - `State`：`connected`/`closed`/`error` 更新 `ConnState`、写入结束/错误提示行、清理活动状态、断开 tmux、提示会话对话框连接成功/失败。
    - `AuthPrompt` → 打开认证对话框；`Progress` → 更新对应传输进度。
 
 ### 5.3 输入路径
 
-- 普通文本：`EdgeTermApp::write_session_input`（`state.rs:3152-3167`）——tmux 可见时路由到活动 pane，否则 `AppService::write_session` → `SessionManager::write_text`（按会话编码编码、4 MiB 上限、`try_send` 到容量 256 的命令队列，`session/mod.rs:267-302`）。
+- 普通文本：`EdgeTermApp::write_session_input`（`state.rs:3214-3229`）——tmux 可见时路由到活动 pane，否则 `AppService::write_session` → `SessionManager::write_text`（按会话编码编码、4 MiB 上限、`try_send` 到容量 256 的命令队列，`session/mod.rs:267-302`）。
 - 二进制协议数据（X/YMODEM）：`write_session_bytes` → `SessionManager::write_confirmed`（`session/mod.rs:304-314`），等待 owner 真正写入并 flush 后回复，提供背压。
 - resize：`AppService::resize_session` → `SessionCommand::Resize`（`app.rs:509-512`）。
 - 写入失败不会静默：`SessionManager::dispatch` 对满队列返回 `retry` 错误（"session … is busy; the command was not queued"），UI 侧以 toast/错误文本提示。
@@ -227,13 +228,14 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 | 循环/定时器 | 位置 | 说明 |
 | --- | --- | --- |
-| core 事件泵 | `state.rs:1771` | 见上，批量 256 |
-| 传输事件泵 | `state.rs:3301` | 消费 `TransferEvent`（notices、终端字节、ZMODEM 文件选择/保存路径、XMODEM 请求） |
-| 远程编辑事件泵 | `state.rs:3255` | 消费 `RemoteEditEvent`，更新 toast/通知 |
-| 崩溃监视 | `state.rs:3240` | 检查待展示的崩溃报告 |
-| 光标闪烁 | `state.rs:1855-1884` | 530ms 周期；仅当有可见终端且设置开启时切换 `cursor_visible`，空窗口不重绘 |
-| 活动动画 | `state.rs:1822-1844` | 有后台标签运行/完成粒子时 33ms tick，否则 100ms 低频轮询 |
-| 启动更新检查 | `state.rs:1623-1629` | 启动 1.5s 后触发 `start_update_check(false)` |
+| core 事件泵 | `state.rs:1782` | 见上，批量 256 |
+| 传输事件泵 | `state.rs:3363` | 消费 `TransferEvent`（notices、终端字节、ZMODEM 文件选择/保存路径、XMODEM 请求） |
+| 远程编辑事件泵 | `state.rs:3317` | 消费 `RemoteEditEvent`，更新 toast/通知 |
+| 崩溃监视 | `state.rs:3302` | 检查待展示的崩溃报告 |
+| 光标闪烁 | `state.rs:1866-1895` | 530ms 周期；仅当有可见终端且设置开启时切换 `cursor_visible`，空窗口不重绘 |
+| 活动动画 | `state.rs:1833-1855` | 有后台标签运行/完成粒子时 33ms tick，否则 100ms 低频轮询 |
+| 启动更新检查 | `state.rs:1634-1639` | 启动 1.5s 后触发 `start_update_check(false)` |
+| 窗口几何保存 | `state.rs:2804` / `2831` | `observe_window_bounds` 触发 `note_window_geometry`，尺寸变化后 400ms 防抖写入 `appearance.json`；退出前由 `persist_window_geometry` 立即落盘 |
 
 ---
 
@@ -280,7 +282,7 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 - core 返回 `AppError`（`error.rs:546-623`），携带 `Kind`（`Retry`/`Cancelled`/`Protocol`/`Environment`/`Other`）、`ErrorCode`（见 02 文档）、有序参数和英文消息；`Display` 只输出消息文本，便于跨越异步任务/通道。
 - `ErrorCode::template()` 给出英文模板（同时作为本地化键），`classify_message` 可把丢失类型后的消息重新识别回结构化错误码（`error.rs:234, 675-680`）。
-- GPUI 侧 `i18n::localize_app_error` / `localize_diagnostic_text` 将结构化错误按模板 + 参数本地化；`EdgeTermApp::error_text` 统一走这条路径（`i18n.rs:527-585`，`state.rs:1647-1651`）。
+- GPUI 侧 `i18n::localize_app_error` / `localize_diagnostic_text` 将结构化错误按模板 + 参数本地化；`EdgeTermApp::error_text` 统一走这条路径（`i18n.rs:527-585`，`state.rs:1658-1662`）。
 - 少量操作系统/第三方库原始错误保持 `ErrorCode::External`，按原样展示。
 - 界面文案全部经 `tr`/`tr_args`/`tr_format`/`t` 查表；`scripts/check-i18n.py` 在 CI 中校验所有字面量键在各语言包中存在、占位符一致且无重复键。
 

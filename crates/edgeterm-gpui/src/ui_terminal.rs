@@ -2228,11 +2228,15 @@ impl EdgeTermApp {
         } else {
             theme.border
         };
+        let overlay_w = 430.0f32.min((self.window_size.0 - 24.0).max(160.0));
+        let max_h = (self.window_size.1 - crate::state::MENU_H - 20.0).max(48.0);
         div()
             .absolute()
             .top(px(crate::state::MENU_H + 8.0))
             .right(px(12.0))
-            .w(px(430.0))
+            .w(px(overlay_w))
+            .max_h(px(max_h))
+            .overflow_hidden()
             .flex()
             .flex_row()
             .flex_wrap()
@@ -2372,12 +2376,6 @@ enum FindButton {
     Prev,
     Next,
     Close,
-}
-
-/// Placeholder import guard so unused `muted` helper stays intentional.
-#[allow(dead_code)]
-fn _keep_imports(theme: Theme) -> gpui::Div {
-    muted("", theme)
 }
 
 type TmuxDivider = (

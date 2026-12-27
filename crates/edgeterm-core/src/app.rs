@@ -883,6 +883,14 @@ impl AppService {
         store::save_startup_compatibility_mode(enabled)
     }
 
+    pub fn startup_window(&self) -> Option<store::WindowGeometry> {
+        store::startup_window()
+    }
+
+    pub fn save_window_geometry(&self, geometry: store::WindowGeometry) -> Result<()> {
+        store::save_window_geometry(geometry)
+    }
+
     pub fn save_background_image(&self, path: &str, keep: Option<&str>) -> Result<String> {
         let source = Path::new(path);
         let ext = match source

@@ -742,6 +742,7 @@ impl EdgeTermApp {
                     .py_1()
                     .text_size(px(12.0))
                     .text_color(rgb(fg))
+                    .when(open, |d| d.bg(rgb(theme.bg_active)))
                     .when(!item.disabled, |d| d.cursor_pointer())
                     .when(!item.disabled, |d| {
                         d.hover(move |style| style.bg(rgb(theme.bg_hover)))
@@ -757,7 +758,7 @@ impl EdgeTermApp {
                         .child("›"),
                 );
                 let sub_index = index;
-                let mut wrapper = div()
+                let wrapper = div()
                     .id(next_click_id())
                     .relative()
                     .child(row)
@@ -771,14 +772,6 @@ impl EdgeTermApp {
                             cx.notify();
                         }
                     }));
-                if open {
-                    wrapper = wrapper.child(
-                        self.render_menu_panel(&item.children, theme, true, cx)
-                            .absolute()
-                            .left(px(228.0))
-                            .top(px(-4.0)),
-                    );
-                }
                 elements.push(wrapper.into_any_element());
                 continue;
             }
@@ -849,6 +842,8 @@ impl EdgeTermApp {
     ) -> Div {
         let mut panel = div()
             .min_w(px(230.0))
+            .max_h(px((self.window_size.1 - MENU_H - 12.0).max(120.0)))
+            .overflow_hidden()
             .py_1()
             .rounded_sm()
             .bg(rgb(theme.menu_bg))
@@ -856,7 +851,11 @@ impl EdgeTermApp {
             .border_color(rgb(theme.menu_border))
             .shadow_lg()
             .flex()
-            .flex_col();
+            .flex_col()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            );
         for row in self.render_menu_list(entries, theme, in_submenu, cx) {
             panel = panel.child(row);
         }
@@ -2048,6 +2047,25 @@ fn context_menu_height(items: &[ContextItem]) -> f32 {
         .sum::<f32>()
 }
 
+/// Approximate width of a menu bar dropdown panel, used to keep submenus on
+/// screen (the panel itself is at least 230px plus borders).
+const MENU_PANEL_W: f32 = 232.0;
+const MENU_SUBMENU_W: f32 = 232.0;
+
+fn menu_entries_height(entries: &[MenuEntry]) -> f32 {
+    8.0 + entries
+        .iter()
+        .map(|item| if item.separator { 9.0 } else { 24.0 })
+        .sum::<f32>()
+}
+
+fn menu_submenu_offset(entries: &[MenuEntry], index: usize) -> f32 {
+    4.0 + entries[..index]
+        .iter()
+        .map(|item| if item.separator { 9.0 } else { 24.0 })
+        .sum::<f32>()
+}
+
 fn context_submenu_offset(items: &[ContextItem], index: usize) -> f32 {
     4.0 + items[..index]
         .iter()
@@ -2345,19 +2363,44 @@ impl Render for EdgeTermApp {
 
         if let Some(id) = self.open_menu {
             let entries = self.menu_entries(id);
-            let left = self
+            let max_left = (self.window_size.0 - MENU_PANEL_W - 4.0).max(4.0);
+            let menu_left = self
                 .menu_anchors
                 .lock()
                 .get(&id)
                 .map(|bounds| f32::from(bounds.left()))
-                .unwrap_or(8.0);
-            let max_left = (self.window_size.0 - 240.0).max(4.0);
+                .unwrap_or(8.0)
+                .min(max_left)
+                .max(4.0);
             root = root.child(
                 self.render_menu_panel(&entries, theme, false, cx)
                     .absolute()
                     .top(px(MENU_H))
-                    .left(px(left.min(max_left).max(4.0))),
+                    .left(px(menu_left)),
             );
+            if let Some(index) = self.open_submenu
+                && let Some(item) = entries.get(index).filter(|item| !item.children.is_empty())
+            {
+                let submenu_height = menu_entries_height(&item.children);
+                let offset = menu_submenu_offset(&entries, index);
+                let max_top = (self.window_size.1 - submenu_height - 4.0).max(MENU_H);
+                let top = (MENU_H + offset).min(max_top);
+                let right_left = menu_left + MENU_PANEL_W;
+                let flipped_left = menu_left - MENU_SUBMENU_W;
+                let left = if right_left + MENU_SUBMENU_W > self.window_size.0 - 4.0
+                    && flipped_left >= 4.0
+                {
+                    flipped_left
+                } else {
+                    right_left.min((self.window_size.0 - MENU_SUBMENU_W - 4.0).max(4.0))
+                };
+                root = root.child(
+                    self.render_menu_panel(&item.children, theme, true, cx)
+                        .absolute()
+                        .top(px(top))
+                        .left(px(left)),
+                );
+            }
         }
         if let Some(ghost) = self.render_tab_drag_ghost(theme) {
             root = root.child(ghost);

@@ -54,14 +54,29 @@ fn main() {
     edgeterm_core::logging::install();
     let (service, events) = AppService::new();
     let settings = Settings::load();
+    let remembered_window = service.startup_window();
 
     application().with_assets(file_icons::IconAssets).run(move |cx: &mut App| {
         let service = service.clone();
         let events = events.clone();
         let settings = settings.clone();
-        let bounds = Bounds::centered(None, size(px(1300.0), px(820.0)), cx);
+        let (width, height, maximized) = remembered_window
+            .map(|geometry| {
+                (
+                    geometry.width.max(800) as f32,
+                    geometry.height.max(500) as f32,
+                    geometry.maximized,
+                )
+            })
+            .unwrap_or((1300.0, 820.0, false));
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let window_bounds = if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        };
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds),
             window_min_size: Some(size(px(800.0), px(500.0))),
             window_background: WindowBackgroundAppearance::Opaque,
             focus: true,
@@ -92,7 +107,7 @@ fn main() {
             window.set_window_title("EdgeTerm");
 
             let weak = entity.downgrade();
-            window.on_window_should_close(cx, move |_window, cx| {
+            window.on_window_should_close(cx, move |window, cx| {
                 let weak = weak.clone();
                 let blocked = weak
                     .update(cx, |app, cx| {
@@ -112,6 +127,7 @@ fn main() {
                 if !blocked {
                     // Flush queued background writes before the process exits.
                     let _ = weak.update(cx, |app, _| {
+                        app.persist_window_geometry(window);
                         app.service.store.flush();
                         crate::settings::Settings::flush();
                     });

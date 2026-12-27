@@ -9,13 +9,14 @@ use std::time::Duration;
 use async_channel::Receiver;
 use gpui::{
     App, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, TextSystem, Window, font, px,
+    Pixels, Subscription, TextSystem, Window, WindowBounds, font, px,
 };
 use parking_lot::Mutex;
 
 use edgeterm_core::app::AppService;
 pub use edgeterm_core::app::runtime;
 use edgeterm_core::host::CoreEvent;
+use edgeterm_core::store::WindowGeometry;
 use edgeterm_core::model::{
     AuthKind, AuthPrompt, CommandScope, DirListing, FileEntry, HostKeyChange, LineEnding,
     OpenSessionOutcome, SavedCommand, SessionGroup, SessionInfo, SessionKind, SessionProfile,
@@ -1382,6 +1383,9 @@ pub struct EdgeTermApp {
     pub tab_edge_scroll_running: bool,
     pub pane_bounds: Arc<Mutex<HashMap<PaneId, Bounds<Pixels>>>>,
     pub window_size: (f32, f32),
+    _window_bounds_sub: Option<Subscription>,
+    saved_window_geometry: Option<WindowGeometry>,
+    window_geometry_gen: u64,
     pub cursor_visible: bool,
     /// Start of the tab activity animation clock.
     pub activity_origin: std::time::Instant,
@@ -1452,7 +1456,7 @@ impl EdgeTermApp {
         service: Arc<AppService>,
         event_rx: Receiver<CoreEvent>,
         mut settings: Settings,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let viewport = window.viewport_size();
@@ -1548,6 +1552,9 @@ impl EdgeTermApp {
             tab_edge_scroll_running: false,
             pane_bounds: Arc::new(Mutex::new(HashMap::new())),
             window_size,
+            _window_bounds_sub: None,
+            saved_window_geometry: None,
+            window_geometry_gen: 0,
             cursor_visible: true,
             activity_origin: std::time::Instant::now(),
             terminal_cell_w: initial_cell_w,
@@ -1606,6 +1613,10 @@ impl EdgeTermApp {
         if app.settings.theme.is_light() {
             // theme handled by render; nothing else for now
         }
+        app._window_bounds_sub = Some(cx.observe_window_bounds(window, |this, window, cx| {
+            this.note_window_geometry(window, cx);
+        }));
+        app.note_window_geometry(window, cx);
         // Load the local home directory for the Filer.
         let home = app.service.local_home();
         app.load_local_browser(SideRef::FilerLocal, home, cx);
@@ -2773,6 +2784,57 @@ impl EdgeTermApp {
             self.window_size = next;
             self.refresh_terminal_sizes(cx);
         }
+    }
+
+    fn current_window_geometry(window: &Window) -> Option<WindowGeometry> {
+        let bounds = window.window_bounds();
+        let restore = bounds.get_bounds();
+        let width = f32::from(restore.size.width).round();
+        let height = f32::from(restore.size.height).round();
+        if width < 1.0 || height < 1.0 {
+            return None;
+        }
+        Some(WindowGeometry {
+            width: width as u32,
+            height: height as u32,
+            maximized: matches!(bounds, WindowBounds::Maximized(_)),
+        })
+    }
+
+    fn note_window_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(geometry) = Self::current_window_geometry(window) else {
+            return;
+        };
+        if self.saved_window_geometry == Some(geometry) {
+            return;
+        }
+        self.saved_window_geometry = Some(geometry);
+        self.window_geometry_gen = self.window_geometry_gen.wrapping_add(1);
+        let generation = self.window_geometry_gen;
+        // Resizing fires many bounds events; persist once the drag settles.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            let _ = this.update(cx, |app, _| {
+                if app.window_geometry_gen == generation
+                    && let Some(geometry) = app.saved_window_geometry
+                {
+                    let _ = app.service.save_window_geometry(geometry);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Saves the window size immediately, cancelling any debounced write.
+    pub fn persist_window_geometry(&mut self, window: &Window) {
+        let Some(geometry) = Self::current_window_geometry(window) else {
+            return;
+        };
+        self.saved_window_geometry = Some(geometry);
+        self.window_geometry_gen = self.window_geometry_gen.wrapping_add(1);
+        let _ = self.service.save_window_geometry(geometry);
     }
 
     /// Panels shown in a dock, honoring visibility and the rule that FTP/SFTP

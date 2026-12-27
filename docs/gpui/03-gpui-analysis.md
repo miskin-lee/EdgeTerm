@@ -35,32 +35,32 @@ main.rs
 
 ### 2.1 基础常量与小型类型
 
-- 常量：`PANEL_W`/`FILER_W`/`SENDER_H` 等未使用面板宽度常量已删除；保留 `MENU_H = 30.0`、`TAB_STRIP_H = 29.0`、`MIN_WORKSPACE_W = 240.0`、`MIN_WORKSPACE_H = 160.0`（`state.rs:46-51`）。
-- `PaneId = String`；`ConnState { Connecting, Connected, Closed, Error }`（`state.rs:57`）；`CommandActivity { Idle, Running, Complete }`（`state.rs:65`）。
-- `Pane { tabs: Vec<String>, active_tab: Option<String> }`（`state.rs:261`，已移除未使用的 `id` 字段）。
-- `EditableText`（`state.rs:267`）：带字符级光标的单行文本模型（`insert`/`backspace`/`delete`/移动/`clear`）。
-- `FormState`（`state.rs:341`）：以 key 为索引的表单字段集合与焦点循环（`ensure_order`/`set`/`get`/`bool`/`toggle`/`focus`/`cycle`/`active_text_mut`/`has_active_text`；未使用的 `focus_first`/`active_text` 已删除）。
-- `SideRef`（423）、`FileItem`（431）、`InputField`（439）、`InputAction`（446）、`DisplayNumber`（478）/`DisplayField`（533）/`DisplayEdit`（564）/`DisplaySettingsDraft`（574）。`InputAction` 已删 `FilerPath`/`FilerUpload`/`DisplayBackgroundPath`。
+- 常量：`PANEL_W`/`FILER_W`/`SENDER_H` 等未使用面板宽度常量已删除；保留 `MENU_H = 30.0`、`TAB_STRIP_H = 29.0`、`MIN_WORKSPACE_W = 240.0`、`MIN_WORKSPACE_H = 160.0`（`state.rs:47-52`）。
+- `PaneId = String`；`ConnState { Connecting, Connected, Closed, Error }`（`state.rs:58`）；`CommandActivity { Idle, Running, Complete }`（`state.rs:66`）。
+- `Pane { tabs: Vec<String>, active_tab: Option<String> }`（`state.rs:262`，已移除未使用的 `id` 字段）。
+- `EditableText`（`state.rs:268`）：带字符级光标的单行文本模型（`insert`/`backspace`/`delete`/移动/`clear`）。
+- `FormState`（`state.rs:342`）：以 key 为索引的表单字段集合与焦点循环（`ensure_order`/`set`/`get`/`bool`/`toggle`/`focus`/`cycle`/`active_text_mut`/`has_active_text`；未使用的 `focus_first`/`active_text` 已删除）。
+- `SideRef`（`state.rs:424`）、`FileItem`（432）、`InputField`（440）、`InputAction`（447）、`DisplayNumber`（479）/`DisplayField`（534）/`DisplayEdit`（565）/`DisplaySettingsDraft`（575）。`InputAction` 已删 `FilerPath`/`FilerUpload`/`DisplayBackgroundPath`。
 - 布局测量缓存：`EdgeTermApp` 中大量 `Arc<Mutex<HashMap<..., Bounds<Pixels>>>>`（如 `terminal_bounds`、`menu_anchors`、`tab_strip_bounds`、`dock_slot_bounds`、`tab_bounds`、`pane_bounds`、`terminal_scrollbar_bounds`、`tmux_pane_bounds`、`display_slider_bounds`），用于把鼠标坐标映射到具体控件/单元格，并让终端网格估算使用实际绘制尺寸。
 
 ### 2.2 会话、浏览器、查找、Sender 等子状态
 
 | 结构 | 位置 | 关键字段与语义 |
 | --- | --- | --- |
-| `SessionUi` | `state.rs:72` | 一个打开会话的全部 UI 状态：`profile`/`info`/`state`/`message`；`term: Option<TerminalView>`、`cols`/`rows`；选区 `selection`/`drag_anchor`/`drag_moved`/`scrollback_len`；`pane_id`、`ordinal`、`number`（稳定标签编号）；`last_cwd`/`reported_cwd`；命令活动 `command_activity`/`activity_kind_ai`/`completed_at`/`ai_*`；输入镜像 `input_buffer`/`input_anchor`/`input_stale`/`suggestions`/`suggestion_index`/`dismissed_input`；剪贴板 `program_clipboard_allowed`/`osc52`；传输控制 `xmodem`/`zmodem`/`transfer_notice`；`ime_preedit`；`tmux: Option<TmuxSession>` |
-| `SessionUi` 方法 | `state.rs:139` | `begin_command`/`finish_command`/`clear_activity`/`activity_label`（AI 会话与普通命令区分）、`title`（重名显示 `(N)`）、`is_file_session`、`is_transfer_active`、`supports_remote_files`、`address`、`protocol_label` |
-| `BrowserState` | `state.rs:920` | 单个文件浏览器：`path`、`listing`、`selected: BTreeSet`、`anchor`、`error`、`loading`、`load_token`（慢加载不覆盖新导航）、`sort_key`/`ascending`；`set_listing`/`sorted_entries`/`selected_items`/`display_path` |
-| `SortKey` | `state.rs:951` | `Name` / `Size` / `Modified` |
-| `FilerUi` | `state.rs:1005` | 停靠 Filer 面板：`local`、`remote`、`remote_session`、`show_local` |
-| `FileWorkspace` | `state.rs:1012` | 每个 FTP/SFTP 标签页独立的双栏浏览器 |
-| `TransferUi` / `TransferKindUi` | `state.rs:1026` | 传输条目：`label`、`session_id`、`kind`（Upload/Download/Delete/Copy）、`order`、`transferred`、`total`、`done`、`cancelling`、`error` |
-| `FindUi` / `FindToggle` | `state.rs:1045` | 查找覆盖层：查询/已应用查询、`FindOptions`、`in_selection`、`matches`、`active`、`match_count`、`highlight`、`scope`/`replaced`、`last_find_selection`、刷新标记与代号 |
-| `RemoteDragStaging` / `RemoteDragState` | `state.rs:1105` | 拖出远端文件时的暂存状态机（Downloading/Ready/Failed）+ `Condvar`，`wait_ready` 阻塞等待下载完成后再交给系统拖放；`handed` 标记避免重复交付 |
-| `SenderUi` / `SenderDraft` / `ScheduleState` | `state.rs:1171` / `1164` / `1199` | 输入/名称/搜索 `EditableText`、换行、颜色、作用域、分页、发送停止令牌 `send_stop: Arc<AtomicBool>`、`busy` 会话集合、定时计划 `schedule`/`schedule_stop`、错误、more 弹层状态、编辑前草稿（已删死字段 `target_all`/`session_id`/`editing_id`） |
-| `TmuxResizeDrag` | `state.rs:1236` | tmux 窗格分隔条拖拽累积像素→整格发送 |
-| `PanelDropTarget` / `DockDrag` / `TabDropZone` / `TabDropTarget` / `TabDrag` | `state.rs:1249` / `1259` / `1292` / `1314` / `1320` | 面板停靠/分隔条/标签页拖放的状态与目标 |
+| `SessionUi` | `state.rs:73` | 一个打开会话的全部 UI 状态：`profile`/`info`/`state`/`message`；`term: Option<TerminalView>`、`cols`/`rows`；选区 `selection`/`drag_anchor`/`drag_moved`/`scrollback_len`；`pane_id`、`ordinal`、`number`（稳定标签编号）；`last_cwd`/`reported_cwd`；命令活动 `command_activity`/`activity_kind_ai`/`completed_at`/`ai_*`；输入镜像 `input_buffer`/`input_anchor`/`input_stale`/`suggestions`/`suggestion_index`/`dismissed_input`；剪贴板 `program_clipboard_allowed`/`osc52`；传输控制 `xmodem`/`zmodem`/`transfer_notice`；`ime_preedit`；`tmux: Option<TmuxSession>` |
+| `SessionUi` 方法 | `state.rs:140` | `begin_command`/`finish_command`/`clear_activity`/`activity_label`（AI 会话与普通命令区分）、`title`（重名显示 `(N)`）、`is_file_session`、`is_transfer_active`、`supports_remote_files`、`address`、`protocol_label` |
+| `BrowserState` | `state.rs:921` | 单个文件浏览器：`path`、`listing`、`selected: BTreeSet`、`anchor`、`error`、`loading`、`load_token`（慢加载不覆盖新导航）、`sort_key`/`ascending`；`set_listing`/`sorted_entries`/`selected_items`/`display_path` |
+| `SortKey` | `state.rs:952` | `Name` / `Size` / `Modified` |
+| `FilerUi` | `state.rs:1006` | 停靠 Filer 面板：`local`、`remote`、`remote_session`、`show_local` |
+| `FileWorkspace` | `state.rs:1013` | 每个 FTP/SFTP 标签页独立的双栏浏览器 |
+| `TransferUi` / `TransferKindUi` | `state.rs:1027` | 传输条目：`label`、`session_id`、`kind`（Upload/Download/Delete/Copy）、`order`、`transferred`、`total`、`done`、`cancelling`、`error` |
+| `FindUi` / `FindToggle` | `state.rs:1046` | 查找覆盖层：查询/已应用查询、`FindOptions`、`in_selection`、`matches`、`active`、`match_count`、`highlight`、`scope`/`replaced`、`last_find_selection`、刷新标记与代号 |
+| `RemoteDragStaging` / `RemoteDragState` | `state.rs:1106` | 拖出远端文件时的暂存状态机（Downloading/Ready/Failed）+ `Condvar`，`wait_ready` 阻塞等待下载完成后再交给系统拖放；`handed` 标记避免重复交付 |
+| `SenderUi` / `SenderDraft` / `ScheduleState` | `state.rs:1172` / `1165` / `1200` | 输入/名称/搜索 `EditableText`、换行、颜色、作用域、分页、发送停止令牌 `send_stop: Arc<AtomicBool>`、`busy` 会话集合、定时计划 `schedule`/`schedule_stop`、错误、more 弹层状态、编辑前草稿（已删死字段 `target_all`/`session_id`/`editing_id`） |
+| `TmuxResizeDrag` | `state.rs:1237` | tmux 窗格分隔条拖拽累积像素→整格发送 |
+| `PanelDropTarget` / `DockDrag` / `TabDropZone` / `TabDropTarget` / `TabDrag` | `state.rs:1250` / `1260` / `1293` / `1315` / `1321` | 面板停靠/分隔条/标签页拖放的状态与目标 |
 
-### 2.3 `EdgeTermApp` 字段分组（`state.rs:1332`）
+### 2.3 `EdgeTermApp` 字段分组（`state.rs:1333`）
 
 | 分组 | 字段 |
 | --- | --- |
@@ -68,65 +68,71 @@ main.rs
 | 会话数据 | `profiles`、`groups`、`sender_commands`、`serial_ports` |
 | 工作区 | `sessions: BTreeMap<String, SessionUi>`、`panes: BTreeMap<PaneId, Pane>`、`layout: LayoutNode`、`active_pane`、`tree_open`（Session 树展开状态）、`session_filter`、`next_pane_id` |
 | 对话框/菜单 | `dialog: Option<Dialog>`、`quitting`、`dialog_offset`/`dialog_drag`/`dialog_attention`、`paste_warning_remember`、`crash_copied`、`filer_path_edit`、`clipboard_prompt`、`form: FormState`、`shortcuts_draft`、`open_menu`/`open_submenu`、`context_menu`/`context_submenu*` |
-| 布局测量缓存 | `terminal_bounds`、`menu_anchors`、`tab_strip_bounds`、`dock_slot_bounds`、`tab_bounds`、`tab_actions_bounds`、`tab_view_bounds`、`tab_content_bounds`、`tab_scroll`、`tab_edge_scroll_running`、`pane_bounds`、`window_size`、`cursor_visible`、`activity_origin`、`terminal_cell_w`、`monospace_family`、`symbol_fonts` |
+| 布局测量缓存 | `terminal_bounds`、`menu_anchors`、`tab_strip_bounds`、`dock_slot_bounds`、`tab_bounds`、`tab_actions_bounds`、`tab_view_bounds`、`tab_content_bounds`、`tab_scroll`、`tab_edge_scroll_running`、`pane_bounds`、`window_size`、`_window_bounds_sub`（窗口尺寸监听）、`saved_window_geometry`/`window_geometry_gen`（几何防抖保存）、`cursor_visible`、`activity_origin`、`terminal_cell_w`、`monospace_family`、`symbol_fonts` |
 | 文件与传输 | `filer: FilerUi`、`file_browsers: BTreeMap<String, FileWorkspace>`、`transfers: BTreeMap<String, TransferUi>`、`transfer_counter`、`transfer_events`、`remote_edits: RemoteEdits`、`remote_drag_staging`、`terminal_scrollbar_drag`、`terminal_scrollbar_bounds`、`tmux_selecting`、`tmux_pane_bounds`、`tmux_resize_drag`、`tmux_area_bounds`、`transfer_notice_counter` |
 | 输入/编辑/其它 | `ime_marked`、`sender: SenderUi`、`find: FindUi`、`command_history`、`file_type_run`、`display_draft`/`display_font_menu`/`display_edit`/`display_slider_drag`/`display_slider_bounds`、三个 `ScrollHandle`（dialog/session_dialog/display_dialog）、`background_image_path`、`update_state`、`update_checking`、`toast`、`selecting`、`mouse_button_down`/`mouse_button`/`last_mouse_cell`、`drag`、`tab_drag`、`panel_weights`、`pending_tmux_close` |
 
 ### 2.4 模态与动作模型
 
-- `Dialog`（`state.rs:652`）：`Session`、`HostKey`、`Auth`、`ConfirmClose`、`ConfirmQuit`、`ConfirmDeleteProfile`、`ConfirmDeleteGroup`、`GroupName`、`ConfirmDeleteFiles`、`ConfirmReplaceBatch`、`Display`、`Update`、`Shortcuts`、`About`、`PasteWarning`、`Input`、`Message`、`ImportSessions`、`SshConfig`、`ConfirmClearHistory`、`ConfirmResetSettings`、`ConfirmImportSettings`。旧的不可达 `Dialog::Settings` 变体及其整条渲染/确认链路已删除；常规设置通过 `Dialog::Display` 内联修改。
-- `MenuId`（`state.rs:734`）：Session / Edit / Search / View / Help。
-- `MenuAction`（`state.rs:743`）：菜单项动作（新建/导入 SSH 配置/导入导出、快捷键、复制粘贴、选择全部、各种开关、查找、面板切换、分屏、Reveal Cwd、主题/语言、右键模式、gutter 模式、重连/断开/关闭、标签/窗格切换、重置面板布局、移动面板、XMODEM 动作、取消传输、教程、检查更新、恢复默认设置）。死变体 `QuickLocal`/`Quit` 已删除。
-- `ContextAction`（`state.rs:801`）：终端、标签页、会话树、Filer 等右键菜单动作；死变体 `SenderSend`/`FilePathPrompt`/`SenderToggleCompact` 已删除。`ContextItem`/`ContextMenu`（`state.rs:860`/`891`）支持快捷键提示、勾选/单选标记、禁用、分隔线与嵌套子菜单。
-- `FocusKind`（`state.rs:907`）：Terminal / Dialog / SenderInput / SenderName / SenderSearch / Find / SessionFilter / FileList(SideRef) / FilerPath(SideRef)（`ShortcutRecord` 已删除，快捷键录制由 `ShortcutDraft` 状态表示）。
-- `ClipboardPrompt`（`state.rs:899`）：等待用户确认的 OSC 52 写入（含 always 勾选）。
+- `Dialog`（`state.rs:653`）：`Session`、`HostKey`、`Auth`、`ConfirmClose`、`ConfirmQuit`、`ConfirmDeleteProfile`、`ConfirmDeleteGroup`、`GroupName`、`ConfirmDeleteFiles`、`ConfirmReplaceBatch`、`Display`、`Update`、`Shortcuts`、`About`、`PasteWarning`、`Input`、`Message`、`ImportSessions`、`SshConfig`、`ConfirmClearHistory`、`ConfirmResetSettings`、`ConfirmImportSettings`。旧的不可达 `Dialog::Settings` 变体及其整条渲染/确认链路已删除；常规设置通过 `Dialog::Display` 内联修改。
+- `MenuId`（`state.rs:735`）：Session / Edit / Search / View / Help。
+- `MenuAction`（`state.rs:744`）：菜单项动作（新建/导入 SSH 配置/导入导出、快捷键、复制粘贴、选择全部、各种开关、查找、面板切换、分屏、Reveal Cwd、主题/语言、右键模式、gutter 模式、重连/断开/关闭、标签/窗格切换、重置面板布局、移动面板、XMODEM 动作、取消传输、教程、检查更新、恢复默认设置）。死变体 `QuickLocal`/`Quit` 已删除。
+- `ContextAction`（`state.rs:802`）：终端、标签页、会话树、Filer 等右键菜单动作；死变体 `SenderSend`/`FilePathPrompt`/`SenderToggleCompact` 已删除。`ContextItem`/`ContextMenu`（`state.rs:861`/`892`）支持快捷键提示、勾选/单选标记、禁用、分隔线与嵌套子菜单。
+- `FocusKind`（`state.rs:908`）：Terminal / Dialog / SenderInput / SenderName / SenderSearch / Find / SessionFilter / FileList(SideRef) / FilerPath(SideRef)（`ShortcutRecord` 已删除，快捷键录制由 `ShortcutDraft` 状态表示）。
+- `ClipboardPrompt`（`state.rs:900`）：等待用户确认的 OSC 52 写入（含 always 勾选）。
 
 ### 2.5 初始化与后台循环
 
-`EdgeTermApp::new`（`state.rs:1451-1631`）实际做了什么（摘要）：
+`EdgeTermApp::new`（`state.rs:1455-1642`）实际做了什么（摘要）：
 
-1. 读取 core 数据（profiles/groups/sender 命令/串口/恢复警告/字体）与窗口尺寸（1472-1488）。
-2. 失效背景图自动清理并保存设置（1489-1499）。
-3. 按 `suggestions_enabled` 加载命令历史到 `CommandHistory`（1500-1503）。
-4. 建立无界 `transfer_events`、`remote_edit` 通道与 `RemoteEdits`（1504-1506）。
-5. 创建根窗格与初始 `LayoutNode`、各类测量缓存（1516-1519 起）。
-6. 载入本地 home 到 Filer（1609-1611），同步启动主题到 core（1615-1616）。
-7. 启动后台循环（1617-1629）：`start_event_pump`（core 事件）、`start_transfer_event_pump`、`start_remote_edit_pump`、`start_crash_watch`、`start_cursor_blink`、`start_activity_animation` 及 1.5s 后的自动更新检查。
+1. 读取 core 数据（profiles/groups/sender 命令/串口/恢复警告/字体）与窗口尺寸（1476-1496）。
+2. 失效背景图自动清理并保存设置（1500-1504）。
+3. 按 `suggestions_enabled` 加载命令历史到 `CommandHistory`（1504-1507）。
+4. 建立无界 `transfer_events`、`remote_edit` 通道与 `RemoteEdits`（1508-1510）。
+5. 创建根窗格与初始 `LayoutNode`、各类测量缓存（1520-1523 起）。
+6. 注册 `observe_window_bounds` 并记录初始窗口几何（1616-1620）。
+7. 载入本地 home 到 Filer（1620-1622），同步启动主题到 core（1626-1627）。
+8. 启动后台循环（1628-1639）：`start_event_pump`（core 事件）、`start_transfer_event_pump`、`start_remote_edit_pump`、`start_crash_watch`、`start_cursor_blink`、`start_activity_animation` 及 1.5s 后的自动更新检查。
 
 关键循环：
 
-- **core 事件泵** `start_event_pump`（`state.rs:1771`）：`recv().await` 后最多再收 255 条（`MAX_BATCH = 256`），单次 `this.update` 中逐条 `handle_core_event`，末尾 `cx.notify()` 一次。
-- **活动动画** `start_activity_animation`（`state.rs:1822`）：存在后台运行/刚完成标签时每 33ms tick，否则 100ms 低频检查；无动画时不重绘。
-- **光标闪烁** `start_cursor_blink`（`state.rs:1855`）：530ms 周期，仅当设置开启且当前有可见终端时切换并 notify。
+- **core 事件泵** `start_event_pump`（`state.rs:1782`）：`recv().await` 后最多再收 255 条（`MAX_BATCH = 256`），单次 `this.update` 中逐条 `handle_core_event`，末尾 `cx.notify()` 一次。
+- **活动动画** `start_activity_animation`（`state.rs:1833`）：存在后台运行/刚完成标签时每 33ms tick，否则 100ms 低频检查；无动画时不重绘。
+- **光标闪烁** `start_cursor_blink`（`state.rs:1866`）：530ms 周期，仅当设置开启且当前有可见终端时切换并 notify。
 
 ### 2.6 文本与本地化辅助
 
-- `theme()`/`lang()`/`error_text()`/`tr_args()`/`tr_format()`（`state.rs:1633`/`1637`/`1647`/`1653`/`1669`）：`lang()` 走 `settings.ui_language()`（未设置时跟随系统检测）；`tr_args` 对 `{"error"}` 参数会先经结构化本地化；`tr_format` 做位置占位 `{}` 替换。
-- `field_parts`（`state.rs:1679`）与 `split_field_parts`（1148）：把文本框拆成 before / IME preedit / after 三段供渲染。
-- `ime_commit_focused`（`state.rs:1695`）：把提交的输入路由到当前对话框表单/Display 内联编辑/Filer 路径编辑等焦点字段。
-- `toast()`（`state.rs:1913`）：统一经 `localize_diagnostic_text` 处理消息。
+- `theme()`/`lang()`/`error_text()`/`tr_args()`/`tr_format()`（`state.rs:1644`/`1648`/`1658`/`1664`/`1680`）：`lang()` 走 `settings.ui_language()`（未设置时跟随系统检测）；`tr_args` 对 `{"error"}` 参数会先经结构化本地化；`tr_format` 做位置占位 `{}` 替换。
+- `field_parts`（`state.rs:1690`）与 `split_field_parts`（1149）：把文本框拆成 before / IME preedit / after 三段供渲染。
+- `ime_commit_focused`（`state.rs:1706`）：把提交的输入路由到当前对话框表单/Display 内联编辑/Filer 路径编辑等焦点字段。
+- `toast()`（`state.rs:1924`）：统一经 `localize_diagnostic_text` 处理消息。
 
 ### 2.7 会话辅助与活动标签联动
 
-- `active_session_id` / `active_session` / `active_session_mut`（`state.rs:1921-1937`）：当前活动窗格的活动标签。
-- `filer_offline_reason`（`state.rs:1939`）：SSH 会话声明支持远端文件但未连接时给出“Connecting…”/“Session disconnected…”提示。
-- `activate_tab`（`state.rs:1979`）：同步 `active_pane`、清完成提示、按查找状态切换焦点、滚动标签条可见并通知 Filer 跟随。
-- `on_active_session_changed`（`state.rs:2008`）：活动标签变为可浏览远端时切换 Filer 远端会话；否则强制回到本地并清空两侧选区，避免“显示远端列表却按本地路径操作”。
-- `request_new_session`（`state.rs:2039`）：打开默认 SSH 新建会话对话框。
+- `active_session_id` / `active_session` / `active_session_mut`（`state.rs:1932-1948`）：当前活动窗格的活动标签。
+- `filer_offline_reason`（`state.rs:1950`）：SSH 会话声明支持远端文件但未连接时给出“Connecting…”/“Session disconnected…”提示。
+- `activate_tab`（`state.rs:1990`）：同步 `active_pane`、清完成提示、按查找状态切换焦点、滚动标签条可见并通知 Filer 跟随。
+- `on_active_session_changed`（`state.rs:2019`）：活动标签变为可浏览远端时切换 Filer 远端会话；否则强制回到本地并清空两侧选区，避免“显示远端列表却按本地路径操作”。
+- `request_new_session`（`state.rs:2050`）：打开默认 SSH 新建会话对话框。
+
+### 2.7.1 窗口几何持久化
+
+- `update_window_size`（`state.rs:2780`）每帧同步 viewport 尺寸；窗口尺寸变化经 `observe_window_bounds` → `note_window_geometry`（`state.rs:2804`）读取 `window.window_bounds()` 的恢复尺寸与 `Maximized` 状态，400ms 防抖（`window_geometry_gen` 代次取消过期任务）后调用 `service.save_window_geometry` 写入 `appearance.json`。
+- `persist_window_geometry`（`state.rs:2831`）在退出回调中立即保存并取消待执行的防抖任务；启动时 `main.rs` 读取 `service.startup_window()` 恢复宽高（下限 800×500）与最大化状态。
 
 ### 2.8 布局尺寸与终端网格（测量驱动）
 
-- `sidebar_width_px(dock)`（`state.rs:2807`）与 `sidebar_max_width`（2816）：左右侧栏分别读取 `settings.sidebar_width` 与 `settings.right_sidebar_width`，并夹取到窗口可容纳的上限，保证两侧栏合计后仍保留最小工作区宽度 `MIN_WORKSPACE_W`；`bottom_drag_max`（2825）与 `bottom_dock_height`（2832）同样按最小工作区高度 `MIN_WORKSPACE_H` 夹取底栏。
-- `workspace_pixels`（`state.rs:2856`）：从窗口尺寸扣除左右侧栏、底栏及各自 `SPLITTER_PX` 分隔条（不再硬编码 5.0，也不再左右共用同一宽度）。
-- `terminal_grid`（`state.rs:2927`）：优先使用 `terminal_bounds` 中记录的实际绘制网格尺寸（已含标签条、边框、分隔条与夹取后的停靠宽度）；首次绘制前回退到 `LayoutNode::pane_pixels`（扣除每层分隔条）+ `TAB_STRIP_H`/边框估算。gutter 仅在普通屏显示时扣除，避免备用屏少算列数。
-- `apply_terminal_sizes`（`state.rs:2977`）与 `refresh_terminal_sizes`（`state.rs:3012`）：批量计算并应用每个窗格的 cols/rows（tmux 可见时走 `tmux.resize_window`，否则 `service.resize_session`），同时在 64ms 后安排一次测量刷新（`schedule_measured_terminal_refresh`，3022），使首帧/窗口缩放后的真实绘制尺寸能回写 PTY（有变化才 notify，避免循环）。
+- `sidebar_width_px(dock)`（`state.rs:2869`）与 `sidebar_max_width`（2880）：左右侧栏分别读取 `settings.sidebar_width` 与 `settings.right_sidebar_width`，并夹取到窗口可容纳的上限，保证两侧栏合计后仍保留最小工作区宽度 `MIN_WORKSPACE_W`；`bottom_drag_max`（2889）与 `bottom_dock_height`（2894）同样按最小工作区高度 `MIN_WORKSPACE_H` 夹取底栏。
+- `workspace_pixels`（`state.rs:2918`）：从窗口尺寸扣除左右侧栏、底栏及各自 `SPLITTER_PX` 分隔条（不再硬编码 5.0，也不再左右共用同一宽度）。
+- `terminal_grid`（`state.rs:2989`）：优先使用 `terminal_bounds` 中记录的实际绘制网格尺寸（已含标签条、边框、分隔条与夹取后的停靠宽度）；首次绘制前回退到 `LayoutNode::pane_pixels`（扣除每层分隔条）+ `TAB_STRIP_H`/边框估算。gutter 仅在普通屏显示时扣除，避免备用屏少算列数。
+- `apply_terminal_sizes`（`state.rs:3039`）与 `refresh_terminal_sizes`（`state.rs:3074`）：批量计算并应用每个窗格的 cols/rows（tmux 可见时走 `tmux.resize_window`，否则 `service.resize_session`），同时在 64ms 后安排一次测量刷新（`schedule_measured_terminal_refresh`，3084），使首帧/窗口缩放后的真实绘制尺寸能回写 PTY（有变化才 notify，避免循环）。
 
-### 2.9 core 事件应用与终端输出分流（`state.rs:3048`）
+### 2.9 core 事件应用与终端输出分流（`state.rs:3110`）
 
-- `CoreEvent::Output`：tmux 可见 → 直达终端；XMODEM 活跃 → `xmodem.consume(&data)`，不再进终端；否则 `zmodem.consume(&data)` 返回应进终端的字节；最后 `feed_session_output`（`state.rs:3169`）写入终端并在活动会话时触发绘制/活动更新。
+- `CoreEvent::Output`：tmux 可见 → 直达终端；XMODEM 活跃 → `xmodem.consume(&data)`，不再进终端；否则 `zmodem.consume(&data)` 返回应进终端的字节；最后 `feed_session_output`（`state.rs:3231`）写入终端并在活动会话时触发绘制/活动更新。
 - `CoreEvent::State`：对 `"connected"`/`"closed"`/`"error"` 更新状态与提示行（结束行 "Press Enter to reconnect."），清理命令活动、终止 xmodem/zmodem、断开 tmux；`"error"` 额外弹出失败路径给会话对话框。
 - `CoreEvent::AuthPrompt` → `open_auth_dialog`；`CoreEvent::Progress` → `update_transfer_progress`。
-- `write_session_input`（`state.rs:3152`）：tmux 可见时写活动 pane（失败提示 "Target sessions are busy"），否则 `service.write_session` 并把错误本地化后返回给调用方。
+- `write_session_input`（`state.rs:3214`）：tmux 可见时写活动 pane（失败提示 "Target sessions are busy"），否则 `service.write_session` 并把错误本地化后返回给调用方。
 
 ---
 
@@ -162,21 +168,21 @@ main.rs
 
 ### 4.1 根入口 `ui.rs`
 
-`impl Render for EdgeTermApp`（`ui.rs:2168`）每次渲染：
+`impl Render for EdgeTermApp`（`ui.rs:2186`）每次渲染：
 
-1. `reset_click_ids()`（28，避免 GPUI 点击 id 跨帧冲突）；若存在待展示崩溃报告则直接渲染崩溃页（`render_crash_screen`，2059）。
+1. `reset_click_ids()`（28，避免 GPUI 点击 id 跨帧冲突）；若存在待展示崩溃报告则直接渲染崩溃页（`render_crash_screen`，2077）。
 2. 关闭对话框时重置偏移/拖拽/闪烁状态；更新 `window_size` 与 `terminal_cell_w`。
-3. 构造根 `div`：全屏纵向 flex、应用背景色/前景色、面板字体与字体族、绑定焦点与 `canvas` 注册 `ElementInputHandler`（IME 入口）、全局 `on_key_down` → `on_key_down`（`state.rs:3489`）、`on_mouse_move`（分发给面板/标签拖拽、终端选择、对话框拖拽、Display 滑块、tmux 选择/resize、终端滚动条拖拽）、左/中/右键 `on_mouse_up` 结束相应拖拽、左键 `on_mouse_down` 关闭已打开的菜单/弹层。
-4. 依次叠加：背景图 → 菜单栏 `render_menu_bar`（866）→ 主体 `render_app_body`（1815）→ 菜单面板（若有 `open_menu`）→ 标签拖拽幽灵 → toast → 右键菜单 → Sender more 弹层 → 面板停靠预览 → 查找覆盖层 → 模态对话框 → 剪贴板确认框。
+3. 构造根 `div`：全屏纵向 flex、应用背景色/前景色、面板字体与字体族、绑定焦点与 `canvas` 注册 `ElementInputHandler`（IME 入口）、全局 `on_key_down` → `on_key_down`（`state.rs:3551`）、`on_mouse_move`（分发给面板/标签拖拽、终端选择、对话框拖拽、Display 滑块、tmux 选择/resize、终端滚动条拖拽）、左/中/右键 `on_mouse_up` 结束相应拖拽、左键 `on_mouse_down` 关闭已打开的菜单/弹层。
+4. 依次叠加：背景图 → 菜单栏 `render_menu_bar`（865）→ 主体 `render_app_body`（1814）→ 菜单面板（若有 `open_menu`，含夹取后的子菜单）→ 标签拖拽幽灵 → toast → 右键菜单 → Sender more 弹层 → 面板停靠预览 → 查找覆盖层 → 模态对话框 → 剪贴板确认框。
 
 其它在 `ui.rs` 实现的部分：
 
 - 通用控件：`ClickExt`（42 起）、`ui_button`/`accent_button`/`small_button`/`dot`/`muted`（72-125）、`TipView`（127）、右键菜单项构造（161 起）。
-- 菜单模型：`menu_entries(menu)`（350）按菜单构建条目（含禁用条件、勾选、子菜单），`render_menu_list`(708)、`render_menu_panel`(843)、`render_menu_bar`(866)。
+- 菜单模型：`menu_entries(menu)`（350）按菜单构建条目（含禁用条件、勾选、子菜单），`render_menu_list`(708)、`render_menu_panel`(836)、`render_menu_bar`(865)。下拉面板带 `max_h`/`overflow_hidden` 防止超出窗口；顶层菜单在根节点按锚点与窗口宽度夹取 `left`，子菜单由根节点统一计算：按条目估算高度与行偏移（`menu_entries_height` 2055 / `menu_submenu_offset`），纵向限制在菜单栏下方到窗口底部之间，右侧空间不足时翻转到主菜单左侧，仍不足则夹取到窗口内。
 - 会话树右键菜单、Session 面板行渲染 `render_session_group_row`(1129)/`render_session_profile_row`(1211)。
 - 背景绘制 `render_background_image`(1696)/`render_tiled_background`(1715)。
-- 主体框架：`render_workspace_frame`(1768)、`render_dock_with_size`(1785，按传入 `dock` 取左右各自的宽度)、`render_app_body`(1815)。
-- 上下文菜单渲染 `render_context_menu_panel`/`render_context_menu`(1852 起)，高度与子菜单偏移估算 `context_menu_height`(2042)/`context_submenu_offset`(2051) 会按实际条目计算并适配窗口。
+- 主体框架：`render_workspace_frame`(1767)、`render_dock_with_size`(1784，按传入 `dock` 取左右各自的宽度)、`render_app_body`(1814)。
+- 上下文菜单渲染 `render_context_menu_panel`(1851)/`render_context_menu`(1992)，高度与子菜单偏移估算 `context_menu_height`(2041)/`context_submenu_offset`(2069) 会按实际条目计算并适配窗口。
 
 ### 4.2 停靠面板 `ui_dock.rs`
 
@@ -190,7 +196,7 @@ main.rs
 - `render_pane`(921)：文件会话走 `render_file_workspace`，普通会话走 `render_terminal`，tmux 可见走 `render_tmux_workspace`；所有窗格常驻 `border_1()`（宽 1px），仅边框颜色随活动状态切换（`accent_soft`/`border`），切换焦点不会改变内容盒尺寸。
 - tmux 工作区渲染 `render_tmux_workspace`(1028)：工具栏左侧为窗口列表（可伸缩、裁剪溢出，窗口标签 `flex_shrink_0`），右侧操作按钮固定不收缩；断开时的错误只在左侧提示一次（已合并原先重复显示的尾部错误），连接状态下的错误以截断文本显示在尾部。按 `TmuxLayout` 摆放每个 pane 终端、分隔条（`tmux_dividers`，2391）；鼠标/拖拽交互：`tmux_pane_mouse_down`(1372)、`tmux_cell_at`(1349)、`begin_tmux_resize`(1444) 等（死方法 `tmux_close_pane` 已删除）。
 - 终端渲染 `render_terminal`(1689)：背景（`terminal_background`，2082，支持背景图与透明度）、gutter（`gutter_width` 2093、`render_gutter_cell` 2108）、可见行绘制、语义着色（`semantic`/`serialx`）、选区/查找高亮（`FindHighlight`）、光标形状（`CursorShape`）、gutter 点击定位、滚动条与拖拽、鼠标按键与移动上报、右键/中键、拖拽选择（边缘自动滚动）、tmux pane 渲染也复用该终端绘制；`grid` 容器经 `on_children_prepainted` 把真实 bounds 写入 `terminal_bounds`。
-- 查找覆盖层 `render_find_overlay`(2195)：查询输入、大小写/整词/正则/选区开关、计数、上/下一个、错误提示。
+- 查找覆盖层 `render_find_overlay`(2195)：查询输入、大小写/整词/正则/选区开关、计数、上/下一个、错误提示；宽度随窗口收窄（`min(430, window_w - 24)`），并有窗口内最大高度与裁剪，避免小窗口下溢出或遮挡菜单栏。
 - 测试在文件末尾（粒子帧、完成色混合等）。
 
 ---
@@ -210,7 +216,7 @@ main.rs
 - 选区以绝对缓冲坐标保存（`SessionUi.selection`）；拖选越过可视区上下边界时按行自动滚动；单击不产生单格选区（`drag_moved` 控制 copy-on-select 不误覆盖剪贴板）。
 - 鼠标上报：SGR 1006 / UTF-8 / 默认模式覆盖左中右、滚轮、按住拖动；`state.rs` 的 `mouse_button_down`/`mouse_button`/`last_mouse_cell` 用于 motion/release 上报；按住 Shift 走本地选区。
 - 右键按设置执行菜单/复制粘贴/粘贴等；`rightClickSelectsWord` 语义（右键先选中指针下单词再开菜单，见 `ui_terminal.rs` 的右键处理与 `terminal.rs` 的 `word_span`）。
-- 键盘：`EdgeTermApp::on_key_down`（`state.rs:3489`）按焦点分发——对话框走 `handle_dialog_key`，终端输入走快捷键表（`shortcuts.rs`）、Tab 补全/历史、IME、发送到 `write_session_input`；粘贴支持多行警告（`Dialog::PasteWarning`）与程序剪贴板策略。
+- 键盘：`EdgeTermApp::on_key_down`（`state.rs:3551`）按焦点分发——对话框走 `handle_dialog_key`，终端输入走快捷键表（`shortcuts.rs`）、Tab 补全/历史、IME、发送到 `write_session_input`；粘贴支持多行警告（`Dialog::PasteWarning`）与程序剪贴板策略。
 - 终端文件传输期间（`SessionUi::is_transfer_active`）会话字节由 xmodem/zmodem 占用，视图显示提示条。
 
 ### 5.3 查找、历史、提示与高亮
@@ -244,8 +250,8 @@ main.rs
 
 ### 7.1 状态模型
 
-- `FilerUi`（停靠面板，`state.rs:1005`）与 `FileWorkspace`（FTP/SFTP 文件会话，`state.rs:1012`）都由两个 `BrowserState`（local/remote）组成。
-- `TransferUi` 登记进行中的下载/上传/删除/复制（`state.rs:1026`）；`EdgeTermApp.transfers` 以 id 索引，`transfer_counter` 递增生成 id。
+- `FilerUi`（停靠面板，`state.rs:1006`）与 `FileWorkspace`（FTP/SFTP 文件会话，`state.rs:1013`）都由两个 `BrowserState`（local/remote）组成。
+- `TransferUi` 登记进行中的下载/上传/删除/复制（`state.rs:1027`）；`EdgeTermApp.transfers` 以 id 索引，`transfer_counter` 递增生成 id。
 - `SideRef` 区分四个浏览侧（停靠 Filer 的本地/远端、文件会话的本地/远端），`browser()`/`browser_mut()` 按侧取 `BrowserState`。
 
 ### 7.2 `files.rs` 操作（全部 `impl EdgeTermApp`）
@@ -282,13 +288,13 @@ main.rs
 - `zmodem.rs`：`MARKER = b"**\x18B"`（25）；`ZmodemRole::{Receive, Send}`(28)；内部状态 `ZmodemInner`/`ActiveZmodem`；`ZmodemController`(52)：
   - `consume(bytes) -> Vec<u8>`(120)：非活动时用 `MARKER` 检测会话起始，命中后接管字节流并返回空；活动时把字节送入协议任务；
   - `cancel`(164)、`session_ended`(177)、`dispose`(189)、`start_session`(201)；协议本体使用 `zmodem2` 的 `Receiver`/`Sender`，文件 I/O 走 `transfer.rs` 的桥，通知经 `TransferEvent` 回 UI；`safe_offered_name`(1019) 净化对端提供的文件名；`ask_offer` 不再接收未使用的 `size` 参数。
-- UI 集成：`handle_core_event` 按 `tmux > xmodem > zmodem > 终端` 的优先级分流字节（`state.rs:3048` 起）；`SessionUi.transfer_notice` 显示最近通知；`transfer_events` 泵（`state.rs:3301`）消费 `TransferEvent`。
+- UI 集成：`handle_core_event` 按 `tmux > xmodem > zmodem > 终端` 的优先级分流字节（`state.rs:3110` 起）；`SessionUi.transfer_notice` 显示最近通知；`transfer_events` 泵（`state.rs:3363`）消费 `TransferEvent`。
 
 ### 8.2 `remote_edit.rs`
 
 - `RemoteEditStatus::{Uploading, Synced, Error(String)}`、`RemoteEditEvent { remote_path, name, status }`（12 起，已删死字段 `session_id`）。
 - `Watch` 记录 session/远端路径/本地副本/`stamp: (SystemTime, len)`；`State` 持有 watches；`RemoteEdits`（38，Clone）持有 `AppService` 与事件发送端（已删未使用的 `stop_all`）。
-- 流程：为远端文件分配/复用本地副本（在临时目录中按 `<session>-<pathhash>/<name>` 组织，见 `short_session` 185/`path_hash` 198）→ 本地程序打开 → 后台线程定期比较 mtime/大小 → 变化即调用 `service.sftp_upload` 回写并通过事件上报。事件由 `EdgeTermApp::start_remote_edit_pump`（`state.rs:3255`）显示到 UI。
+- 流程：为远端文件分配/复用本地副本（在临时目录中按 `<session>-<pathhash>/<name>` 组织，见 `short_session` 185/`path_hash` 198）→ 本地程序打开 → 后台线程定期比较 mtime/大小 → 变化即调用 `service.sftp_upload` 回写并通过事件上报。事件由 `EdgeTermApp::start_remote_edit_pump`（`state.rs:3317`）显示到 UI。
 
 ---
 
@@ -357,7 +363,7 @@ main.rs
 ### 10.6 输入法与崩溃报告
 
 - `ime.rs`：`clear_ime_preedit`(18)、`ime_target`(26)/`ime_field_target`(40) 决定当前焦点是否接受 IME、`ime_commit_text`(54)；`impl EntityInputHandler for EdgeTermApp`（81）实现 `text_for_range`、`selected_text_range`、`marked_text_range`、`unmark_text`、`paste`、`replace_text_in_range`、`replace_and_mark_text_in_range`、`bounds_for_range`、`character_index_for_point`、`accepts_text_input`。终端、对话框字段、Sender 三字段、查找、会话过滤、Filer 路径和 Display 内联编辑都经由该入口接收组合/提交文本。
-- `crash_report.rs`：`REPORT_FILE = "crash-report.txt"`（8）；`PENDING_CRASH` 缓存待渲染的崩溃文本；`describe_crash`(24) 生成含时间/平台/版本/消息/位置/回溯的报告；`report_path`(54)/`write_report`(61)；`RECENT_ERRORS` 环形记录 `record_error`(75)/`recent_errors`(84)；`install_panic_hook`(93) 在 panic 时写报告并保留给崩溃页（`ui.rs:2059` 的 `render_crash_screen` 渲染，`main.rs:53` 安装）。
+- `crash_report.rs`：`REPORT_FILE = "crash-report.txt"`（8）；`PENDING_CRASH` 缓存待渲染的崩溃文本；`describe_crash`(24) 生成含时间/平台/版本/消息/位置/回溯的报告；`report_path`(54)/`write_report`(61)；`RECENT_ERRORS` 环形记录 `record_error`(75)/`recent_errors`(84)；`install_panic_hook`(93) 在 panic 时写报告并保留给崩溃页（`ui.rs:2077` 的 `render_crash_screen` 渲染，`main.rs:53` 安装）。
 
 ### 10.7 更新 `updater.rs`
 
@@ -388,10 +394,10 @@ main.rs
 1. **单一状态中枢 + 方法式动作**：没有 Redux/Zustand 式 reducer；`EdgeTermApp` 的字段就是全部状态，动作是 `impl EdgeTermApp` 方法，渲染是 `impl Render` 与各 `ui_*.rs` 的组合。新增功能通常需要同时改 `state.rs`（状态/字段）、`actions.rs` 或领域模块（逻辑）、`ui_*.rs`（绘制）以及 `locales/zh-CN.json`（文案）。
 2. **UI 线程不做阻塞工作**：core 调用要么是纯内存/非阻塞，要么通过 `runtime().spawn_blocking`/异步任务完成后再回到 GPUI（例：`files.rs:243` 的 `run_local_side_op`、`download_items_now`、`prepare_remote_drag`）。本地设置与 store 写盘也有独立线程（`settings.rs:22`、core `store.rs`）。
 3. **重绘有节流**：core 侧输出 8ms/64KiB 聚合、事件泵 256 条合批、光标闪烁与活动动画只在需要时 notify（`has_cursor_to_blink`/`has_tab_animation`），查找高亮限制数量但导航按需重扫。
-4. **测量驱动的布局**：窗格像素尺寸用 `LayoutNode::pane_pixels` 扣除分隔条；终端 cols/rows 优先用 `terminal_bounds` 的实测绘制尺寸并在 64ms 后回写一次；左右侧栏各自持久化宽度并按窗口/最小工作区夹取，底栏高度同样夹取；活动窗格只改变边框颜色、不改变内容盒；分隔条统一 `SPLITTER_PX`，最小窗格 `MIN_PANE_PX`、最小停靠面板 `MIN_PANEL_PX`。
+4. **测量驱动的布局与窗口记忆**：窗格像素尺寸用 `LayoutNode::pane_pixels` 扣除分隔条；终端 cols/rows 优先用 `terminal_bounds` 的实测绘制尺寸并在 64ms 后回写一次；左右侧栏各自持久化宽度并按窗口/最小工作区夹取，底栏高度同样夹取；活动窗格只改变边框颜色、不改变内容盒；分隔条统一 `SPLITTER_PX`，最小窗格 `MIN_PANE_PX`、最小停靠面板 `MIN_PANEL_PX`。窗口恢复尺寸与最大化状态经 `observe_window_bounds` 监听、400ms 防抖写入 `appearance.json`，启动时恢复并在退出前立即落盘；菜单子菜单与查找浮层均按窗口尺寸夹取/翻转，避免溢出或遮挡。
 5. **终端模型是自研 + vt100**：`vt100::Parser` 负责 ANSI 解析与屏幕/回滚，除 `vt100` 之外的选区、软换行拼接、逻辑行/历史、gutter 时间、OSC 3008/OSC 52、鼠标上报、查找、光标形状都在 `terminal.rs`/`ui_terminal.rs` 实现。
 6. **tmux 用 `tmux -CC` 控制模式**：每个 tmux 窗格有自己的 `TerminalView`、选区与流解析器；恢复流程依赖 `MODE_FORMAT` 的 20 项 `display-message` 值与 `apply_restore`，模式覆盖不完整时会出现显示差异，修改需同步更新 `TmuxRestoreModes` 与测试。
 7. **文件安全边界在 core，UI 负责交互**：`BrowserState`/`TransferUi` 只保存展示与进度；真正的路径授权校验（`LocalScope`、`TransferAccess`、`checked_absolute`）在 `AppService` 与 core 内执行。UI 侧拖入/拖出依赖 `drop_local_paths`、`RemoteDragStaging` 与 core 的 `drag_staging_path`。
 8. **错误本地化的两级机制**：后台任务/通道会把 `AppError` 退化为字符串，因此所有展示前都经 `localize_diagnostic_text`（`tr_args` 的 `error` 参数、`toast`、`handle_core_event` 的 state message 等）；新增 core 错误码时需同时补 `ErrorCode` 模板与 `zh-CN.json` 词条。
-9. **平台差异**：非 macOS 自绘窗口按钮（`main.rs:73-77`）；macOS 保留系统红绿灯；`right_click`/`copy_on_select` 默认值分平台（`settings.rs`）；系统语言检测分平台实现（`i18n.rs:423`）；更新安装支持 Linux/Windows 包管理器与 AppImage。
+9. **平台差异**：非 macOS 自绘窗口按钮（`main.rs:88-93`）；macOS 保留系统红绿灯；`right_click`/`copy_on_select` 默认值分平台（`settings.rs`）；系统语言检测分平台实现（`i18n.rs:423`）；更新安装支持 Linux/Windows 包管理器与 AppImage。
 10. **文档范围说明**：本文按当前工作树结构与行号编写，未运行 GUI 做交互验证；界面级细节（视觉像素、动画时长手感、平台原生窗口行为）仍需在图形环境中实测。
