@@ -121,17 +121,51 @@ pub enum Osc133Marker {
     CommandFinished,
 }
 
-/// Callbacks that capture the OSC sequences the screen model ignores.
+/// Callbacks that capture the OSC sequences the screen model ignores and
+/// answer the control sequences a program may wait on.
 #[derive(Default)]
 pub struct TermCallbacks {
     pub reported_cwd: Option<ReportedCwd>,
     pub markers: Vec<Osc133Marker>,
     pub title: Option<String>,
+    /// Replies owed to the program on the other end (DSR cursor position and
+    /// device status), drained after each parse and sent back to the session.
+    /// Windows ConPTY asks for the cursor position right after the shell
+    /// starts and withholds output until it hears back.
+    pub responses: Vec<u8>,
 }
 
 impl Callbacks for TermCallbacks {
     fn set_window_title(&mut self, _screen: &mut vt100::Screen, title: &[u8]) {
         self.title = Some(String::from_utf8_lossy(title).into_owned());
+    }
+
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        i1: Option<u8>,
+        i2: Option<u8>,
+        params: &[&[u16]],
+        c: char,
+    ) {
+        if i1.is_some() || i2.is_some() {
+            return;
+        }
+        let first = params
+            .first()
+            .and_then(|param| param.first().copied())
+            .unwrap_or(0);
+        match (c, first) {
+            // DSR: report the cursor position, 1-based, as `CSI row ; col R`.
+            ('n', 6) => {
+                let (row, col) = screen.cursor_position();
+                self.responses
+                    .extend_from_slice(format!("\x1b[{};{}R", row + 1, col + 1).as_bytes());
+            }
+            // DSR: report that the terminal is operating normally.
+            ('n', 5) => self.responses.extend_from_slice(b"\x1b[0n"),
+            _ => {}
+        }
     }
 
     fn unhandled_osc(&mut self, _screen: &mut vt100::Screen, params: &[&[u8]]) {
@@ -458,6 +492,11 @@ impl TerminalView {
     /// The latest window title reported by the program, consuming it.
     pub fn take_title(&mut self) -> Option<String> {
         self.parser.callbacks_mut().title.take()
+    }
+
+    /// Terminal replies owed to the program, in arrival order, consuming them.
+    pub fn take_responses(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.parser.callbacks_mut().responses)
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -1452,6 +1491,32 @@ mod tests {
             vec![Osc133Marker::CommandExecuted, Osc133Marker::CommandFinished]
         );
         assert!(view.visible_text().contains("$ ls"));
+    }
+
+    #[test]
+    fn answers_cursor_position_queries() {
+        let mut view = TerminalView::new(20, 4, None, 10);
+        // Windows ConPTY sends this before its first frame and waits for the
+        // reply; a terminal that stays silent leaves the shell looking blank.
+        view.process(b"\x1b[6n");
+        assert_eq!(view.take_responses(), b"\x1b[1;1R");
+        assert!(view.take_responses().is_empty());
+        view.process(b"\x1b[3;5H\x1b[6n");
+        assert_eq!(view.take_responses(), b"\x1b[3;5R");
+        view.process(b"\x1b[5n");
+        assert_eq!(view.take_responses(), b"\x1b[0n");
+        // An unrelated CSI is left alone.
+        view.process(b"\x1b[2n\x1b[?6n");
+        assert!(view.take_responses().is_empty());
+    }
+
+    #[test]
+    fn answers_a_cursor_position_query_split_across_reads() {
+        let mut view = TerminalView::new(20, 4, None, 10);
+        view.process(b"\x1b[");
+        assert!(view.take_responses().is_empty());
+        view.process(b"6n");
+        assert_eq!(view.take_responses(), b"\x1b[1;1R");
     }
 
     #[test]

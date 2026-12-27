@@ -3258,15 +3258,28 @@ impl EdgeTermApp {
             let mut markers = Vec::new();
             let mut new_cwd = None;
             let mut prompt_returned = false;
+            let mut responses = Vec::new();
             if let Some(term) = session.term.as_mut() {
                 term.process(&base_data);
                 new_cwd = term.take_cwd();
                 markers = term.take_markers();
+                responses = term.take_responses();
                 let _ = term.take_title();
                 session.scrollback_len = term.total_scrollback();
                 if was_running && let Some(line) = term.cursor_line_text() {
                     prompt_returned = is_input_prompt(&line);
                 }
+            }
+            if !responses.is_empty()
+                && session.tmux.as_ref().is_none_or(|tmux| !tmux.visible)
+                && let Err(error) = self
+                    .service
+                    .sessions
+                    .send(id, edgeterm_core::session::SessionCommand::Write(responses))
+            {
+                edgeterm_core::log_error!(
+                    "EdgeTerm: could not answer a terminal query from session {id}: {error}"
+                );
             }
             if let Some(cwd) = new_cwd {
                 session.reported_cwd = Some(cwd);
