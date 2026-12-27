@@ -649,7 +649,7 @@ pub struct SessionDialogState {
 }
 
 #[derive(Clone)]
-#[allow(clippy::large_enum_variant)]
+
 pub enum Dialog {
     Session(SessionDialogState),
     HostKey {
@@ -6899,7 +6899,7 @@ pub fn describe_location(
 
 /// One row of the Session panel tree.
 #[derive(Clone)]
-#[allow(clippy::large_enum_variant)]
+
 pub enum SessionPanelRow {
     Group {
         group: SessionGroup,

@@ -21,7 +21,7 @@ pub fn decode_pkcs5(
                 c.consume(&iv[..8]);
                 let md5 = c.finalize();
 
-                #[allow(clippy::unwrap_used)] // AES parameters are static
+                 // AES parameters are static
                 let c = cbc::Decryptor::<Aes128>::new_from_slices(&md5.0, &iv[..]).unwrap();
                 let mut dec = secret.to_vec();
                 c.decrypt_padded::<Pkcs7>(&mut dec)?.to_vec()

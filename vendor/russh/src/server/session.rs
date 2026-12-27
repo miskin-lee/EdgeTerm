@@ -487,7 +487,7 @@ impl Session {
         if let Some(ref mut enc) = self.common.encrypted {
             let mut decomp = Vec::new();
             Ok(IncomingSshPacket {
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 buffer: enc.decompress.decompress(
                     &buffer.buffer[5..],
                     &mut decomp,
@@ -496,7 +496,7 @@ impl Session {
             })
         } else {
             Ok(IncomingSshPacket {
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 buffer: buffer.buffer[5..].into(),
                 seqn: buffer.seqn,
             })
@@ -672,7 +672,6 @@ impl Session {
         pin!(reading);
         let mut is_reading = None;
 
-        #[allow(clippy::panic)] // false positive in macro
         while !self.common.disconnected {
             self.common.received_data = false;
             let mut sent_keepalive = false;

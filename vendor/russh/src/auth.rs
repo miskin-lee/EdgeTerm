@@ -271,7 +271,7 @@ impl<R: AsyncRead + AsyncWrite + Unpin + Send> Signer
     }
 }
 
-#[allow(clippy::large_enum_variant)]
+
 pub enum Method {
     None,
     Password {
@@ -380,9 +380,9 @@ pub(crate) struct AuthPrincipal {
 pub enum CurrentRequest {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     PublicKey {
-        #[allow(dead_code)]
+        
         key: Vec<u8>,
-        #[allow(dead_code)]
+        
         algo: Vec<u8>,
         sent_pk_ok: bool,
     },

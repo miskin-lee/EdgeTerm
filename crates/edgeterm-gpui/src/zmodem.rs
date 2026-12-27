@@ -258,7 +258,7 @@ impl ZmodemController {
         self.write_wire(bytes).await
     }
 
-    #[allow(unused_assignments)]
+    
     async fn run_send(self, initial: Vec<u8>, rx: async_channel::Receiver<ZmodemInput>) {
         let mut sender = match Sender::new() {
             Ok(sender) => sender,
@@ -560,7 +560,7 @@ impl ZmodemController {
         let _ = self.flush_out(out).await;
     }
 
-    #[allow(unused_assignments)]
+    
     async fn run_receive(self, initial: Vec<u8>, rx: async_channel::Receiver<ZmodemInput>) {
         let mut receiver = match Receiver::new() {
             Ok(receiver) => receiver,

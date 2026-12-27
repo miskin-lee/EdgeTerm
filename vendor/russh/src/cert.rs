@@ -8,7 +8,7 @@ use {
 use crate::keys::key::PrivateKeyWithHashAlg;
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 pub enum PublicKeyOrCertificate {
     PublicKey {
         key: PublicKey,

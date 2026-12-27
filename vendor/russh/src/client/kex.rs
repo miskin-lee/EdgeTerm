@@ -42,7 +42,7 @@ fn matches_negotiated_host_key_algorithm(
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 enum ClientKexState {
     Created,
     WaitingForGexReply {
@@ -230,7 +230,7 @@ impl ClientKex {
                     return Err(Error::KexInit);
                 }
 
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let mut r = Decoder::new(&input.buffer[1..])?;
 
                 let prime = Mpint::decode(&mut r)?;
@@ -299,7 +299,7 @@ impl ClientKex {
                     return Err(Error::KexInit);
                 }
 
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let r = &mut Decoder::new(&input.buffer[1..])?;
 
                 // The raw blob is kept as well as the parsed key. It is what

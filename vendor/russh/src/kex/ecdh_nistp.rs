@@ -94,14 +94,14 @@ where
                 return Err(crate::Error::Inconsistent);
             }
 
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             let pubkey_len = BigEndian::read_u32(&payload[1..]) as usize;
 
             if payload.len() < 5 + pubkey_len {
                 return Err(crate::Error::Inconsistent);
             }
 
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             elliptic_curve::PublicKey::<C>::from_sec1_bytes(&payload[5..(5 + pubkey_len)])
                 .map_err(|_| crate::Error::Inconsistent)?
         };

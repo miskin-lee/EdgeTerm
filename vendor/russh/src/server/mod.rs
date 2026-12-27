@@ -260,7 +260,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_none(&mut self, user: &str) -> impl Future<Output = Result<Auth, Self::Error>> + Send {
         async { Ok(Auth::reject()) }
     }
@@ -269,7 +269,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_password(
         &mut self,
         user: &str,
@@ -306,7 +306,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_publickey_offered(
         &mut self,
         user: &str,
@@ -324,7 +324,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_publickey(
         &mut self,
         user: &str,
@@ -370,7 +370,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_openssh_certificate(
         &mut self,
         user: &str,
@@ -384,7 +384,7 @@ pub trait Handler: Sized {
     ///
     /// Russh makes sure rejection takes a constant [`Config::auth_rejection_time`],
     /// except if this method takes more than that.
-    #[allow(unused_variables)]
+    
     fn auth_keyboard_interactive<'a>(
         &'a mut self,
         user: &str,
@@ -395,7 +395,7 @@ pub trait Handler: Sized {
     }
 
     /// Called when authentication succeeds for a session.
-    #[allow(unused_variables)]
+    
     fn auth_succeeded(
         &mut self,
         session: &mut Session,
@@ -405,7 +405,7 @@ pub trait Handler: Sized {
 
     /// Called when authentication starts but before it is successful.
     /// Return value is an authentication banner, usually a warning message shown to the client.
-    #[allow(unused_variables)]
+    
     fn authentication_banner(
         &mut self,
     ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send {
@@ -413,7 +413,7 @@ pub trait Handler: Sized {
     }
 
     /// Called when the client closes a channel.
-    #[allow(unused_variables)]
+    
     fn channel_close(
         &mut self,
         channel: ChannelId,
@@ -423,7 +423,7 @@ pub trait Handler: Sized {
     }
 
     /// Called when the client sends EOF to a channel.
-    #[allow(unused_variables)]
+    
     fn channel_eof(
         &mut self,
         channel: ChannelId,
@@ -437,7 +437,7 @@ pub trait Handler: Sized {
     /// The handler receives a [`ChannelOpenHandle`] that must be used to accept or
     /// reject the request. Dropping the handle without calling either method
     /// automatically rejects the channel.
-    #[allow(unused_variables)]
+    
     fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
@@ -452,7 +452,7 @@ pub trait Handler: Sized {
     /// The handler receives a [`ChannelOpenHandle`] that must be used to accept or
     /// reject the request. Dropping the handle without calling either method
     /// automatically rejects the channel.
-    #[allow(unused_variables)]
+    
     fn channel_open_x11(
         &mut self,
         channel: Channel<Msg>,
@@ -469,7 +469,7 @@ pub trait Handler: Sized {
     /// The handler receives a [`ChannelOpenHandle`] that must be used to accept or
     /// reject the request. Dropping the handle without calling either method
     /// automatically rejects the channel.
-    #[allow(unused_variables)]
+    
     #[allow(clippy::too_many_arguments)]
     fn channel_open_direct_tcpip(
         &mut self,
@@ -491,7 +491,7 @@ pub trait Handler: Sized {
     /// automatically rejects the channel.
     ///
     /// <https://www.rfc-editor.org/rfc/rfc4254#section-7>
-    #[allow(unused_variables)]
+    
     #[allow(clippy::too_many_arguments)]
     fn channel_open_forwarded_tcpip(
         &mut self,
@@ -511,7 +511,7 @@ pub trait Handler: Sized {
     /// The handler receives a [`ChannelOpenHandle`] that must be used to accept or
     /// reject the request. Dropping the handle without calling either method
     /// automatically rejects the channel.
-    #[allow(unused_variables)]
+    
     fn channel_open_direct_streamlocal(
         &mut self,
         channel: Channel<Msg>,
@@ -525,7 +525,7 @@ pub trait Handler: Sized {
     /// Called when the client confirmed our request to open a
     /// channel. A channel can only be written to after receiving this
     /// message (this library panics otherwise).
-    #[allow(unused_variables)]
+    
     fn channel_open_confirmation(
         &mut self,
         id: ChannelId,
@@ -538,7 +538,7 @@ pub trait Handler: Sized {
 
     /// Called when a data packet is received. A response can be
     /// written to the `response` argument.
-    #[allow(unused_variables)]
+    
     fn data(
         &mut self,
         channel: ChannelId,
@@ -552,7 +552,7 @@ pub trait Handler: Sized {
     /// that this packet comes from stderr, other codes are not
     /// defined (see
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-5.2)).
-    #[allow(unused_variables)]
+    
     fn extended_data(
         &mut self,
         channel: ChannelId,
@@ -565,7 +565,7 @@ pub trait Handler: Sized {
 
     /// Called when the network window is adjusted, meaning that we
     /// can send more bytes.
-    #[allow(unused_variables)]
+    
     fn window_adjusted(
         &mut self,
         channel: ChannelId,
@@ -577,7 +577,7 @@ pub trait Handler: Sized {
 
     /// Called when this server adjusts the network window. Return the
     /// next target window.
-    #[allow(unused_variables)]
+    
     fn adjust_window(&mut self, channel: ChannelId, current: u32) -> u32 {
         current
     }
@@ -606,7 +606,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables, clippy::too_many_arguments)]
+    variables, clippy::too_many_arguments)]
     fn pty_request(
         &mut self,
         channel: ChannelId,
@@ -642,7 +642,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn x11_request(
         &mut self,
         channel: ChannelId,
@@ -676,7 +676,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn env_request(
         &mut self,
         channel: ChannelId,
@@ -704,7 +704,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn shell_request(
         &mut self,
         channel: ChannelId,
@@ -732,7 +732,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn exec_request(
         &mut self,
         channel: ChannelId,
@@ -761,7 +761,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn subsystem_request(
         &mut self,
         channel: ChannelId,
@@ -792,7 +792,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn window_change_request(
         &mut self,
         channel: ChannelId,
@@ -822,7 +822,7 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    #[allow(unused_variables)]
+    
     fn agent_request(
         &mut self,
         channel: ChannelId,
@@ -833,7 +833,7 @@ pub trait Handler: Sized {
 
     /// The client is sending a signal (usually to pass to the
     /// currently running process).
-    #[allow(unused_variables)]
+    
     fn signal(
         &mut self,
         channel: ChannelId,
@@ -846,7 +846,7 @@ pub trait Handler: Sized {
     /// Used for reverse-forwarding ports, see
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-7).
     /// If `port` is 0, you should set it to the allocated port number.
-    #[allow(unused_variables)]
+    
     fn tcpip_forward(
         &mut self,
         address: &str,
@@ -858,7 +858,7 @@ pub trait Handler: Sized {
 
     /// Used to stop the reverse-forwarding of a port, see
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-7).
-    #[allow(unused_variables)]
+    
     fn cancel_tcpip_forward(
         &mut self,
         address: &str,
@@ -868,7 +868,7 @@ pub trait Handler: Sized {
         async { Ok(false) }
     }
 
-    #[allow(unused_variables)]
+    
     fn streamlocal_forward(
         &mut self,
         socket_path: &str,
@@ -877,7 +877,7 @@ pub trait Handler: Sized {
         async { Ok(false) }
     }
 
-    #[allow(unused_variables)]
+    
     fn cancel_streamlocal_forward(
         &mut self,
         socket_path: &str,
@@ -899,7 +899,7 @@ pub trait Handler: Sized {
     /// offered by these kex methods.
     ///
     /// See https://datatracker.ietf.org/doc/html/rfc4419#section-3
-    #[allow(unused_variables)]
+    
     fn lookup_dh_gex_group(
         &mut self,
         gex_params: &GexParams,
@@ -1047,7 +1047,7 @@ pub trait Server {
                                 let error_tx = error_tx.clone();
 
                                 russh_util::runtime::spawn(async move {
-                                    #[allow(clippy::collapsible_if)]
+                                    
                                     if config.nodelay {
                                         if let Err(e) = socket.set_nodelay(true) {
                                             warn!("set_nodelay() failed: {e:?}");
@@ -1348,7 +1348,7 @@ async fn reply<H: Handler + Send>(
     //     usual, but bound the total so a peer that stalls the rekey and floods
     //     cannot grow memory without limit. `pending_len` is reset when the
     //     rekey completes (see `begin_rekey` and the kex-done path).
-    #[allow(clippy::collapsible_if)]
+    
     if !is_kex_msg && session.common.encrypted.is_some() {
         if let (Some(&msg_type), SessionKexState::InProgress(kex)) =
             (pkt.buffer.first(), &session.kex)
@@ -1373,7 +1373,7 @@ async fn reply<H: Handler + Send>(
         }
     }
 
-    #[allow(clippy::collapsible_if)]
+    
     if is_kex_msg {
         if let SessionKexState::InProgress(kex) = session.kex.take() {
             let progress = kex

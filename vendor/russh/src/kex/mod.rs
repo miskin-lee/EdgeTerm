@@ -129,7 +129,7 @@ impl KexCause {
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 pub(crate) enum KexProgress<T> {
     NeedsReply {
         kex: T,
@@ -198,7 +198,7 @@ pub(crate) trait KexAlgorithmImplementor {
         false
     }
 
-    #[allow(unused_variables)]
+    
     fn client_dh_gex_init(
         &mut self,
         gex: &GexParams,
@@ -207,7 +207,7 @@ pub(crate) trait KexAlgorithmImplementor {
         Err(Error::KexInit)
     }
 
-    #[allow(unused_variables)]
+    
     fn dh_gex_set_group(&mut self, group: DhGroup) -> Result<(), Error> {
         Err(Error::KexInit)
     }

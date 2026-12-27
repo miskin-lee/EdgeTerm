@@ -47,7 +47,7 @@ where
                 let readable = buf.remaining().min(data.len() - idx);
 
                 // Clamped to maximum `buf.remaining()` and `data.len() - idx` with `.min`
-                #[allow(clippy::indexing_slicing)]
+               
                 buf.put_slice(&data[idx..idx + readable]);
                 idx += readable;
 
@@ -61,7 +61,7 @@ where
                 let readable = buf.remaining().min(data.len() - idx);
 
                 // Clamped to maximum `buf.remaining()` and `data.len() - idx` with `.min`
-                #[allow(clippy::indexing_slicing)]
+               
                 buf.put_slice(&data[idx..idx + readable]);
                 idx += readable;
 

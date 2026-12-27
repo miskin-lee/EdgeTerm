@@ -52,8 +52,7 @@ impl super::Cipher for Clear {
 impl super::OpeningKey for Key {
     fn decrypt_packet_length(&self, _seqn: u32, packet_length: &[u8]) -> [u8; 4] {
         // Fine because of self.packet_length_to_read_for_block_length()
-        #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-        packet_length.try_into().unwrap()
+               packet_length.try_into().unwrap()
     }
 
     fn tag_len(&self) -> usize {
@@ -65,7 +64,7 @@ impl super::OpeningKey for Key {
         _seqn: u32,
         ciphertext_and_tag: &'a mut [u8],
     ) -> Result<&'a [u8], Error> {
-        #[allow(clippy::indexing_slicing)] // length known
+        // length known
         Ok(&ciphertext_and_tag[4..])
     }
 }

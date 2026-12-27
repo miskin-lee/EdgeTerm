@@ -339,7 +339,7 @@ impl Session {
                                     if self.common.buffer.len() != len {
                                         // The buffer was modified.
                                         push_packet!(enc.write, {
-                                            #[allow(clippy::indexing_slicing)] // length checked
+                                            // length checked
                                             enc.write.extend_from_slice(&self.common.buffer[i..]);
                                         })
                                     }
@@ -378,7 +378,7 @@ impl Session {
                                     if self.common.buffer.len() != len {
                                         // The buffer was modified.
                                         push_packet!(enc.write, {
-                                            #[allow(clippy::indexing_slicing)] // length checked
+                                            // length checked
                                             enc.write.extend(&self.common.buffer[i..]);
                                         })
                                     }
@@ -1678,7 +1678,7 @@ impl Encrypted {
 
     pub(crate) fn client_send_gssapi_token(&mut self, token: &[u8]) -> Result<(), crate::Error> {
         // The server owes a reply to this token
-        #[allow(clippy::collapsible_if)]
+        
         if let EncryptedState::WaitingAuthRequest(ref mut auth_request) = self.state {
             if let Some(expect) = auth_request.gssapi_expect() {
                 *expect = auth::GssapiExpect::Token;
@@ -1771,7 +1771,7 @@ impl Encrypted {
                 sign_with_hash_alg(key, buffer)?.encode(&mut *buffer)?;
 
                 push_packet!(self.write, {
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     self.write.extend_from_slice(&buffer[i0..]);
                 })
             }
@@ -1789,7 +1789,7 @@ impl Encrypted {
                 sign_with_hash_alg(key, buffer)?.encode(&mut *buffer)?;
 
                 push_packet!(self.write, {
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     self.write.extend_from_slice(&buffer[i0..]);
                 })
             }

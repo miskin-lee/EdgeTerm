@@ -1046,7 +1046,7 @@ impl Encrypted {
 
         // OpenSSH's sshd sends the banner on the first auth request. Some
         // clients ignore a banner sent earlier
-        #[allow(clippy::collapsible_if)]
+        
         if let EncryptedState::WaitingAuthRequest(ref mut a) = self.state {
             if !std::mem::replace(&mut a.banner_sent, true) {
                 if let Some(banner) = handler.authentication_banner().await? {
@@ -1289,7 +1289,7 @@ impl Encrypted {
                     // signed prefix is everything it has consumed so far.
                     let sig_init_buffer = {
                         let init_len = original_packet.len() - r.remaining_len();
-                        #[allow(clippy::indexing_slicing)] // length checked
+                        // length checked
                         &original_packet[0..init_len]
                     };
 
@@ -1773,7 +1773,7 @@ impl Session {
                             let mode_string = map_err!(Bytes::decode(r))?;
                             let mut mode_bytes = mode_string.as_ref();
                             while !mode_bytes.is_empty() {
-                                #[allow(clippy::indexing_slicing)] // length checked
+                                // length checked
                                 let code = mode_bytes[0];
                                 if code == 0 {
                                     if mode_bytes.len() != 1 {
@@ -1784,7 +1784,7 @@ impl Session {
                                 if mode_bytes.len() < 5 {
                                     return Err(Error::Inconsistent.into());
                                 }
-                                #[allow(clippy::indexing_slicing)] // length checked
+                                // length checked
                                 let num = BigEndian::read_u32(&mode_bytes[1..5]);
                                 debug!("code = {code:?}");
                                 if i >= modes.len() {
@@ -1792,7 +1792,7 @@ impl Session {
                                     return Err(Error::Inconsistent.into());
                                 }
                                 if let Some(code) = Pty::from_u8(code) {
-                                    #[allow(clippy::indexing_slicing)]
+                                   
                                     // i < modes.len() checked above
                                     {
                                         modes[i] = (code, num);
@@ -1802,7 +1802,7 @@ impl Session {
                                 }
                                 i += 1;
 
-                                #[allow(clippy::indexing_slicing, reason = "length checked")]
+                              
                                 {
                                     mode_bytes = &mode_bytes[5..];
                                 }
@@ -1814,7 +1814,7 @@ impl Session {
                             // Only the first `i` entries were decoded from the
                             // request; the rest of `modes` is padding and must
                             // not be passed on as if the client had sent it.
-                            #[allow(clippy::indexing_slicing)] // `i <= modes.len()` checked above
+                            // `i <= modes.len()` checked above
                             let terminal_modes = modes[..i].to_vec();
                             let _ = chan
                                 .send(ChannelMsg::RequestPty {
@@ -1830,7 +1830,7 @@ impl Session {
                         }
 
                         debug!("handler.pty_request {channel_num:?}");
-                        #[allow(clippy::indexing_slicing)] // `modes` length checked
+                        // `modes` length checked
                         handler
                             .pty_request(
                                 channel_num,

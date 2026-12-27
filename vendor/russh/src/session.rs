@@ -543,7 +543,7 @@ impl Encrypted {
         Ok(wrote)
     }
 
-    #[allow(dead_code)]
+    
     pub fn flush_all_pending(&mut self) -> Result<(), crate::Error> {
         let channel_ids: Vec<ChannelId> = self.channels.keys().copied().collect();
         for channel_id in channel_ids {
@@ -599,7 +599,7 @@ impl Encrypted {
         }
         let window_end = from.saturating_add(channel.recipient_window_size as usize);
         let end = std::cmp::min(buf0.len(), window_end);
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         let mut buf = &buf0[from..end];
         let buf_len = buf.len();
         let max_packet_size = channel.recipient_maximum_packet_size as usize;
@@ -620,14 +620,14 @@ impl Encrypted {
                 None => push_packet!(write, {
                     write.push(msg::CHANNEL_DATA);
                     channel.recipient_channel.encode(write)?;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     buf[..off].encode(write)?;
                 }),
                 Some(ext) => push_packet!(write, {
                     write.push(msg::CHANNEL_EXTENDED_DATA);
                     channel.recipient_channel.encode(write)?;
                     ext.encode(write)?;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     buf[..off].encode(write)?;
                 }),
             }
@@ -637,7 +637,7 @@ impl Encrypted {
                 channel.recipient_window_size
             );
             channel.recipient_window_size -= off as u32;
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             {
                 buf = &buf[off..]
             }
@@ -659,7 +659,7 @@ impl Encrypted {
         let buf0 = buf0.as_ref();
         let window_end = from.saturating_add(channel.recipient_window_size as usize);
         let end = std::cmp::min(buf0.len(), window_end);
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         let mut buf = &buf0[from..end];
         let buf_len = buf.len();
         let max_packet_size = channel.recipient_maximum_packet_size as usize;
@@ -682,7 +682,7 @@ impl Encrypted {
                 None => writer.write_packet(|packet| {
                     packet.push(msg::CHANNEL_DATA);
                     channel.recipient_channel.encode(packet)?;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     buf[..off].encode(packet)?;
                     Ok(())
                 })?,
@@ -690,13 +690,13 @@ impl Encrypted {
                     packet.push(msg::CHANNEL_EXTENDED_DATA);
                     channel.recipient_channel.encode(packet)?;
                     ext.encode(packet)?;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     buf[..off].encode(packet)?;
                     Ok(())
                 })?,
             }
             channel.recipient_window_size -= off as u32;
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             {
                 buf = &buf[off..]
             }
@@ -704,7 +704,7 @@ impl Encrypted {
         Ok(buf_len)
     }
 
-    #[allow(dead_code)]
+    
     pub fn data(
         &mut self,
         channel: ChannelId,
@@ -756,7 +756,7 @@ impl Encrypted {
         Ok(())
     }
 
-    #[allow(dead_code)]
+    
     pub fn extended_data(
         &mut self,
         channel: ChannelId,
@@ -823,9 +823,9 @@ impl Encrypted {
         {
             while self.write_cursor < self.write.len() {
                 // Read a single packet, encrypt and send it.
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let len = BigEndian::read_u32(&self.write[self.write_cursor..]) as usize;
-                #[allow(clippy::indexing_slicing)]
+               
                 let to_write = &self.write[(self.write_cursor + 4)..(self.write_cursor + 4 + len)];
                 trace!(
                     "session_write_encrypted, msg type {:?}, len {}",

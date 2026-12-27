@@ -20,11 +20,11 @@ pub use server::*;
 use crate::{strict_kex_violation, Error};
 
 pub const DISCONNECT: u8 = 1;
-#[allow(dead_code)]
+
 pub const IGNORE: u8 = 2;
-#[allow(dead_code)]
+
 pub const UNIMPLEMENTED: u8 = 3;
-#[allow(dead_code)]
+
 pub const DEBUG: u8 = 4;
 
 pub const SERVICE_REQUEST: u8 = 5;
@@ -49,7 +49,7 @@ pub const KEX_DH_GEX_REPLY: u8 = 33;
     feature = "kex-sntrup"
 ))]
 pub const KEX_HYBRID_INIT: u8 = 30;
-#[allow(dead_code)]
+
 #[cfg(any(
     feature = "kex-mlkem",
     feature = "kex-mlkem-nistp",
@@ -67,7 +67,7 @@ pub const USERAUTH_INFO_RESPONSE: u8 = 61;
 
 // some numbers have same meaning
 pub const USERAUTH_INFO_REQUEST_OR_USERAUTH_PK_OK: u8 = 60;
-#[allow(dead_code)]
+
 pub const USERAUTH_GSSAPI_RESPONSE: u8 = 60;
 pub const USERAUTH_GSSAPI_TOKEN: u8 = 61;
 pub const USERAUTH_GSSAPI_EXCHANGE_COMPLETE: u8 = 63;
@@ -92,10 +92,10 @@ pub const CHANNEL_REQUEST: u8 = 98;
 pub const CHANNEL_SUCCESS: u8 = 99;
 pub const CHANNEL_FAILURE: u8 = 100;
 
-#[allow(dead_code)]
+
 pub const SSH_OPEN_CONNECT_FAILED: u8 = 2;
 pub const SSH_OPEN_UNKNOWN_CHANNEL_TYPE: u8 = 3;
-#[allow(dead_code)]
+
 pub const SSH_OPEN_RESOURCE_SHORTAGE: u8 = 4;
 
 #[cfg(not(target_arch = "wasm32"))]

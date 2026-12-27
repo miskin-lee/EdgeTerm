@@ -124,7 +124,7 @@ impl Drop for Session {
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 enum Reply {
     AuthSuccess,
     AuthFailure {
@@ -159,7 +159,7 @@ enum Reply {
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 pub enum Msg {
     Authenticate {
         user: String,
@@ -1256,7 +1256,7 @@ pub async fn connect<H: Handler + Send + 'static, A: tokio::net::ToSocketAddrs>(
     handler: H,
 ) -> Result<Handle<H>, H::Error> {
     let socket = map_err!(tokio::net::TcpStream::connect(addrs).await)?;
-    #[allow(clippy::collapsible_if)]
+    
     if config.as_ref().nodelay {
         if let Err(e) = socket.set_nodelay(true) {
             warn!("set_nodelay() failed: {e:?}");
@@ -1362,7 +1362,7 @@ impl Session {
         if let Some(ref mut enc) = self.common.encrypted {
             let mut decomp = Vec::new();
             Ok(IncomingSshPacket {
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 buffer: enc.decompress.decompress(
                     &buffer.buffer[5..],
                     &mut decomp,
@@ -1371,7 +1371,7 @@ impl Session {
             })
         } else {
             Ok(IncomingSshPacket {
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 buffer: buffer.buffer[5..].into(),
                 seqn: buffer.seqn,
             })
@@ -1519,7 +1519,7 @@ impl Session {
 
                     let mut pkt = self.maybe_decompress(&buffer)?;
                     if !pkt.buffer.is_empty() {
-                        #[allow(clippy::indexing_slicing)] // length checked
+                        // length checked
                         if pkt.buffer[0] == crate::msg::DISCONNECT {
                             debug!("received disconnect");
                             result = self.process_disconnect(&pkt).map_err(H::Error::from);
@@ -1713,7 +1713,7 @@ impl Session {
             Msg::Signed { .. } | Msg::SignFailed => {}
             Msg::AuthInfoResponse { .. } => {}
             Msg::AuthGssapiFailed => {
-                #[allow(clippy::collapsible_if)]
+                
                 if let Some(ref mut enc) = self.common.encrypted {
                     if let EncryptedState::WaitingAuthRequest(ref mut auth_request) = enc.state {
                         if auth_request.gssapi_expect().is_some() {
@@ -2095,7 +2095,6 @@ async fn reply<H: Handler>(
     //     usual, but bound the total so a peer that stalls the rekey and floods
     //     cannot grow memory without limit. `pending_len` is reset when the
     //     rekey completes (see `begin_rekey` and the kex-done path).
-    #[allow(clippy::collapsible_if)]
     if !is_kex_msg && session.common.encrypted.is_some() {
         if let (Some(&msg_type), SessionKexState::InProgress(kex)) =
             (pkt.buffer.first(), &session.kex)
@@ -2120,7 +2119,7 @@ async fn reply<H: Handler>(
         }
     }
 
-    #[allow(clippy::collapsible_if)]
+    
     if is_kex_msg {
         if let SessionKexState::InProgress(kex) = session.kex.take() {
             let progress = kex.step(Some(pkt), &mut session.common.packet_writer)?;
@@ -3563,7 +3562,7 @@ pub trait Handler: Sized + Send {
     /// is usually meant to be shown to the user, see
     /// [RFC4252](https://tools.ietf.org/html/rfc4252#section-5.4) for
     /// more details.
-    #[allow(unused_variables)]
+    
     fn auth_banner(
         &mut self,
         banner: &str,
@@ -3582,7 +3581,7 @@ pub trait Handler: Sized + Send {
     ///
     /// This runs only for the initial key exchange. Later rekeys call
     /// [`check_server_key_rekey`](Self::check_server_key_rekey)
-    #[allow(unused_variables)]
+    
     fn check_server_key(
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
@@ -3649,7 +3648,7 @@ pub trait Handler: Sized + Send {
     ///   For some algorithms (like `none`), this may be `None`.
     /// * `names` - The negotiated algorithm names
     /// * `session` - The current session
-    #[allow(unused_variables)]
+    
     fn kex_done(
         &mut self,
         shared_secret: Option<&[u8]>,
@@ -3662,7 +3661,7 @@ pub trait Handler: Sized + Send {
     /// Called when the server confirmed our request to open a
     /// channel. A channel can only be written to after receiving this
     /// message (this library panics otherwise).
-    #[allow(unused_variables)]
+    
     fn channel_open_confirmation(
         &mut self,
         id: ChannelId,
@@ -3674,7 +3673,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// Called when the server signals success.
-    #[allow(unused_variables)]
+    
     fn channel_success(
         &mut self,
         channel: ChannelId,
@@ -3684,7 +3683,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// Called when the server signals failure.
-    #[allow(unused_variables)]
+    
     fn channel_failure(
         &mut self,
         channel: ChannelId,
@@ -3694,7 +3693,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// Called when the server closes a channel.
-    #[allow(unused_variables)]
+    
     fn channel_close(
         &mut self,
         channel: ChannelId,
@@ -3704,7 +3703,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// Called when the server sends EOF to a channel.
-    #[allow(unused_variables)]
+    
     fn channel_eof(
         &mut self,
         channel: ChannelId,
@@ -3714,7 +3713,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// Called when the server rejected our request to open a channel.
-    #[allow(unused_variables)]
+    
     fn channel_open_failure(
         &mut self,
         channel: ChannelId,
@@ -3734,7 +3733,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     #[allow(clippy::too_many_arguments)]
     fn server_channel_open_forwarded_tcpip(
         &mut self,
@@ -3757,7 +3756,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_forwarded_streamlocal(
         &mut self,
         channel: Channel<Msg>,
@@ -3776,7 +3775,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_agent_forward(
         &mut self,
         channel: Channel<Msg>,
@@ -3790,7 +3789,7 @@ pub trait Handler: Sized + Send {
     /// if the channel of unknown type should be accepted. In this case,
     /// [Handler::server_channel_open_unknown] will be called soon after. If it returns `false`,
     /// the channel will not be created and a rejection message will be sent to the server.
-    #[allow(unused_variables)]
+    
     fn should_accept_unknown_server_channel(
         &mut self,
         id: ChannelId,
@@ -3806,7 +3805,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_unknown(
         &mut self,
         channel: Channel<Msg>,
@@ -3824,7 +3823,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_session(
         &mut self,
         channel: Channel<Msg>,
@@ -3842,7 +3841,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     #[allow(clippy::too_many_arguments)]
     fn server_channel_open_direct_tcpip(
         &mut self,
@@ -3865,7 +3864,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_direct_streamlocal(
         &mut self,
         channel: Channel<Msg>,
@@ -3884,7 +3883,7 @@ pub trait Handler: Sized + Send {
     /// Call [`reply.accept().await`](ChannelOpenHandle::accept) to confirm, or
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
-    #[allow(unused_variables)]
+    
     fn server_channel_open_x11(
         &mut self,
         channel: Channel<Msg>,
@@ -3900,7 +3899,7 @@ pub trait Handler: Sized + Send {
     /// parameter is a stream identifier, `None` is usually the
     /// standard output, and `Some(1)` is the standard error. See
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-5.2).
-    #[allow(unused_variables)]
+    
     fn data(
         &mut self,
         channel: ChannelId,
@@ -3914,7 +3913,7 @@ pub trait Handler: Sized + Send {
     /// parameter is a stream identifier, `None` is usually the
     /// standard output, and `Some(1)` is the standard error. See
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-5.2).
-    #[allow(unused_variables)]
+    
     fn extended_data(
         &mut self,
         channel: ChannelId,
@@ -3928,7 +3927,7 @@ pub trait Handler: Sized + Send {
     /// The server informs this client of whether the client may
     /// perform control-S/control-Q flow control. See
     /// [RFC4254](https://tools.ietf.org/html/rfc4254#section-6.8).
-    #[allow(unused_variables)]
+    
     fn xon_xoff(
         &mut self,
         channel: ChannelId,
@@ -3939,7 +3938,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// The remote process has exited, with the given exit status.
-    #[allow(unused_variables)]
+    
     fn exit_status(
         &mut self,
         channel: ChannelId,
@@ -3950,7 +3949,7 @@ pub trait Handler: Sized + Send {
     }
 
     /// The remote process exited upon receiving a signal.
-    #[allow(unused_variables)]
+    
     fn exit_signal(
         &mut self,
         channel: ChannelId,
@@ -3968,7 +3967,7 @@ pub trait Handler: Sized + Send {
     /// send huge amounts of data, for instance if we have called
     /// `Session::data` before, and it returned less than the
     /// full amount of data.
-    #[allow(unused_variables)]
+    
     fn window_adjusted(
         &mut self,
         channel: ChannelId,
@@ -3980,7 +3979,7 @@ pub trait Handler: Sized + Send {
 
     /// Called when this client adjusts the network window. Return the
     /// next target window and maximum packet size.
-    #[allow(unused_variables)]
+    
     fn adjust_window(&mut self, channel: ChannelId, window: u32) -> u32 {
         window
     }
@@ -3992,7 +3991,7 @@ pub trait Handler: Sized + Send {
     /// them: hand them to [`Handle::hostkeys_prove`] from another task, or
     /// call [`Session::request_hostkeys_prove`] here and forward the receiver.
     /// Do not await the proof inside this callback.
-    #[allow(unused_variables)]
+    
     fn openssh_ext_host_keys_announced(
         &mut self,
         keys: Vec<PublicKey>,
@@ -4007,7 +4006,7 @@ pub trait Handler: Sized + Send {
     /// Called when the server sent a disconnect message
     ///
     /// If reason is an Error, this function should re-return the error so the join can also evaluate it
-    #[allow(unused_variables)]
+    
     fn disconnected(
         &mut self,
         reason: DisconnectReason<Self::Error>,

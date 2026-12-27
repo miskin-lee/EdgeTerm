@@ -26,7 +26,7 @@ use crate::keys::key::safe_rng;
 use crate::mac::{Mac, MacAlgorithm};
 
 fn new_cipher_from_slices<C: KeyIvInit>(k: &[u8], n: &[u8]) -> C {
-    #[allow(clippy::expect_used)]
+    
     C::new(
         <&Key<C>>::try_from(k).expect("key length matches"),
         <&Iv<C>>::try_from(n).expect("iv length matches"),
@@ -168,19 +168,17 @@ impl<C: BlockStreamCipher + PacketLengthProbe + KeySizeUser + IvSizeUser> super:
     ) -> [u8; 4] {
         let mut first_block = [0u8; 16];
         // Fine because of self.packet_length_to_read_for_block_length()
-        #[allow(clippy::indexing_slicing)]
+       
         first_block.copy_from_slice(&encrypted_packet_length[..16]);
 
         if self.mac.is_etm() {
             // Fine because of self.packet_length_to_read_for_block_length()
-            #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-            encrypted_packet_length[..4].try_into().unwrap()
+                       encrypted_packet_length[..4].try_into().unwrap()
         } else {
             self.cipher.decrypt_packet_length_block(&mut first_block);
 
             // Fine because of self.packet_length_to_read_for_block_length()
-            #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-            first_block[..4].try_into().unwrap()
+                       first_block[..4].try_into().unwrap()
         }
     }
 
@@ -202,7 +200,7 @@ impl<C: BlockStreamCipher + PacketLengthProbe + KeySizeUser + IvSizeUser> super:
             {
                 return Err(Error::PacketAuth);
             }
-            #[allow(clippy::indexing_slicing)]
+           
             self.cipher
                 .decrypt_data(&mut ciphertext_in_plaintext_out[PACKET_LENGTH_LEN..]);
         } else {
@@ -216,7 +214,7 @@ impl<C: BlockStreamCipher + PacketLengthProbe + KeySizeUser + IvSizeUser> super:
             }
         }
 
-        #[allow(clippy::indexing_slicing)]
+       
         Ok(&ciphertext_in_plaintext_out[PACKET_LENGTH_LEN..])
     }
 }
@@ -260,7 +258,7 @@ impl<C: BlockStreamCipher + KeySizeUser + IvSizeUser> super::SealingKey for Seal
         tag_out: &mut [u8],
     ) {
         if self.mac.is_etm() {
-            #[allow(clippy::indexing_slicing)]
+           
             self.cipher
                 .encrypt_data(&mut plaintext_in_ciphertext_out[PACKET_LENGTH_LEN..]);
             self.mac

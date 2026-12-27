@@ -22,7 +22,7 @@ struct ReadSshIdBuffer {
 
 impl ReadSshIdBuffer {
     pub fn id(&self) -> &[u8] {
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         &self.buf[..self.sshid_len]
     }
 
@@ -40,7 +40,7 @@ impl ReadSshIdBuffer {
         if self.total < 2 {
             return None;
         }
-        #[allow(clippy::indexing_slicing)] // loop bounds keep i + 1 in range
+        // loop bounds keep i + 1 in range
         for i in 0..self.total - 1 {
             if self.buf[i] == b'\r' && self.buf[i + 1] == b'\n' {
                 return Some((i, i + 2));
@@ -91,7 +91,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for SshRead<R> {
             trace!("id {:?} {:?}", id.total, id.bytes_read);
             if id.total > id.bytes_read {
                 let total = id.total.min(id.bytes_read + buf.remaining());
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 buf.put_slice(&id.buf[id.bytes_read..total]);
                 id.bytes_read += total - id.bytes_read;
                 self.id = Some(id);
@@ -157,12 +157,12 @@ impl<R: AsyncRead + Unpin> SshRead<R> {
             } else {
                 trace!("read_ssh_id: reading");
 
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let n = AsyncReadExt::read(&mut self.r, &mut ssh_id.buf[ssh_id.total..]).await?;
                 trace!("read {n:?}");
 
                 ssh_id.total += n;
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 {
                     trace!("{:?}", std::str::from_utf8(&ssh_id.buf[..ssh_id.total]));
                 }
@@ -188,7 +188,7 @@ impl<R: AsyncRead + Unpin> SshRead<R> {
                 // If we have a full line, handle it.
                 if i >= 8 {
                     // Check if we have a valid SSH protocol identifier
-                    #[allow(clippy::indexing_slicing)]
+                   
                     if let Ok(s) = std::str::from_utf8(&ssh_id.buf[..i])
                         && (s.starts_with("SSH-1.99-") || s.starts_with("SSH-2.0-"))
                     {

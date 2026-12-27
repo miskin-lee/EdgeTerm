@@ -31,7 +31,7 @@ where
         let mut dec = Decryptor::<&C>::inner_iv_init(&self.dec_cipher, &self.dec_iv);
 
         for chunk in data.chunks_exact_mut(C::block_size()) {
-            #[allow(clippy::expect_used)]
+            
             let block = <&mut Block<C>>::try_from(chunk).expect("chunk length matches block size");
 
             dec.decrypt_block(block);
@@ -52,7 +52,7 @@ impl<C: BlockCipherEncrypt + BlockCipherDecrypt> IvSizeUser for CbcWrapper<C> {
 impl<C: BlockCipherEncrypt + BlockCipherDecrypt + Clone> BlockStreamCipher for CbcWrapper<C> {
     fn encrypt_data(&mut self, data: &mut [u8]) {
         for chunk in data.chunks_exact_mut(C::block_size()) {
-            #[allow(clippy::expect_used)]
+            
             let block = <&mut Block<C>>::try_from(chunk).expect("chunk length matches block size");
             self.encryptor.encrypt_block(block);
         }

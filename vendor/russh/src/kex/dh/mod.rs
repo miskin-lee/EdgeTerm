@@ -189,7 +189,7 @@ impl<D: Digest> KexAlgorithmImplementor for DhGroupKex<D> {
         Ok(())
     }
 
-    #[allow(dead_code)]
+    
     fn dh_gex_set_group(&mut self, group: DhGroup) -> Result<(), crate::Error> {
         self.dh = Some(DH::new(&group));
         Ok(())
@@ -209,7 +209,7 @@ impl<D: Digest> KexAlgorithmImplementor for DhGroupKex<D> {
                 return Err(Error::Inconsistent);
             }
 
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             let pubkey_len = BigEndian::read_u32(&payload[1..]) as usize;
 
             if payload.len() < 5 + pubkey_len {

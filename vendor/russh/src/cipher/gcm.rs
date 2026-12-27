@@ -57,7 +57,7 @@ impl super::Cipher for GcmCipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::OpeningKey + Send> {
-        #[allow(clippy::unwrap_used)]
+        
         Box::new(OpeningKey(AeadOpeningKey::new(
             UnboundKey::new(self.0, k).unwrap(),
             Nonce(n.try_into().unwrap()),
@@ -71,7 +71,7 @@ impl super::Cipher for GcmCipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::SealingKey + Send> {
-        #[allow(clippy::unwrap_used)]
+        
         Box::new(SealingKey(AeadSealingKey::new(
             UnboundKey::new(self.0, k).unwrap(),
             Nonce(n.try_into().unwrap()),
@@ -88,10 +88,10 @@ struct Nonce([u8; NONCE_LEN]);
 impl NonceSequence for Nonce {
     fn advance(&mut self) -> Result<AeadNonce, Unspecified> {
         let mut previous_nonce = [0u8; NONCE_LEN];
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         previous_nonce.clone_from_slice(&self.0[..]);
         let mut carry = 1;
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         for i in (0..NONCE_LEN).rev() {
             let n = self.0[i] as u16 + carry;
             self.0[i] = n as u8;
@@ -108,8 +108,7 @@ impl<N: NonceSequence> super::OpeningKey for OpeningKey<N> {
         encrypted_packet_length: &[u8],
     ) -> [u8; 4] {
         // Fine because of self.packet_length_to_read_for_block_length()
-        #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-        encrypted_packet_length.try_into().unwrap()
+               encrypted_packet_length.try_into().unwrap()
     }
 
     fn tag_len(&self) -> usize {
@@ -124,14 +123,14 @@ impl<N: NonceSequence> super::OpeningKey for OpeningKey<N> {
         // Packet length is sent unencrypted
         let mut packet_length = [0; super::PACKET_LENGTH_LEN];
 
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         packet_length.clone_from_slice(&ciphertext_and_tag[..super::PACKET_LENGTH_LEN]);
 
         let buf = self
             .0
             .open_in_place(
                 Aad::from(&packet_length),
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 &mut ciphertext_and_tag[super::PACKET_LENGTH_LEN..],
             )
             .map_err(|_| Error::DecryptionError)?;
@@ -172,15 +171,15 @@ impl<N: NonceSequence> super::SealingKey for SealingKey<N> {
     ) {
         // Packet length is received unencrypted
         let mut packet_length = [0; super::PACKET_LENGTH_LEN];
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         packet_length.clone_from_slice(&plaintext_in_ciphertext_out[..super::PACKET_LENGTH_LEN]);
 
-        #[allow(clippy::unwrap_used)]
+        
         let tag_out = self
             .0
             .seal_in_place_separate_tag(
                 Aad::from(&packet_length),
-                #[allow(clippy::indexing_slicing)]
+               
                 &mut plaintext_in_ciphertext_out[super::PACKET_LENGTH_LEN..],
             )
             .unwrap();

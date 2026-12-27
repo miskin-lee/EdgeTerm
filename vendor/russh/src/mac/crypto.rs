@@ -17,7 +17,7 @@ pub struct CryptoMac<M: digest::Mac + KeyInit + Send + 'static, const KL: usize>
 
 impl<M: digest::Mac + KeyInit + Send + 'static, const KL: usize> CryptoMac<M, KL> {
     fn hmac(&self, sequence_number: u32, payload: &[u8]) -> M {
-        #[allow(clippy::unwrap_used)]
+        
         let mut hmac = <M as KeyInit>::new_from_slice(&self.key).unwrap();
         let mut seqno_buf = [0; 4];
         BigEndian::write_u32(&mut seqno_buf, sequence_number);

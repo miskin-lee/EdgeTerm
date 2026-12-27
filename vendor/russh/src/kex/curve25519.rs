@@ -55,7 +55,7 @@ impl KexAlgorithmImplementor for Curve25519Kex {
                 return Err(crate::Error::Inconsistent);
             }
 
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             let pubkey_len = BigEndian::read_u32(&payload[1..]) as usize;
 
             if pubkey_len != 32 {
@@ -67,7 +67,7 @@ impl KexAlgorithmImplementor for Curve25519Kex {
             }
 
             let mut pubkey = MontgomeryPoint([0; 32]);
-            #[allow(clippy::indexing_slicing)] // length checked
+            // length checked
             pubkey.0.clone_from_slice(&payload[5..5 + 32]);
             pubkey
         };

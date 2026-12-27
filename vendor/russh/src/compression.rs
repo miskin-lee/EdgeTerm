@@ -334,7 +334,7 @@ impl Compress {
             return Ok(input);
         }
         let n_out_ = self.compress_into(input, output, 0)?;
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         Ok(&output[..n_out_])
     }
 
@@ -360,7 +360,7 @@ impl Compress {
                 loop {
                     let n_in_ = z.total_in() as usize - n_in;
                     let n_out_ = z.total_out() as usize - n_out;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     let c =
                         z.compress(&input[n_in_..], &mut output[start_len + n_out_..], flush)?;
                     // See `compress`: full buffer on `Ok` means more pending.
@@ -406,7 +406,7 @@ impl Decompress {
                 loop {
                     let n_in_ = z.total_in() as usize - n_in;
                     let n_out_ = z.total_out() as usize - n_out;
-                    #[allow(clippy::indexing_slicing)] // length checked
+                    // length checked
                     let d = z.decompress(&input[n_in_..], &mut output[n_out_..], flush);
                     match d? {
                         flate2::Status::Ok | flate2::Status::BufError => {
@@ -447,7 +447,7 @@ impl Decompress {
                 if n_out_ > MAXIMUM_DECOMPRESSED_PACKET_LEN {
                     return Err(crate::Error::PacketSize(n_out_));
                 }
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 Ok(&output[..n_out_])
             }
         }

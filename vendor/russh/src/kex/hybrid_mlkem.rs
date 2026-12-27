@@ -83,9 +83,9 @@ impl KexAlgorithmImplementor for MlKem768X25519Kex {
             return Err(Error::Kex);
         }
 
-        #[allow(clippy::indexing_slicing)]
+       
         let c_pk2_bytes = &c_init[..MLKEM768_PUBLIC_KEY_SIZE];
-        #[allow(clippy::indexing_slicing)]
+       
         let c_pk1_bytes = &c_init[MLKEM768_PUBLIC_KEY_SIZE..];
 
         let c_pk2 = MlKem768PublicKey::new_from_slice(c_pk2_bytes).map_err(|_| Error::Kex)?;
@@ -147,9 +147,9 @@ impl KexAlgorithmImplementor for MlKem768X25519Kex {
             return Err(Error::Kex);
         }
 
-        #[allow(clippy::indexing_slicing)]
+       
         let s_ct2_bytes = &remote_pubkey_[..MLKEM768_CIPHERTEXT_SIZE];
-        #[allow(clippy::indexing_slicing)]
+       
         let s_pk1_bytes = &remote_pubkey_[MLKEM768_CIPHERTEXT_SIZE..];
 
         let s_ct2 = MlKem768Ciphertext::try_from(s_ct2_bytes).map_err(|_| Error::KexInit)?;

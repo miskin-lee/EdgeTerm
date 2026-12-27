@@ -114,7 +114,7 @@ where
     ) -> Poll<(ChannelMsg, NonZeroUsize)> {
         let writable = ready!(self.poll_writable(cx, buf.len()));
 
-        #[allow(clippy::indexing_slicing)] // Clamped to maximum `buf.len()` with `.poll_writable`
+        // Clamped to maximum `buf.len()` with `.poll_writable`
         let data = Bytes::copy_from_slice(&buf[..writable.into()]);
 
         let msg = match self.ext {

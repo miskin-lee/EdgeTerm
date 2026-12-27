@@ -53,7 +53,7 @@ impl std::fmt::Debug for Sntrup761X25519Kex {
 }
 
 impl Sntrup761X25519Kex {
-    #[allow(clippy::indexing_slicing)]
+   
     fn cache_combined_secret(&mut self) -> Result<(), Error> {
         let k_pq = self.k_pq.as_ref().ok_or(Error::KexInit)?;
         let k_cl = self.k_cl.as_ref().ok_or(Error::KexInit)?;
@@ -82,7 +82,7 @@ impl KexAlgorithmImplementor for Sntrup761X25519Kex {
         false
     }
 
-    #[allow(clippy::indexing_slicing)]
+   
     fn server_dh(&mut self, exchange: &mut Exchange, payload: &[u8]) -> Result<(), Error> {
         debug!("server_dh (hybrid SNTRUP)");
 
@@ -153,7 +153,7 @@ impl KexAlgorithmImplementor for Sntrup761X25519Kex {
         Ok(())
     }
 
-    #[allow(clippy::indexing_slicing)]
+   
     fn compute_shared_secret(&mut self, remote_pubkey: &[u8]) -> Result<(), Error> {
         if remote_pubkey.len() != SNTRUP761_CIPHERTEXT_SIZE + X25519_PUBLIC_KEY_SIZE {
             return Err(Error::Kex);
@@ -183,12 +183,12 @@ impl KexAlgorithmImplementor for Sntrup761X25519Kex {
         Ok(())
     }
 
-    #[allow(clippy::indexing_slicing)]
+   
     fn shared_secret_bytes(&self) -> Option<&[u8]> {
         self.combined.as_ref().map(|k| &k[..])
     }
 
-    #[allow(clippy::indexing_slicing)]
+   
     fn compute_exchange_hash(
         &self,
         key: &[u8],

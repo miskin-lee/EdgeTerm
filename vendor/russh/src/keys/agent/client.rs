@@ -281,7 +281,7 @@ impl<S: AgentStream + Unpin> AgentClient<S> {
         msg::UNLOCK.encode(&mut self.buf)?;
         passphrase.encode(&mut self.buf)?;
         let len = self.buf.len() - 4;
-        #[allow(clippy::indexing_slicing)] // static length
+        // static length
         BigEndian::write_u32(&mut self.buf[..], len as u32);
         self.read_success().await
     }
@@ -298,7 +298,7 @@ impl<S: AgentStream + Unpin> AgentClient<S> {
         debug!("identities: {:?}", &self.buf[..]);
         let mut identities = Vec::new();
 
-        #[allow(clippy::indexing_slicing)] // static length
+        // static length
         if let Some((&msg::IDENTITIES_ANSWER, r)) = self.buf.split_first() {
             let mut r = Decoder::new(r)?;
             let n = u32::decode(&mut r)?;
@@ -518,7 +518,7 @@ impl<S: AgentStream + Unpin> AgentClient<S> {
                 return (self, Err(e));
             }
 
-            #[allow(clippy::indexing_slicing)] // length is checked
+            // length is checked
             if !self.buf.is_empty() && self.buf[0] == msg::SIGN_RESPONSE {
                 let base64 = data_encoding::BASE64_NOPAD.encode(&self.buf[1..]);
                 (self, Ok(base64))

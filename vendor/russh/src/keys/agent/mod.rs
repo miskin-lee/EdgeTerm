@@ -57,7 +57,7 @@ pub enum Constraint {
 /// An identity held by an SSH agent, which may be either a plain public key
 /// or an OpenSSH certificate.
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
+
 pub enum AgentIdentity {
     /// A plain public key
     PublicKey {

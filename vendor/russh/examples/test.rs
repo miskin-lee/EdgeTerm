@@ -64,7 +64,7 @@ impl server::Handler for Server {
     }
 
     /// The client requests a shell.
-    #[allow(unused_variables)]
+    
     async fn shell_request(
         &mut self,
         channel: ChannelId,

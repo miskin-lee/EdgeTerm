@@ -252,7 +252,7 @@ pub(crate) trait SealingKey {
 
     fn seal(&mut self, seqn: u32, plaintext_in_ciphertext_out: &mut [u8], tag_out: &mut [u8]);
 
-    #[allow(clippy::indexing_slicing)] // PacketWriter reserves and sizes the packet buffer first
+    // PacketWriter reserves and sizes the packet buffer first
     fn finish_packet(&mut self, offset: usize, payload_len: usize, buffer: &mut SSHBuffer) {
         let payload_start = offset + PACKET_LENGTH_LEN + PADDING_LENGTH_LEN;
         let payload_end = payload_start + payload_len;
@@ -274,12 +274,12 @@ pub(crate) trait SealingKey {
         assert!(padding_length <= u8::MAX as usize);
         buffer.buffer[offset + PACKET_LENGTH_LEN] = padding_length as u8;
         buffer.buffer.resize(payload_end + padding_length, 0);
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         self.fill_padding(&mut buffer.buffer[payload_end..]);
         let tag_offset = buffer.buffer.len();
         buffer.buffer.resize(tag_offset + self.tag_len(), 0);
 
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         let (plaintext, tag) =
             buffer.buffer[offset..].split_at_mut(PACKET_LENGTH_LEN + packet_length);
 
@@ -316,12 +316,12 @@ pub(crate) trait SealingKey {
         buffer.buffer.extend_from_slice(payload);
         let pad_offset = buffer.buffer.len();
         buffer.buffer.resize(pad_offset + padding_length, 0);
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         self.fill_padding(&mut buffer.buffer[pad_offset..]);
         let tag_offset = buffer.buffer.len();
         buffer.buffer.resize(tag_offset + self.tag_len(), 0);
 
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         let (plaintext, tag) =
             buffer.buffer[offset..].split_at_mut(PACKET_LENGTH_LEN + packet_length);
 
@@ -378,7 +378,7 @@ pub(crate) async fn read<R: AsyncRead + Unpin>(
 
     let l = cipher.packet_length_to_read_for_block_length();
 
-    #[allow(clippy::indexing_slicing)] // length checked
+    // length checked
     stream.read_exact(&mut buffer.buffer[l..]).await?;
 
     trace!("read_exact done");
@@ -453,7 +453,7 @@ mod tests {
             .await
             .unwrap();
 
-        #[allow(clippy::indexing_slicing)]
+       
         let payload = &buffer.buffer[5..n];
         assert_eq!(payload, [52]);
     }

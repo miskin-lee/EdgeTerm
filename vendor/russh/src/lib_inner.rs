@@ -53,7 +53,7 @@ macro_rules! push_packet {
         let i1 = $buffer.len();
         use std::ops::DerefMut;
         let buf = $buffer.deref_mut();
-        #[allow(clippy::indexing_slicing)] // length checked
+        // length checked
         BigEndian::write_u32(&mut buf[i0..], (i1 - i0 - 4) as u32);
         x
     }};

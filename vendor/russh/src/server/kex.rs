@@ -24,7 +24,7 @@ thread_local! {
 }
 
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+
 enum ServerKexState {
     Created,
     #[cfg(feature = "kex-dh")]
@@ -218,7 +218,7 @@ impl ServerKex {
                     return Err(Error::KexInit)?;
                 }
 
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let mut r = Decoder::new(&input.buffer[1..]).map_err(crate::Error::from)?;
                 let gex_params = GexParams::decode(&mut r)?;
                 ensure_end(&r)?;
@@ -283,7 +283,7 @@ impl ServerKex {
                     return Err(Error::KexInit)?;
                 }
 
-                #[allow(clippy::indexing_slicing)] // length checked
+                // length checked
                 let mut r = Decoder::new(&input.buffer[1..]).map_err(crate::Error::from)?;
 
                 self.exchange
@@ -422,7 +422,7 @@ impl ServerKex {
                     );
                     return Err(Error::Kex.into());
                 }
-                #[allow(clippy::indexing_slicing, reason = "checked")]
+
                 let r = Decoder::new(&input.buffer[1..]).map_err(crate::Error::from)?;
                 ensure_end(&r)?;
 
