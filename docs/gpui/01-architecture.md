@@ -147,7 +147,7 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 | `sender.rs` | Sender 发送引擎、定时重复、作用域、保存/编辑/分页、右键菜单 |
 | `settings.rs` | `Settings` 结构、默认值/夹取、异步写线程、导入导出字段映射 |
 | `shortcuts.rs` | 可配置快捷键：`KeyChord`、命令表、默认绑定、序列化与冲突校验 |
-| `layout.rs` | 窗格分割树（比例尺寸）、规范化、`pane_pixels` 像素尺寸计算（扣除分隔条）、增删拆分、`SPLITTER_PX`/`MIN_PANE_PX` |
+| `layout.rs` | 窗格分割树（比例尺寸）、规范化、`pane_pixels` 像素尺寸计算（无间隙均分）、增删拆分、`SPLITTER_PX`（接缝透明命中区）/`MIN_PANE_PX` |
 | `panel_dock.rs` | 面板与停靠槽模型（序列化、归一化） |
 | `theme.rs` | 四套主题（Dark/Light/serialX Dark/serialX Light）与调色板 |
 | `interaction.rs` | 指针拖拽状态机：面板停靠/分隔条/标签页拖放与自动滚动 |

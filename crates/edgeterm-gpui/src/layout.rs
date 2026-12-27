@@ -7,7 +7,6 @@
 //! normal form: no split with a single child and no split nested inside a
 //! split of the same direction.
 
-/// Width of every draggable splitter, shared by pane and dock splitters.
 pub const SPLITTER_PX: f32 = 5.0;
 /// Smallest pane size along a split's axis while dragging its splitter.
 pub const MIN_PANE_PX: f32 = 120.0;
@@ -52,27 +51,16 @@ pub enum LayoutNode {
 }
 
 impl LayoutNode {
-    /// Pixel size of each pane for a given workspace size, subtracting
-    /// `splitter` pixels between children at every split.
-    pub fn pane_pixels(
-        &self,
-        workspace_w: f32,
-        workspace_h: f32,
-        splitter: f32,
-    ) -> Vec<(String, f32, f32)> {
+    /// Pixel size of each pane for a given workspace size. Panes meet edge to
+    /// edge, so each split hands its children their full share of the extent.
+    pub fn pane_pixels(&self, workspace_w: f32, workspace_h: f32) -> Vec<(String, f32, f32)> {
         let mut out = Vec::new();
-        walk_pixels(self, workspace_w, workspace_h, splitter, &mut out);
+        walk_pixels(self, workspace_w, workspace_h, &mut out);
         out
     }
 }
 
-fn walk_pixels(
-    node: &LayoutNode,
-    width: f32,
-    height: f32,
-    splitter: f32,
-    out: &mut Vec<(String, f32, f32)>,
-) {
+fn walk_pixels(node: &LayoutNode, width: f32, height: f32, out: &mut Vec<(String, f32, f32)>) {
     match node {
         LayoutNode::Leaf(id) => out.push((id.clone(), width.max(0.0), height.max(0.0))),
         LayoutNode::Split {
@@ -90,19 +78,12 @@ fn walk_pixels(
             } else {
                 count as f32
             };
-            let gaps = splitter * count.saturating_sub(1) as f32;
-            let available = if row {
-                (width - gaps).max(0.0)
-            } else {
-                (height - gaps).max(0.0)
-            };
             for (index, child) in children.iter().enumerate() {
                 let weight = sizes.get(index).copied().unwrap_or(1.0) / total;
-                let size = available * weight;
                 if row {
-                    walk_pixels(child, size, height, splitter, out);
+                    walk_pixels(child, width * weight, height, out);
                 } else {
-                    walk_pixels(child, width, size, splitter, out);
+                    walk_pixels(child, width, height * weight, out);
                 }
             }
         }
@@ -367,9 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn pane_pixels_match_split_fractions_and_splitters() {
+    fn pane_pixels_match_split_fractions_without_gaps() {
         let tree = LayoutNode::leaf("a").split_pane("a", SplitSide::Right, "b");
-        let pixels = tree.pane_pixels(805.0, 400.0, 5.0);
+        let pixels = tree.pane_pixels(800.0, 400.0);
         assert_eq!(pixels.len(), 2);
         assert!((pixels[0].1 - 400.0).abs() < 1e-4);
         assert!((pixels[1].1 - 400.0).abs() < 1e-4);

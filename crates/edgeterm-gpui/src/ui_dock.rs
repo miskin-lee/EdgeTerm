@@ -36,25 +36,28 @@ impl EdgeTermApp {
         let total = if total > 0.0 { total } else { 1.0 };
         let (_, body_h) = self.app_body_pixels();
         let bottom_h = if !self.dock_panels(DockSlot::Bottom).is_empty() {
-            self.bottom_dock_height() + SPLITTER_PX
+            self.bottom_dock_height()
         } else {
             0.0
         };
         let side_extent = (body_h - bottom_h).max(1.0);
         let bottom_extent = self.window_size.0.max(1.0);
+        let extent = if side { side_extent } else { bottom_extent };
         let mut container = div()
+            .relative()
             .flex()
             .flex_grow(1.0)
             .min_w(px(0.0))
             .min_h(px(0.0))
             .when(side, |d| d.flex_col())
             .when(!side, |d| d.flex_row());
+        let mut splitters = Vec::new();
+        let mut offset = 0.0;
         for (index, panel) in panels.iter().copied().enumerate() {
             if index > 0 {
                 let previous = panels[index - 1];
-                let extent = if side { side_extent } else { bottom_extent };
-                container = container.child(self.render_dock_inner_splitter(
-                    dock, previous, panel, extent, total, side, theme, cx,
+                splitters.push(self.render_dock_inner_splitter(
+                    dock, previous, panel, offset, extent, total, side, theme, cx,
                 ));
             }
             let weight = self.panel_weight(panel) / total;
@@ -87,6 +90,10 @@ impl EdgeTermApp {
                 )
                 .child(self.render_panel(panel, theme, cx));
             container = container.child(wrapper);
+            offset += weight * extent;
+        }
+        for splitter in splitters {
+            container = container.child(splitter);
         }
         container.into_any_element()
     }
@@ -96,18 +103,31 @@ impl EdgeTermApp {
         dock: DockSlot,
         a: PanelName,
         b: PanelName,
+        offset: f32,
         extent: f32,
         total_weight: f32,
         side: bool,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let hit = SPLITTER_PX;
         let mut bar = div()
-            .flex_shrink_0()
-            .bg(rgb(theme.border))
-            .hover(move |style| style.bg(rgb(theme.accent)))
-            .when(side, |d| d.h(px(SPLITTER_PX)).w_full().cursor_row_resize())
-            .when(!side, |d| d.w(px(SPLITTER_PX)).h_full().cursor_col_resize());
+            .absolute()
+            .hover(move |style| style.bg(gpui::rgba((theme.accent << 8) | 0x55)))
+            .when(side, |d| {
+                d.left(px(0.0))
+                    .top(px(offset - hit / 2.0))
+                    .w_full()
+                    .h(px(hit))
+                    .cursor_row_resize()
+            })
+            .when(!side, |d| {
+                d.top(px(0.0))
+                    .left(px(offset - hit / 2.0))
+                    .h_full()
+                    .w(px(hit))
+                    .cursor_col_resize()
+            });
         bar = bar.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -127,32 +147,53 @@ impl EdgeTermApp {
         bar.into_any_element()
     }
 
-    /// The splitter beside the left/right/bottom dock.
+    /// The invisible splitter hit area straddling the seam beside a dock.
+    /// `offset` is the dock width for side docks or its height for the bottom
+    /// dock, measured from the corresponding window edge.
     pub fn render_dock_splitter(
         &self,
         dock: DockSlot,
+        offset: f32,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let side = dock.is_side();
-        let mut bar = div()
-            .flex_shrink_0()
-            .bg(rgb(theme.border))
-            .hover(move |style| style.bg(rgb(theme.accent)))
-            .when(side, |d| d.w(px(SPLITTER_PX)).h_full().cursor_col_resize())
-            .when(!side, |d| d.h(px(SPLITTER_PX)).w_full().cursor_row_resize());
-        bar = bar.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.begin_panel_size_drag(
-                    dock,
-                    f32::from(event.position.x),
-                    f32::from(event.position.y),
-                    cx,
-                );
-            }),
-        );
+        let hit = SPLITTER_PX;
+        let mut bar = match dock {
+            DockSlot::Left => div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(px(offset - hit / 2.0))
+                .w(px(hit))
+                .cursor_col_resize(),
+            DockSlot::Right => div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .right(px(offset - hit / 2.0))
+                .w(px(hit))
+                .cursor_col_resize(),
+            DockSlot::Bottom => div()
+                .absolute()
+                .bottom(px(offset - hit / 2.0))
+                .w_full()
+                .h(px(hit))
+                .cursor_row_resize(),
+        };
+        bar = bar
+            .hover(move |style| style.bg(gpui::rgba((theme.accent << 8) | 0x55)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.begin_panel_size_drag(
+                        dock,
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        cx,
+                    );
+                }),
+            );
         bar.into_any_element()
     }
 

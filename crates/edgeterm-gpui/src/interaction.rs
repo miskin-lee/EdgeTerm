@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use crate::layout::{MIN_PANE_PX, SPLITTER_PX};
+use crate::layout::MIN_PANE_PX;
 use crate::panel_dock::{DockSlot, MIN_PANEL_PX, PanelName};
 use crate::settings::{BOTTOM_MIN, BOTTOM_MIN_SENDER, SENDER_COMPACT_H, SIDEBAR_MIN};
 use crate::state::{
@@ -331,10 +331,9 @@ impl EdgeTermApp {
             }
         }
         // Preview where a newly shown dock would appear.
-        let gap = |size: f32| if size > 0.0 { SPLITTER_PX } else { 0.0 };
-        let main_x = left_w + gap(left_w);
-        let main_w = (w - left_w - right_w - gap(left_w) - gap(right_w)).max(1.0);
-        let main_h = (h - bottom_h - gap(bottom_h)).max(1.0);
+        let main_x = left_w;
+        let main_w = (w - left_w - right_w).max(1.0);
+        let main_h = (h - bottom_h).max(1.0);
         let preview_w = 240.0f32.min(main_w * 0.3);
         let preview_h = 180.0f32.min(h * 0.35);
         let area = match dock {

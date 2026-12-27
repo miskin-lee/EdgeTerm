@@ -51,7 +51,6 @@ pub const TAB_STRIP_H: f32 = 29.0;
 pub const MIN_WORKSPACE_W: f32 = 240.0;
 pub const MIN_WORKSPACE_H: f32 = 160.0;
 
-use crate::layout::SPLITTER_PX;
 pub use crate::layout::{LayoutNode, SplitDir, SplitSide};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2880,13 +2879,13 @@ impl EdgeTermApp {
             + usize::from(!self.dock_panels(DockSlot::Right).is_empty());
         let count = count.max(1) as f32;
         let (w, _) = self.app_body_pixels();
-        ((w - MIN_WORKSPACE_W - SPLITTER_PX * count) / count).max(SIDEBAR_MIN)
+        ((w - MIN_WORKSPACE_W) / count).max(SIDEBAR_MIN)
     }
 
     /// Largest bottom dock height that keeps the minimum workspace height.
     pub fn bottom_drag_max(&self) -> f32 {
         let (_, h) = self.app_body_pixels();
-        (h - MIN_WORKSPACE_H - SPLITTER_PX).max(BOTTOM_MIN)
+        (h - MIN_WORKSPACE_H).max(BOTTOM_MIN)
     }
 
     pub fn bottom_dock_height(&self) -> f32 {
@@ -2911,22 +2910,22 @@ impl EdgeTermApp {
         (w.max(1.0), (h - MENU_H).max(1.0))
     }
 
-    /// Pixel size available to the workspace after side/bottom docks and
-    /// their splitters are removed.
+    /// Pixel size available to the workspace after side/bottom docks are
+    /// removed. Docks meet the workspace edge to edge with no splitter gap.
     pub fn workspace_pixels(&self) -> (f32, f32) {
         let (w, h) = self.app_body_pixels();
         let left = if !self.dock_panels(DockSlot::Left).is_empty() {
-            self.sidebar_width_px(DockSlot::Left) + SPLITTER_PX
+            self.sidebar_width_px(DockSlot::Left)
         } else {
             0.0
         };
         let right = if !self.dock_panels(DockSlot::Right).is_empty() {
-            self.sidebar_width_px(DockSlot::Right) + SPLITTER_PX
+            self.sidebar_width_px(DockSlot::Right)
         } else {
             0.0
         };
         let bottom = if !self.dock_panels(DockSlot::Bottom).is_empty() {
-            self.bottom_dock_height() + SPLITTER_PX
+            self.bottom_dock_height()
         } else {
             0.0
         };
@@ -2998,7 +2997,7 @@ impl EdgeTermApp {
                 let (ws_w, ws_h) = self.workspace_pixels();
                 let (pane_w, pane_h) = self
                     .layout
-                    .pane_pixels(ws_w, ws_h, SPLITTER_PX)
+                    .pane_pixels(ws_w, ws_h)
                     .into_iter()
                     .find(|(id, _, _)| id == pane_id)
                     .map(|(_, w, h)| (w, h))

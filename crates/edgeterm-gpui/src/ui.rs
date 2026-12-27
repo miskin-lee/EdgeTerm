@@ -1825,33 +1825,39 @@ impl EdgeTermApp {
         let bottom = self.dock_panels(DockSlot::Bottom);
 
         let mut main = div()
+            .relative()
             .flex()
             .flex_row()
             .flex_grow(1.0)
             .min_w(px(0.0))
             .min_h(px(0.0));
         if !left.is_empty() {
-            main = main
-                .child(self.render_dock_with_size(DockSlot::Left, &left, theme, cx))
-                .child(self.render_dock_splitter(DockSlot::Left, theme, cx));
+            main = main.child(self.render_dock_with_size(DockSlot::Left, &left, theme, cx));
         }
         main = main.child(self.render_workspace_frame(theme, window, cx));
         if !right.is_empty() {
-            main = main
-                .child(self.render_dock_splitter(DockSlot::Right, theme, cx))
-                .child(self.render_dock_with_size(DockSlot::Right, &right, theme, cx));
+            main = main.child(self.render_dock_with_size(DockSlot::Right, &right, theme, cx));
+        }
+        if !left.is_empty() {
+            let width = self.dock_side_width(DockSlot::Left);
+            main = main.child(self.render_dock_splitter(DockSlot::Left, width, theme, cx));
+        }
+        if !right.is_empty() {
+            let width = self.dock_side_width(DockSlot::Right);
+            main = main.child(self.render_dock_splitter(DockSlot::Right, width, theme, cx));
         }
 
         let mut body = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_grow(1.0)
             .min_h(px(0.0))
             .child(main);
         if !bottom.is_empty() {
-            body = body
-                .child(self.render_dock_splitter(DockSlot::Bottom, theme, cx))
-                .child(self.render_dock_with_size(DockSlot::Bottom, &bottom, theme, cx));
+            body = body.child(self.render_dock_with_size(DockSlot::Bottom, &bottom, theme, cx));
+            let height = self.bottom_dock_height();
+            body = body.child(self.render_dock_splitter(DockSlot::Bottom, height, theme, cx));
         }
         body
     }

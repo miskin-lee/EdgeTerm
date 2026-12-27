@@ -198,6 +198,7 @@ impl EdgeTermApp {
                     children.len() as f32
                 };
                 let mut container = div()
+                    .relative()
                     .flex()
                     .flex_row()
                     .flex_grow(1.0)
@@ -205,9 +206,10 @@ impl EdgeTermApp {
                     .min_h(px(0.0))
                     .when(*direction == Column, |d| d.flex_col());
                 let count = children.len();
-                let gaps = SPLITTER_PX * count.saturating_sub(1) as f32;
-                let usable_w = (extent_w - gaps).max(1.0);
-                let usable_h = (extent_h - gaps).max(1.0);
+                let usable_w = extent_w.max(1.0);
+                let usable_h = extent_h.max(1.0);
+                let mut splitters = Vec::new();
+                let mut offset = 0.0;
                 for (index, child) in children.iter().enumerate() {
                     let weight = sizes.get(index).copied().unwrap_or(1.0) / total;
                     let (child_w, child_h) = if *direction == Row {
@@ -231,15 +233,23 @@ impl EdgeTermApp {
                         let start_sizes = sizes.clone();
                         let dir = *direction;
                         let extent = if dir == Row { usable_w } else { usable_h };
+                        let hit = SPLITTER_PX;
                         let splitter = div()
-                            .flex_shrink_0()
-                            .bg(rgb(theme.border))
-                            .hover(move |style| style.bg(rgb(theme.accent)))
+                            .absolute()
+                            .hover(move |style| style.bg(gpui::rgba((theme.accent << 8) | 0x55)))
                             .when(dir == Row, |d| {
-                                d.w(px(SPLITTER_PX)).h_full().cursor_col_resize()
+                                d.top(px(0.0))
+                                    .h_full()
+                                    .left(px(offset - hit / 2.0))
+                                    .w(px(hit))
+                                    .cursor_col_resize()
                             })
                             .when(dir == Column, |d| {
-                                d.h(px(SPLITTER_PX)).w_full().cursor_row_resize()
+                                d.left(px(0.0))
+                                    .w_full()
+                                    .top(px(offset - hit / 2.0))
+                                    .h(px(hit))
+                                    .cursor_row_resize()
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -257,16 +267,7 @@ impl EdgeTermApp {
                                     );
                                 }),
                             );
-                        wrapper = wrapper.child(self.render_layout_node(
-                            child,
-                            &child_path,
-                            child_w,
-                            child_h,
-                            theme,
-                            cx,
-                        ));
-                        container = container.child(wrapper).child(splitter);
-                        continue;
+                        splitters.push(splitter);
                     }
                     wrapper = wrapper.child(self.render_layout_node(
                         child,
@@ -277,6 +278,10 @@ impl EdgeTermApp {
                         cx,
                     ));
                     container = container.child(wrapper);
+                    offset += if *direction == Row { child_w } else { child_h };
+                }
+                for splitter in splitters {
+                    container = container.child(splitter);
                 }
                 container.into_any_element()
             }

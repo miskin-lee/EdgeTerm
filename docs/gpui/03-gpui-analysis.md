@@ -122,9 +122,9 @@ main.rs
 
 ### 2.8 布局尺寸与终端网格（测量驱动）
 
-- `sidebar_width_px(dock)`（`state.rs:2873`）与 `sidebar_max_width`（2884）：左右侧栏分别读取 `settings.sidebar_width` 与 `settings.right_sidebar_width`，并夹取到窗口可容纳的上限，保证两侧栏合计后仍保留最小工作区宽度 `MIN_WORKSPACE_W`；`bottom_drag_max`（2893）与 `bottom_dock_height`（2898）同样按最小工作区高度 `MIN_WORKSPACE_H` 夹取底栏。
-- `workspace_pixels`（`state.rs:2922`）：从窗口尺寸扣除左右侧栏、底栏及各自 `SPLITTER_PX` 分隔条（不再硬编码 5.0，也不再左右共用同一宽度）。
-- `terminal_grid`（`state.rs:2993`）：优先使用 `terminal_bounds` 中记录的实际绘制网格尺寸（已含标签条、边框、分隔条与夹取后的停靠宽度）；首次绘制前回退到 `LayoutNode::pane_pixels`（扣除每层分隔条）+ `TAB_STRIP_H`/边框估算。gutter 仅在普通屏显示时扣除，避免备用屏少算列数。
+- `sidebar_width_px(dock)`（`state.rs:2866`）与 `sidebar_max_width`（2877）：左右侧栏分别读取 `settings.sidebar_width` 与 `settings.right_sidebar_width`，并夹取到窗口可容纳的上限，保证两侧栏合计后仍保留最小工作区宽度 `MIN_WORKSPACE_W`；`bottom_drag_max`（2886）与 `bottom_dock_height`（2891）同样按最小工作区高度 `MIN_WORKSPACE_H` 夹取底栏。
+- `workspace_pixels`（`state.rs:2915`）：从窗口尺寸扣除左右侧栏与底栏；各板块紧贴排列不预留分隔条间隙（分隔条改为覆盖在接缝上的透明命中区，不占用布局空间）。
+- `terminal_grid`（`state.rs:2984`）：优先使用 `terminal_bounds` 中记录的实际绘制网格尺寸（已含标签条、边框与夹取后的停靠宽度）；首次绘制前回退到 `LayoutNode::pane_pixels`（窗格无间隙均分）+ `TAB_STRIP_H`/边框估算。gutter 仅在普通屏显示时扣除，避免备用屏少算列数。
 - `apply_terminal_sizes`（`state.rs:3043`）与 `refresh_terminal_sizes`（`state.rs:3078`）：批量计算并应用每个窗格的 cols/rows（tmux 可见时走 `tmux.resize_window`，否则 `service.resize_session`），同时在 64ms 后安排一次测量刷新（`schedule_measured_terminal_refresh`，3084），使首帧/窗口缩放后的真实绘制尺寸能回写 PTY（有变化才 notify，避免循环）。
 
 ### 2.9 core 事件应用与终端输出分流（`state.rs:3114`）
@@ -150,7 +150,7 @@ main.rs
 ### 3.2 `interaction.rs`（指针交互状态机）
 
 - 面板/分隔条拖拽：`begin_panel_drag`(17)、`begin_panel_size_drag`(28)、`begin_pane_split_drag`(48)、`begin_panel_slot_drag`(70)、`drag_mouse_move`(99)、`drag_mouse_up`(240)、`cancel_drag`(266)；`panel_drop_target`(274)/`target_in_dock`(353) 计算停靠目标与插入线。
-- 夹取规则：窗格最小尺寸使用 `layout::MIN_PANE_PX`（120px），停靠槽内面板最小 `panel_dock::MIN_PANEL_PX`（72px），面板分隔条宽 `layout::SPLITTER_PX`（5px）；面板尺寸拖拽使用 `sidebar_width_px`/`sidebar_max_width`/`bottom_drag_max`，与渲染保持同一组夹取，左侧写 `sidebar_width`、右侧写 `right_sidebar_width`；落点预览使用与渲染一致的 `SPLITTER_PX`。
+- 夹取规则：窗格最小尺寸使用 `layout::MIN_PANE_PX`（120px），停靠槽内面板最小 `panel_dock::MIN_PANEL_PX`（72px），分隔条命中区厚度为 `layout::SPLITTER_PX`（5px，透明覆盖在板块接缝上，不占布局空间）；面板尺寸拖拽使用 `sidebar_width_px`/`sidebar_max_width`/`bottom_drag_max`，与渲染保持同一组夹取，左侧写 `sidebar_width`、右侧写 `right_sidebar_width`；落点预览与渲染一致，板块之间无间隙。
 - 标签条滚动与标签拖拽：`tab_strip_widths`(430)、`reveal_tab`(574)、`begin_tab_drag`(677)、`tab_drag_mouse_move`(705)、`tab_drag_mouse_up`(747)、`cancel_tab_drag`(767)、`tab_drop_target_at`(795，决定插入标签条或四向分屏/合并)。
 - 面板标题右键菜单 `panel_header_context_menu`(881)；Sender 紧凑切换 `toggle_sender_compact`(925)/`sender_can_compact`(936)。
 
@@ -186,12 +186,12 @@ main.rs
 
 ### 4.2 停靠面板 `ui_dock.rs`
 
-`SPLITTER_PX` 统一从 `layout.rs` 导入（不再本地重复定义）；`render_panel`(12)、`render_dock_area`(27)、`render_dock_inner_splitter`(94)、`render_dock_splitter`(131)；`dock_side_width(dock)`(160) 委托 `sidebar_width_px(dock)`；`render_panel_drop_overlay`(164，面板拖动时的落点区域与 3px 插入线)。旧死函数 `dragging_panel`/`dragging_pane_split`/`app_body_height`/`clamped_sidebar`/`clamped_bottom` 已删除，宽度/高度夹取集中在 `state.rs` 的 `sidebar_width_px`/`bottom_dock_height`。
+`SPLITTER_PX` 统一从 `layout.rs` 导入（不再本地重复定义）；`render_panel`(12)、`render_dock_area`(27)、`render_dock_inner_splitter`(101)、`render_dock_splitter`(153)；停靠面板之间与停靠栏边缘均无布局间隙，分隔条是绝对定位、居中于接缝的透明命中区（悬停高亮），`dock_side_width(dock)`(200) 委托 `sidebar_width_px(dock)`；`render_panel_drop_overlay`(204，面板拖动时的落点区域与 3px 插入线)。旧死函数 `dragging_panel`/`dragging_pane_split`/`app_body_height`/`clamped_sidebar`/`clamped_bottom` 已删除，宽度/高度夹取集中在 `state.rs` 的 `sidebar_width_px`/`bottom_dock_height`。
 
 ### 4.3 工作区与终端 `ui_terminal.rs`
 
 - `render_workspace`(155)：渲染 `layout` 树与空状态。
-- `render_layout_node`(178)：递归分割；按方向计算扣除分隔条后的 `usable_w`/`usable_h`（`SPLITTER_PX`），子节点在分割轴上取 `usable*weight`、非分割轴保持父级完整尺寸；分隔条宽高使用 `SPLITTER_PX`；传给分隔条拖拽的 `extent` 也是扣除分隔条后的可用长度，与 `interaction.rs` 的比例计算一致。
+- `render_layout_node`(178)：递归分割；窗格紧贴排列不预留间隙，子节点在分割轴上取 `extent*weight`、非分割轴保持父级完整尺寸；分隔条为绝对定位、居中于窗格接缝的透明命中区（厚度 `SPLITTER_PX`，悬停高亮），传给分隔条拖拽的 `extent` 为完整可用长度，与 `interaction.rs` 的比例计算一致。
 - `render_tab_strip`(286)：每个窗格的标签条（标签标题、活动状态、运行/完成动画点、关闭按钮、右键/中键、滚动、拖拽插入标记），测量结果写回 `tab_bounds`/`tab_actions_bounds` 等供鼠标命中；标签菜单 `tab_list_menu`(688)、右键 `tab_context_menu`(829)、拖拽幽灵 `render_tab_drag_ghost`(1610)、标签粒子动画 `TabParticle`(43)/`render_tab_particles`(747)、空窗格 `render_empty_pane`(1642)。
 - `render_pane`(918)：文件会话走 `render_file_workspace`，普通会话走 `render_terminal`，tmux 可见走 `render_tmux_workspace`；所有窗格常驻 `border_1()`（宽 1px），仅边框颜色随活动状态切换（`accent_soft`/`border`），切换焦点不会改变内容盒尺寸。
 - tmux 工作区渲染 `render_tmux_workspace`(1025)：工具栏左侧为窗口列表（可伸缩、裁剪溢出，窗口标签 `flex_shrink_0`），右侧操作按钮固定不收缩；断开时的错误只在左侧提示一次（已合并原先重复显示的尾部错误），连接状态下的错误以截断文本显示在尾部。按 `TmuxLayout` 摆放每个 pane 终端、分隔条（`tmux_dividers`，2391）；鼠标/拖拽交互：`tmux_pane_mouse_down`(1371)、`tmux_cell_at`(1348)、`begin_tmux_resize`(1443) 等（死方法 `tmux_close_pane` 已删除）。
@@ -356,7 +356,7 @@ main.rs
 ### 10.5 主题、布局与停靠
 
 - `theme.rs`：`ThemeMode`（8：Dark/Light/SerialxDark/SerialxLight，kebab-case 序列化、`ALL`、`label`、`is_light`；死方法 `as_key` 已删）；`Theme`（39）含应用/面板/终端/高亮/ANSI 0-15 等颜色字段（死字段 `bg_terminal`/`panel_sender`/`panel_filer` 已删）；`Theme::mode`（73）与四套具体调色板（`dark` 等）。
-- `layout.rs`：`SPLITTER_PX = 5.0`（11）、`MIN_PANE_PX = 120.0`（13）；`SplitDir { Row, Column }`(16)、`SplitSide`(23，方向与前后)、`LayoutNode::{Leaf, Split{direction, children, sizes}}`(44，比例为相对父级的分数)；`pane_pixels(workspace_w, workspace_h, splitter)`(57) 递归返回每个窗格像素尺寸并扣除每层分隔条；`split_pane`(129)/`remove_pane`(214)/`set_split_sizes`(248)/`normalize_split`(281)。旧的分数矩形 API（`Rect`/`SplitterRect`/`LayoutRects`/`rects`/`adjacent_pane`/`resize_split`/`walk_rects`）已删除，测试改为验证 `pane_pixels`。
+- `layout.rs`：`SPLITTER_PX = 5.0`（13，接缝透明命中区厚度）、`MIN_PANE_PX = 120.0`（15）；`SplitDir { Row, Column }`(18)、`SplitSide`(25，方向与前后)、`LayoutNode::{Leaf, Split{direction, children, sizes}}`(46，比例为相对父级的分数)；`pane_pixels(workspace_w, workspace_h)`(59) 递归返回每个窗格像素尺寸，窗格紧贴无间隙均分；`split_pane`(113)/`remove_pane`(198)/`set_split_sizes`(232)/`normalize_split`(265)。旧的分数矩形 API（`Rect`/`SplitterRect`/`LayoutRects`/`rects`/`adjacent_pane`/`resize_split`/`walk_rects`）已删除，测试改为验证 `pane_pixels`。
 - `panel_dock.rs`：`MIN_PANEL_PX = 72.0`（15）；`PanelName::{Sessions, Filer, Sender}`（19）、`DockSlot::{Left, Right, Bottom}`（64）、`PanelDocks`（87，默认布局与 `normalize()`、自定义 `Serialize` 保持稳定字段格式；死方法 `is_default` 已删）。
 - `panel_dock.rs` 与 `interaction.rs`、`ui_dock.rs` 共同实现：拖动面板标题换槽/排序、同一槽多面板权重调整、面板宽度/底栏高度夹取（与窗口尺寸联动）、左右侧栏独立宽度、落点插入线与预览。
 
@@ -394,7 +394,7 @@ main.rs
 1. **单一状态中枢 + 方法式动作**：没有 Redux/Zustand 式 reducer；`EdgeTermApp` 的字段就是全部状态，动作是 `impl EdgeTermApp` 方法，渲染是 `impl Render` 与各 `ui_*.rs` 的组合。新增功能通常需要同时改 `state.rs`（状态/字段）、`actions.rs` 或领域模块（逻辑）、`ui_*.rs`（绘制）以及 `locales/zh-CN.json`（文案）。
 2. **UI 线程不做阻塞工作**：core 调用要么是纯内存/非阻塞，要么通过 `runtime().spawn_blocking`/异步任务完成后再回到 GPUI（例：`files.rs:243` 的 `run_local_side_op`、`download_items_now`、`prepare_remote_drag`）。本地设置与 store 写盘也有独立线程（`settings.rs:22`、core `store.rs`）。
 3. **重绘有节流**：core 侧输出 8ms/64KiB 聚合、事件泵 256 条合批、光标闪烁与活动动画只在需要时 notify（`has_cursor_to_blink`/`has_tab_animation`），查找高亮限制数量但导航按需重扫。
-4. **测量驱动的布局与窗口记忆**：窗格像素尺寸用 `LayoutNode::pane_pixels` 扣除分隔条；终端 cols/rows 优先用 `terminal_bounds` 的实测绘制尺寸并在 64ms 后回写一次；左右侧栏各自持久化宽度并按窗口/最小工作区夹取，底栏高度同样夹取；活动窗格只改变边框颜色、不改变内容盒；分隔条统一 `SPLITTER_PX`，最小窗格 `MIN_PANE_PX`、最小停靠面板 `MIN_PANEL_PX`。窗口恢复尺寸与最大化状态经 `observe_window_bounds` 监听、400ms 防抖写入 `appearance.json`，启动时恢复并在退出前立即落盘；菜单子菜单与查找浮层均按窗口尺寸夹取/翻转，避免溢出或遮挡。
+4. **测量驱动的布局与窗口记忆**：窗格像素尺寸用 `LayoutNode::pane_pixels` 无间隙均分（板块紧贴、分隔条为覆盖接缝的透明命中区）；终端 cols/rows 优先用 `terminal_bounds` 的实测绘制尺寸并在 64ms 后回写一次；左右侧栏各自持久化宽度并按窗口/最小工作区夹取，底栏高度同样夹取；活动窗格只改变边框颜色、不改变内容盒；分隔条命中区厚度统一 `SPLITTER_PX`，最小窗格 `MIN_PANE_PX`、最小停靠面板 `MIN_PANEL_PX`。窗口恢复尺寸与最大化状态经 `observe_window_bounds` 监听、400ms 防抖写入 `appearance.json`，启动时恢复并在退出前立即落盘；菜单子菜单与查找浮层均按窗口尺寸夹取/翻转，避免溢出或遮挡。
 5. **终端模型是自研 + vt100**：`vt100::Parser` 负责 ANSI 解析与屏幕/回滚，除 `vt100` 之外的选区、软换行拼接、逻辑行/历史、gutter 时间、OSC 3008/OSC 52、鼠标上报、查找、光标形状都在 `terminal.rs`/`ui_terminal.rs` 实现。
 6. **tmux 用 `tmux -CC` 控制模式**：每个 tmux 窗格有自己的 `TerminalView`、选区与流解析器；恢复流程依赖 `MODE_FORMAT` 的 20 项 `display-message` 值与 `apply_restore`，模式覆盖不完整时会出现显示差异，修改需同步更新 `TmuxRestoreModes` 与测试。
 7. **文件安全边界在 core，UI 负责交互**：`BrowserState`/`TransferUi` 只保存展示与进度；真正的路径授权校验（`LocalScope`、`TransferAccess`、`checked_absolute`）在 `AppService` 与 core 内执行。UI 侧拖入/拖出依赖 `drop_local_paths`、`RemoteDragStaging` 与 core 的 `drag_staging_path`。
