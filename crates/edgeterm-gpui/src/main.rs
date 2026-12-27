@@ -1,6 +1,3 @@
-// The GPUI port keeps helper APIs aligned with the reference implementation; some are not wired into the current UI yet.
-#![allow(dead_code)]
-
 mod actions;
 mod ai_tools;
 mod crash_report;

@@ -651,20 +651,12 @@ impl ShortcutTable {
         Self { bindings: b }
     }
 
-    pub fn get(&self, id: &str) -> Option<&Option<KeyChord>> {
-        self.bindings.get(id)
-    }
-
     pub fn chord(&self, id: &str) -> Option<&KeyChord> {
         self.bindings.get(id).and_then(|c| c.as_ref())
     }
 
     pub fn label(&self, id: &str) -> String {
         self.chord(id).map(|c| c.label()).unwrap_or_default()
-    }
-
-    pub fn reset(&mut self) {
-        *self = ShortcutTable::defaults();
     }
 
     /// Resolve an incoming key press to an app shortcut, or `None` when the
@@ -734,7 +726,7 @@ mod tests {
 
         let round: ShortcutTable = serde_json::from_value(json).unwrap();
         assert_eq!(round.chord("clear").unwrap().code, "F5");
-        assert!(round.get("find").unwrap().is_none());
+        assert!(round.chord("find").is_none());
         // Untouched commands follow defaults.
         assert_eq!(
             round.chord("newSession"),
@@ -753,7 +745,7 @@ mod tests {
         assert_eq!(table.chord("newSession").unwrap().code, "KeyN");
         // Malformed `find` falls back to its default.
         assert_eq!(table.chord("find"), ShortcutTable::defaults().chord("find"));
-        assert!(table.get("bogus").is_none());
+        assert!(table.chord("bogus").is_none());
     }
 
     #[test]

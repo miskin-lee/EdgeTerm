@@ -148,7 +148,6 @@ struct Collector<'a> {
 }
 
 enum RawEvent {
-    Data(Vec<u8>),
     Start,
     Line(Vec<u8>),
     End,
@@ -233,7 +232,6 @@ impl TmuxSession {
         let events = collector.events;
         for event in events {
             match event {
-                RawEvent::Data(bytes) => collector.base_chunks.push(bytes),
                 RawEvent::Start => self.start(),
                 RawEvent::Line(bytes) => {
                     if let Some(client) = &self.client {
@@ -735,15 +733,6 @@ impl TmuxSession {
         ));
     }
 
-    pub fn close_pane(&self) {
-        let Some(pane) = self.active_pane.as_deref() else {
-            return;
-        };
-        if tmux_id(pane, '%').is_ok() {
-            self.command(&format!("kill-pane -t {pane}"));
-        }
-    }
-
     /// Kills a specific pane, used after the close confirmation.
     pub fn close_pane_of(&self, pane: &str) {
         if tmux_id(pane, '%').is_ok() {
@@ -793,12 +782,6 @@ impl TmuxSession {
         });
     }
 
-    pub fn direction_label(direction: TmuxDirection) -> &'static str {
-        match direction {
-            TmuxDirection::Row => "row",
-            TmuxDirection::Column => "column",
-        }
-    }
 }
 
 /// Replays the captured screens and modes into a fresh pane view before live

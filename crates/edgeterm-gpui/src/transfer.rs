@@ -33,7 +33,6 @@ pub enum TransferEvent {
     ZmodemOffer {
         session_id: String,
         name: String,
-        size: Option<u64>,
         respond: async_channel::Sender<Option<String>>,
     },
     /// A ZMODEM sender session started and needs files to offer.
@@ -44,7 +43,7 @@ pub enum TransferEvent {
     /// Close a transfer file dialog opened for this session.
     CloseTransferDialog { session_id: String },
     /// The session's transfer activity changed (notices may not change).
-    SessionChanged { session_id: String },
+    SessionChanged,
 }
 
 pub fn format_progress(transferred: u64, total: Option<u64>) -> String {

@@ -3,12 +3,10 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, canvas, div, px, rgb};
 
+use crate::layout::SPLITTER_PX;
 use crate::panel_dock::{DockSlot, PanelName};
-use crate::settings::{BOTTOM_MAX, SIDEBAR_MAX, SIDEBAR_MIN};
-use crate::state::{DockDrag, EdgeTermApp, MENU_H};
+use crate::state::{DockDrag, EdgeTermApp};
 use crate::theme::Theme;
-
-const SPLITTER_PX: f32 = 5.0;
 
 impl EdgeTermApp {
     pub fn render_panel(
@@ -55,8 +53,6 @@ impl EdgeTermApp {
             if index > 0 {
                 let previous = panels[index - 1];
                 let extent = if side { side_extent } else { bottom_extent };
-                let start_x = self.window_size.0;
-                let _ = start_x;
                 container = container.child(self.render_dock_inner_splitter(
                     dock, previous, panel, extent, total, side, theme, cx,
                 ));
@@ -161,8 +157,8 @@ impl EdgeTermApp {
         bar.into_any_element()
     }
 
-    pub fn dock_side_width(&self) -> f32 {
-        self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+    pub fn dock_side_width(&self, dock: DockSlot) -> f32 {
+        self.sidebar_width_px(dock)
     }
 
     pub fn render_panel_drop_overlay(&self, lang: &str, theme: Theme) -> Option<gpui::Div> {
@@ -212,27 +208,5 @@ impl EdgeTermApp {
             );
         }
         Some(overlay)
-    }
-
-    /// True while a panel is being dragged (used to dim the body).
-    pub fn dragging_panel(&self) -> bool {
-        matches!(&self.drag, Some(DockDrag::PanelMove { active: true, .. }))
-    }
-
-    /// Whether a splitter drag is active on the workspace.
-    pub fn dragging_pane_split(&self) -> bool {
-        matches!(&self.drag, Some(DockDrag::PaneSplit { .. }))
-    }
-
-    pub fn app_body_height(&self) -> f32 {
-        (self.window_size.1 - MENU_H).max(1.0)
-    }
-
-    pub fn clamped_sidebar(&self) -> f32 {
-        self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
-    }
-
-    pub fn clamped_bottom(&self) -> f32 {
-        self.settings.bottom_height.clamp(80.0, BOTTOM_MAX)
     }
 }

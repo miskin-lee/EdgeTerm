@@ -400,11 +400,6 @@ pub fn init(override_dir: Option<&Path>) {
     }
 }
 
-/// Reloads locales from the configured directory.
-pub fn reload(override_dir: Option<&Path>) {
-    init(override_dir);
-}
-
 /// Built-in and configured languages in menu order.
 pub fn available_languages() -> Vec<LanguageInfo> {
     with_registry(|registry| registry.locales.iter().map(|locale| locale.info).collect())

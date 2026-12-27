@@ -11,8 +11,8 @@ use gpui::{Context, KeyDownEvent};
 use edgeterm_core::model::{CommandScope, LineEnding, SavedCommand};
 
 use crate::state::{
-    ConnState, Dialog, EdgeTermApp, FocusKind, InputAction, InputField, SENDER_COLOR_NAMES,
-    ScheduleState, SenderUi, line_ending_label, line_ending_suffix,
+    ConnState, EdgeTermApp, FocusKind, InputAction, InputField, SENDER_COLOR_NAMES,
+    ScheduleState, line_ending_label, line_ending_suffix,
 };
 use crate::terminal_prompt::is_input_prompt;
 
@@ -106,25 +106,6 @@ impl EdgeTermApp {
                 .into_iter()
                 .collect()
         }
-    }
-
-    fn sender_prompt_signature(&mut self, session_id: &str) -> Option<PromptSignature> {
-        let session = self.sessions.get_mut(session_id)?;
-        if session.ai_session || session.is_transfer_active() {
-            return None;
-        }
-        let term = session.term.as_mut()?;
-        let line = term.cursor_line_text()?;
-        if line.trim().is_empty() {
-            return None;
-        }
-        let (scrollback_len, _) = term.buffer_metrics();
-        let (row, _) = term.screen().cursor_position();
-        Some(PromptSignature {
-            abs_row: scrollback_len + row as usize,
-            recognized: is_input_prompt(&line),
-            prompt: line,
-        })
     }
 
     fn sender_prompt_returned(&mut self, session_id: &str, sig: &PromptSignature) -> bool {
@@ -442,19 +423,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn cycle_sender_color(&mut self, cx: &mut Context<Self>) {
-        let current = self.sender.color.clone();
-        let mut options: Vec<Option<String>> = vec![None];
-        options.extend(
-            SENDER_COLOR_NAMES
-                .iter()
-                .map(|name| Some((*name).to_string())),
-        );
-        let idx = options.iter().position(|o| *o == current).unwrap_or(0);
-        self.sender.color = options[(idx + 1) % options.len()].clone();
-        cx.notify();
-    }
-
     // --- scope and library --------------------------------------------------
 
     fn scope_chain(&self) -> Vec<CommandScope> {
@@ -609,23 +577,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn sender_scope_cycle(&mut self, cx: &mut Context<Self>) {
-        let options: Vec<CommandScope> = self
-            .sender_scope_choices()
-            .into_iter()
-            .map(|(scope, _)| scope)
-            .collect();
-        if options.is_empty() {
-            return;
-        }
-        let idx = options
-            .iter()
-            .position(|scope| *scope == self.sender.scope)
-            .unwrap_or(0);
-        self.sender.scope = options[(idx + 1) % options.len()].clone();
-        cx.notify();
-    }
-
     pub fn open_sender_save_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         use crate::state::{ContextAction, ContextItem, ContextMark, ContextMenu};
         let current = self.sender.scope.clone();
@@ -745,16 +696,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn close_sender_more(&mut self, cx: &mut Context<Self>) {
-        self.sender.more_open = false;
-        self.sender.search.clear();
-        self.sender.page = 0;
-        if self.focus_kind == FocusKind::SenderSearch {
-            self.focus_kind = FocusKind::Terminal;
-        }
-        cx.notify();
-    }
-
     pub fn edit_saved_command(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(command) = self
             .sender_commands
@@ -770,7 +711,6 @@ impl EdgeTermApp {
             ending: self.sender.ending,
             color: self.sender.color.clone(),
             scope: self.sender.scope.clone(),
-            editing_id: self.sender.editing_id.clone(),
         });
         self.sender.editing_id = Some(command.id.clone());
         self.sender.name = crate::state::EditableText::new(command.name);
@@ -882,29 +822,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    /// The scope a remembered level refers to for the current session, falling
-    /// back towards global when that level does not exist.
-    pub fn scope_for_level(&self, level: &str) -> CommandScope {
-        let Some(session) = self.active_session() else {
-            return CommandScope::Global;
-        };
-        match level {
-            "profile" => CommandScope::Profile {
-                id: session.profile.id.clone(),
-            },
-            "group" => session
-                .profile
-                .group_id
-                .clone()
-                .map(|id| CommandScope::Group { id })
-                .unwrap_or(CommandScope::Global),
-            "kind" => CommandScope::Kind {
-                kind: session.profile.kind,
-            },
-            _ => CommandScope::Global,
-        }
-    }
-
     // --- repeats ------------------------------------------------------------
 
     pub fn open_sender_repeat_dialog(&mut self, cx: &mut Context<Self>) {
@@ -988,8 +905,6 @@ impl EdgeTermApp {
             every,
             times,
             sent: 0,
-            target_all: all,
-            session_id: session_id.clone(),
         });
         self.sender.error = None;
         cx.spawn(async move |this, cx| {
@@ -1234,10 +1149,6 @@ impl EdgeTermApp {
         true
     }
 
-    pub fn sender_ending_label(&self) -> &'static str {
-        line_ending_label(self.sender.ending)
-    }
-
     pub fn sender_target_label(&self) -> String {
         if self.sender.target_all {
             format!(
@@ -1253,17 +1164,6 @@ impl EdgeTermApp {
                 .map(|s| s.title())
                 .unwrap_or_else(|| self.tr("Current session").to_string())
         }
-    }
-
-    pub fn sender_dialog_error(&self) -> Option<String> {
-        self.sender.error.clone()
-    }
-
-    pub fn open_sender_command_editor(&mut self, cx: &mut Context<Self>) {
-        self.sender.editing_id = None;
-        self.sender.name.clear();
-        self.focus_kind = FocusKind::SenderName;
-        cx.notify();
     }
 
     pub fn sender_clear(&mut self, cx: &mut Context<Self>) {
@@ -1389,29 +1289,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn sender_error_text(&self) -> Option<String> {
-        self.sender.error.clone()
-    }
-
-    pub fn sender_open_repeat(&mut self, cx: &mut Context<Self>) {
-        self.open_sender_repeat_dialog(cx);
-    }
-
-    pub fn sender_is_repeating(&self) -> bool {
-        self.sender.schedule.is_some()
-    }
-
-    pub fn sender_scope_label(&self) -> String {
-        self.sender_scope_label_for(&self.sender.scope)
-    }
-
-    pub fn sender_ui_mut(&mut self) -> &mut SenderUi {
-        &mut self.sender
-    }
-
-    pub fn sender_dialog_is_open(&self) -> bool {
-        matches!(self.dialog, Some(Dialog::Input(_)))
-    }
 }
 
 #[cfg(test)]

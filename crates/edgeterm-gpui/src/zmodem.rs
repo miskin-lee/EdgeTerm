@@ -213,9 +213,7 @@ impl ZmodemController {
                 inner_arc.lock().active = None;
             }
             controller.close_dialog();
-            let _ = controller.events.try_send(TransferEvent::SessionChanged {
-                session_id: controller.session_id.clone(),
-            });
+            let _ = controller.events.try_send(TransferEvent::SessionChanged);
         });
     }
 
@@ -659,7 +657,7 @@ impl ZmodemController {
                             );
                         }
                     }
-                    match self.ask_offer(&safe, size, &rx, &mut pending_in).await {
+                    match self.ask_offer(&safe, &rx, &mut pending_in).await {
                         AskResult::Value(Some(path)) => {
                             if let Err(error) = self.service.zmodem_create_file(&path).await {
                                 self.report_error(&error, TransferNoticeKind::Error);
@@ -880,7 +878,6 @@ impl ZmodemController {
     async fn ask_offer(
         &self,
         name: &str,
-        size: Option<u64>,
         rx: &async_channel::Receiver<ZmodemInput>,
         pending_in: &mut Vec<u8>,
     ) -> AskResult<Option<String>> {
@@ -888,7 +885,6 @@ impl ZmodemController {
         let _ = self.events.try_send(TransferEvent::ZmodemOffer {
             session_id: self.session_id.clone(),
             name: name.to_string(),
-            size,
             respond,
         });
         loop {

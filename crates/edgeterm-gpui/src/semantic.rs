@@ -35,7 +35,6 @@ macro_rules! re {
     };
 }
 
-re!(PERMISSION_TOKEN, r"[bcdlps-][rwxStTs-]{9}[+@.]?");
 re!(PERMISSION_LINE, r"^[bcdlps-][rwxStTs-]{9}[+@.]?(?:\s|$)");
 re!(
     POWERSHELL_MODE,
@@ -358,29 +357,7 @@ pub fn semantic_line(text: &str, term_bg: u32, mode: ThemeMode) -> SemanticLine 
     line
 }
 
-/// End column of a shell prompt at the start of `text`, or None.
-pub fn shell_prompt_end(text: &str) -> Option<usize> {
-    if let Ok(Some(caps)) = WINDOWS_PROMPT.captures(text)
-        && let Some(m) = caps.get(0)
-    {
-        return Some(m.end());
-    }
-    if let Ok(Some(caps)) = USER_PROMPT.captures(text)
-        && let Some(m) = caps.get(0)
-    {
-        return Some(m.end());
-    }
-    if let Ok(Some(caps)) = BARE_PROMPT.captures(text)
-        && let Some(m) = caps.get(0)
-    {
-        let has_prefix = caps.get(1).is_some();
-        let sign = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-        if has_prefix || sign != "#" {
-            return Some(m.end());
-        }
-    }
-    None
-}
+pub use crate::terminal_prompt::shell_prompt_end;
 
 fn is_table_header(text: &str) -> bool {
     if HEADER_PUNCT.is_match(text).unwrap_or(false) {

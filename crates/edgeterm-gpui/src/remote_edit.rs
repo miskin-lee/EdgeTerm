@@ -17,7 +17,6 @@ pub enum RemoteEditStatus {
 
 #[derive(Debug, Clone)]
 pub struct RemoteEditEvent {
-    pub session_id: String,
     pub remote_path: String,
     pub name: String,
     pub status: RemoteEditStatus,
@@ -127,11 +126,6 @@ impl RemoteEdits {
         state.watches.retain(|watch| watch.session_id != session_id);
     }
 
-    pub fn stop_all(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.watches.clear();
-    }
-
     fn spawn_poller(&self) {
         let service = self.service.clone();
         let events = self.events.clone();
@@ -163,7 +157,6 @@ impl RemoteEdits {
                 }
                 for (session_id, remote, local, name) in uploads {
                     let _ = events.try_send(RemoteEditEvent {
-                        session_id: session_id.clone(),
                         remote_path: remote.clone(),
                         name: name.clone(),
                         status: RemoteEditStatus::Uploading,
@@ -179,7 +172,6 @@ impl RemoteEdits {
                         Err(error) => RemoteEditStatus::Error(error.to_string()),
                     };
                     let _ = events.try_send(RemoteEditEvent {
-                        session_id,
                         remote_path: remote,
                         name,
                         status,

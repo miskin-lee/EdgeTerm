@@ -322,7 +322,6 @@ impl EdgeTermApp {
             Dialog::Input(_) => self.render_input_dialog(theme, cx),
             Dialog::Message { title, body } => self.render_message_dialog(title, body, theme, cx),
             Dialog::About => self.render_about_dialog(theme, cx),
-            Dialog::Settings => self.render_settings_dialog(theme, cx),
             Dialog::Display => self.render_display_settings_dialog(theme, cx),
             Dialog::Update => self.render_update_dialog(theme, cx),
             Dialog::Shortcuts { .. } => self.render_shortcuts_dialog(theme, cx),

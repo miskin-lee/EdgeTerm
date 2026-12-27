@@ -68,15 +68,6 @@ fn compile(query: &str, options: FindOptions) -> Result<Regex, String> {
     Regex::new(&pattern).map_err(|error| error.to_string())
 }
 
-/// Syntax error in regex mode; returns `None` for non-regex or empty queries.
-#[allow(dead_code)]
-pub fn query_error(query: &str, options: FindOptions) -> Option<String> {
-    if query.is_empty() || !options.regex {
-        return None;
-    }
-    compile(query, options).err()
-}
-
 /// Returns non-empty matches in reading order, at most `SEARCH_HIGHLIGHT_LIMIT` (used for highlighting and counting).
 pub fn find_matches(
     text: &str,
@@ -212,17 +203,6 @@ mod tests {
             )
             .is_err()
         );
-        assert!(
-            query_error(
-                "(",
-                FindOptions {
-                    regex: true,
-                    ..Default::default()
-                }
-            )
-            .is_some()
-        );
-        assert!(query_error("(", FindOptions::default()).is_none());
     }
 
     #[test]

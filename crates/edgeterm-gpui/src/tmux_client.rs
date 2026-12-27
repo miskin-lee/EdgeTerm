@@ -373,7 +373,6 @@ mod tests {
         sent: Arc<Mutex<Vec<String>>>,
         outputs: Outputs,
         notifications: Arc<Mutex<Vec<String>>>,
-        failures: Arc<Mutex<Vec<String>>>,
     }
 
     fn fixture() -> Fixture {
@@ -399,7 +398,6 @@ mod tests {
             sent,
             outputs,
             notifications,
-            failures,
         }
     }
 

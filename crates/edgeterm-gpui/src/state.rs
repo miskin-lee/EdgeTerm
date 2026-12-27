@@ -22,7 +22,6 @@ use edgeterm_core::model::{
     Theme as CoreTheme,
 };
 use edgeterm_core::ssh_config::SshConfigPreview;
-use edgeterm_core::transfer_access::TransferKind;
 
 use crate::ai_tools::is_ai_session_command;
 use crate::find::FindOptions;
@@ -44,12 +43,15 @@ use crate::updater::UpdateState;
 
 pub type PaneId = String;
 
-pub const PANEL_W: f32 = 230.0;
-pub const FILER_W: f32 = 280.0;
-pub const SENDER_H: f32 = 180.0;
 pub const MENU_H: f32 = 30.0;
+/// Height of a pane's tab strip including its bottom border.
+pub const TAB_STRIP_H: f32 = 29.0;
+/// Smallest workspace area the dock clamping leaves untouched.
+pub const MIN_WORKSPACE_W: f32 = 240.0;
+pub const MIN_WORKSPACE_H: f32 = 160.0;
 
 pub use crate::layout::{LayoutNode, SplitDir, SplitSide};
+use crate::layout::SPLITTER_PX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {
@@ -57,17 +59,6 @@ pub enum ConnState {
     Connected,
     Closed,
     Error,
-}
-
-impl ConnState {
-    pub fn label(self) -> &'static str {
-        match self {
-            ConnState::Connecting => "connecting",
-            ConnState::Connected => "connected",
-            ConnState::Closed => "closed",
-            ConnState::Error => "error",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -268,7 +259,6 @@ impl SessionUi {
 }
 
 pub struct Pane {
-    pub id: PaneId,
     pub tabs: Vec<String>,
     pub active_tab: Option<String>,
 }
@@ -399,12 +389,6 @@ impl FormState {
         self.active = Some(key.to_string());
     }
 
-    pub fn focus_first(&mut self) {
-        if self.active.is_none() {
-            self.active = self.order.first().cloned();
-        }
-    }
-
     pub fn cycle(&mut self, backwards: bool) {
         if self.order.is_empty() {
             return;
@@ -433,10 +417,6 @@ impl FormState {
             .is_some_and(|key| self.values.contains_key(key))
     }
 
-    pub fn active_text(&self) -> Option<&EditableText> {
-        let key = self.active.as_ref()?;
-        self.values.get(key)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -469,19 +449,12 @@ pub enum InputAction {
     ExportSettingsPath,
     ImportSettingsPath,
     ImportSshConfigPath,
-    FilerPath(SideRef),
     FilerMkdir(SideRef),
     FilerNewFile(SideRef),
     FilerRename {
         side: SideRef,
         from: String,
-        is_dir: bool,
     },
-    FilerUpload {
-        remote: SideRef,
-        remote_dir: String,
-    },
-    DisplayBackgroundPath,
     SenderRepeat,
     XmodemSend {
         session_id: String,
@@ -725,7 +698,6 @@ pub enum Dialog {
         /// a folder picker rather than the opposite browser pane.
         dest_dir: Option<String>,
     },
-    Settings,
     Display,
     Update,
     Shortcuts {
@@ -770,7 +742,6 @@ pub enum MenuId {
 #[derive(Clone, Copy, Debug)]
 pub enum MenuAction {
     NewSession,
-    QuickLocal,
     ImportSshConfig,
     ExportSessions,
     ImportSessions,
@@ -778,7 +749,6 @@ pub enum MenuAction {
     ImportSettings,
     Settings,
     Shortcuts,
-    Quit,
     Copy,
     Paste,
     SelectAll,
@@ -842,7 +812,6 @@ pub enum ContextAction {
     DuplicateTab(String),
     SplitTab(String, SplitDir),
     ActivateTab(String),
-    SenderSend(String),
     SenderEdit(String),
     SenderDelete(String),
     SenderColor(String, Option<String>),
@@ -870,7 +839,6 @@ pub enum ContextAction {
     FileRefresh(SideRef),
     FileUp(SideRef),
     FileHome(SideRef),
-    FilePathPrompt(SideRef),
     FileUpload(SideRef),
     FileDownload(SideRef),
     FileToggleSort(SideRef),
@@ -881,12 +849,10 @@ pub enum ContextAction {
     FileOpenWithDialog(SideRef, FileItem),
     PanelDock(PanelName, DockSlot),
     PanelHide(PanelName),
-    SenderToggleCompact,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ContextMark {
-    Check,
     Radio,
 }
 
@@ -946,7 +912,6 @@ pub enum FocusKind {
     SenderSearch,
     Find,
     SessionFilter,
-    ShortcutRecord,
     FileList(SideRef),
     FilerPath(SideRef),
 }
@@ -1201,8 +1166,6 @@ pub struct ScheduleState {
     pub every: u64,
     pub times: u32,
     pub sent: u32,
-    pub target_all: bool,
-    pub session_id: Option<String>,
 }
 
 pub struct SenderUi {
@@ -1239,7 +1202,6 @@ pub struct SenderDraft {
     pub ending: LineEnding,
     pub color: Option<String>,
     pub scope: CommandScope,
-    pub editing_id: Option<String>,
 }
 
 impl Default for SenderUi {
@@ -1502,7 +1464,6 @@ impl EdgeTermApp {
         panes.insert(
             root_pane.clone(),
             Pane {
-                id: root_pane.clone(),
                 tabs: Vec::new(),
                 active_tab: None,
             },
@@ -1807,15 +1768,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn reset_active_dialog_scroll(&self) {
-        self.active_dialog_scroll()
-            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-    }
-
-    pub fn theme_mode(&self) -> ThemeMode {
-        self.settings.theme
-    }
-
     fn start_event_pump(&self, rx: Receiver<CoreEvent>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             const MAX_BATCH: usize = 256;
@@ -2017,7 +1969,6 @@ impl EdgeTermApp {
         self.panes.insert(
             id.clone(),
             Pane {
-                id: id.clone(),
                 tabs: Vec::new(),
                 active_tab: None,
             },
@@ -2566,12 +2517,6 @@ impl EdgeTermApp {
         self.open_profile_in_pane(profile, &new_pane, cx);
     }
 
-    pub fn duplicate_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_session_id() {
-            self.duplicate_tab(&id, cx);
-        }
-    }
-
     /// Duplicates the given tab inside its own pane.
     pub fn duplicate_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(session) = self.sessions.get(id) else {
@@ -2830,10 +2775,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn terminal_grid_for_pane(&self, pane_id: &str) -> (u16, u16) {
-        self.terminal_grid(pane_id)
-    }
-
     /// Panels shown in a dock, honoring visibility and the rule that FTP/SFTP
     /// sessions hide the Filer because they bring their own file workspace.
     pub fn dock_panels(&self, dock: DockSlot) -> Vec<PanelName> {
@@ -2861,8 +2802,35 @@ impl EdgeTermApp {
         bottom.len() == 1 && bottom[0] == PanelName::Sender && self.settings.show_sender_panel
     }
 
+    /// Effective width of a side dock: its own setting, clamped so both side
+    /// docks together always leave room for the minimum workspace.
+    pub fn sidebar_width_px(&self, dock: DockSlot) -> f32 {
+        let raw = match dock {
+            DockSlot::Right => self.settings.right_sidebar_width,
+            _ => self.settings.sidebar_width,
+        };
+        raw.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            .min(self.sidebar_max_width())
+    }
+
+    /// Largest width a side dock can take while still leaving the minimum
+    /// workspace width, shared between the visible side docks.
+    pub fn sidebar_max_width(&self) -> f32 {
+        let count = usize::from(!self.dock_panels(DockSlot::Left).is_empty())
+            + usize::from(!self.dock_panels(DockSlot::Right).is_empty());
+        let count = count.max(1) as f32;
+        let (w, _) = self.app_body_pixels();
+        ((w - MIN_WORKSPACE_W - SPLITTER_PX * count) / count).max(SIDEBAR_MIN)
+    }
+
+    /// Largest bottom dock height that keeps the minimum workspace height.
+    pub fn bottom_drag_max(&self) -> f32 {
+        let (_, h) = self.app_body_pixels();
+        (h - MIN_WORKSPACE_H - SPLITTER_PX).max(BOTTOM_MIN)
+    }
+
     pub fn bottom_dock_height(&self) -> f32 {
-        if self.sender_compact() {
+        let raw = if self.sender_compact() {
             SENDER_COMPACT_H
         } else if self.bottom_is_sender_only() {
             self.settings
@@ -2870,7 +2838,11 @@ impl EdgeTermApp {
                 .clamp(BOTTOM_MIN_SENDER, BOTTOM_MAX)
         } else {
             self.settings.bottom_height.clamp(BOTTOM_MIN, BOTTOM_MAX)
+        };
+        if self.dock_panels(DockSlot::Bottom).is_empty() {
+            return raw;
         }
+        raw.min(self.bottom_drag_max().max(SENDER_COMPACT_H))
     }
 
     /// Pixel size of the app body below the menu bar.
@@ -2884,21 +2856,21 @@ impl EdgeTermApp {
     pub fn workspace_pixels(&self) -> (f32, f32) {
         let (w, h) = self.app_body_pixels();
         let left = if !self.dock_panels(DockSlot::Left).is_empty() {
-            self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX) + 5.0
+            self.sidebar_width_px(DockSlot::Left) + SPLITTER_PX
         } else {
             0.0
         };
         let right = if !self.dock_panels(DockSlot::Right).is_empty() {
-            self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX) + 5.0
+            self.sidebar_width_px(DockSlot::Right) + SPLITTER_PX
         } else {
             0.0
         };
         let bottom = if !self.dock_panels(DockSlot::Bottom).is_empty() {
-            self.bottom_dock_height() + 5.0
+            self.bottom_dock_height() + SPLITTER_PX
         } else {
             0.0
         };
-        ((w - left - right).max(240.0), (h - bottom).max(160.0))
+        ((w - left - right).max(0.0), (h - bottom).max(0.0))
     }
 
     pub fn terminal_font_family(&self) -> String {
@@ -2953,24 +2925,56 @@ impl EdgeTermApp {
     }
 
     fn terminal_grid(&self, pane_id: &str) -> (u16, u16) {
-        let (avail_w, avail_h) = self.workspace_pixels();
-        let rect = self.layout.rects().pane(pane_id);
-        let (fx, fy) = rect.map(|r| (r.w, r.h)).unwrap_or((1.0, 1.0));
-        let pane_w = (avail_w * fx - 6.0).max(120.0);
-        let pane_h = (avail_h * fy - 30.0).max(60.0);
-        let cell_w = self.terminal_cell_width();
+        let session = self
+            .panes
+            .get(pane_id)
+            .and_then(|pane| pane.active_tab.as_ref())
+            .and_then(|id| self.sessions.get(id));
+        // Prefer the painted grid bounds: they already include tab strips,
+        // borders, splitters and the effective (window-clamped) dock widths.
+        let measured = session.and_then(|session| {
+            self.terminal_bounds.lock().get(&session.id).copied()
+        });
+        let (avail_w, avail_h) = match measured {
+            Some(bounds) => (
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ),
+            None => {
+                let (ws_w, ws_h) = self.workspace_pixels();
+                let (pane_w, pane_h) = self
+                    .layout
+                    .pane_pixels(ws_w, ws_h, SPLITTER_PX)
+                    .into_iter()
+                    .find(|(id, _, _)| id == pane_id)
+                    .map(|(_, w, h)| (w, h))
+                    .unwrap_or((ws_w, ws_h));
+                // One-pixel border on each side plus the tab strip.
+                (
+                    (pane_w - 2.0).max(1.0),
+                    (pane_h - TAB_STRIP_H - 2.0).max(1.0),
+                )
+            }
+        };
+        let cell_w = self.terminal_cell_width().max(1.0);
         let line_h = (self.settings.font_size * self.settings.line_height).max(8.0);
+        let gutter_shown = session
+            .and_then(|session| session.term.as_ref())
+            .map(|term| self.gutter_width() > 0.0 && !term.screen().alternate_screen())
+            .unwrap_or(self.gutter_width() > 0.0);
+        let gutter = if gutter_shown { self.gutter_width() } else { 0.0 };
         // The gutter column is drawn in front of the text grid, so reserve it
         // when deciding how many columns fit; otherwise the rightmost columns
         // spill past the pane edge and mouse mapping drifts.
-        let text_w = (pane_w - self.gutter_width()).max(cell_w);
+        let text_w = (avail_w - gutter).max(cell_w);
         let cols = ((text_w / cell_w).floor() as i32).clamp(10, 500) as u16;
-        let rows = ((pane_h / line_h).floor() as i32).clamp(2, 300) as u16;
+        let rows = ((avail_h / line_h).floor() as i32).clamp(2, 300) as u16;
         (cols, rows)
     }
 
-    pub fn refresh_terminal_sizes(&mut self, cx: &mut Context<Self>) {
-        self.refresh_terminal_cell_width(cx);
+    /// Applies the current grid sizes to every session; returns whether any
+    /// session changed.
+    fn apply_terminal_sizes(&mut self) -> bool {
         let pane_ids = self.layout.pane_ids();
         let mut updates: Vec<(String, u16, u16)> = Vec::new();
         for pane_id in &pane_ids {
@@ -2981,6 +2985,7 @@ impl EdgeTermApp {
                 }
             }
         }
+        let changed = !updates.is_empty();
         for (id, cols, rows) in updates {
             let mut tmux_resized = false;
             if let Some(session) = self.sessions.get_mut(&id) {
@@ -3001,9 +3006,31 @@ impl EdgeTermApp {
                 let _ = self.service.resize_session(&id, cols, rows);
             }
         }
+        changed
+    }
+
+    pub fn refresh_terminal_sizes(&mut self, cx: &mut Context<Self>) {
+        self.refresh_terminal_cell_width(cx);
+        self.apply_terminal_sizes();
         cx.notify();
-        // The tab strip width is measurable only after the first layout frame; refresh again next frame to show overflow controls.
+        // The tab strip width and the painted grid bounds are measurable only
+        // after the next layout frame.
         Self::schedule_tab_strip_refresh(cx);
+        Self::schedule_measured_terminal_refresh(cx);
+    }
+
+    fn schedule_measured_terminal_refresh(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(64))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.apply_terminal_sizes() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn schedule_tab_strip_refresh(cx: &mut Context<Self>) {
@@ -3391,7 +3418,6 @@ impl EdgeTermApp {
             TransferEvent::ZmodemOffer {
                 session_id,
                 name,
-                size: _,
                 respond,
             } => {
                 let title = self.tr_args("Save received file: {name}", &[("name", &name)]);
@@ -3454,7 +3480,7 @@ impl EdgeTermApp {
                     }
                 }
             }
-            TransferEvent::SessionChanged { .. } => {}
+            TransferEvent::SessionChanged => {}
         }
     }
 
@@ -3962,13 +3988,7 @@ impl EdgeTermApp {
             self.find.matches.clear();
             self.find.match_count = 0;
             self.find.active = -1;
-            let metrics = self
-                .sessions
-                .get_mut(&session_id)
-                .and_then(|session| session.term.as_mut())
-                .map(|term| term.buffer_metrics());
-            let (scrollback_len, total_rows) = metrics.unwrap_or((0, 0));
-            self.find.highlight = build_find_highlight(&[], -1, scope, total_rows, scrollback_len);
+            self.find.highlight = build_find_highlight(&[], -1, scope);
             cx.notify();
             return;
         }
@@ -3981,14 +4001,14 @@ impl EdgeTermApp {
         let Some(outcome) = outcome else {
             return;
         };
-        let (matches, total_rows, scrollback_len) = match outcome {
+        let (matches, _total_rows, scrollback_len) = match outcome {
             Ok(result) => result,
             Err(error) => {
                 self.find.error = Some(error);
                 self.find.matches.clear();
                 self.find.match_count = 0;
                 self.find.active = -1;
-                self.find.highlight = build_find_highlight(&[], -1, scope, 0, 0);
+                self.find.highlight = build_find_highlight(&[], -1, scope);
                 cx.notify();
                 return;
             }
@@ -4066,13 +4086,8 @@ impl EdgeTermApp {
             -1
         };
         self.find.active = highlight_index;
-        self.find.highlight = build_find_highlight(
-            &self.find.matches,
-            highlight_index,
-            scope,
-            total_rows,
-            scrollback_len,
-        );
+        self.find.highlight =
+            build_find_highlight(&self.find.matches, highlight_index, scope);
 
         if target >= 0 {
             let matched = extra
@@ -4143,11 +4158,7 @@ impl EdgeTermApp {
             self.find.matches.clear();
             self.find.match_count = 0;
             self.find.active = -1;
-            let metrics = self
-                .tmux_active_pane_mut(&session_id)
-                .map(|pane| pane.view.buffer_metrics());
-            let (scrollback_len, total_rows) = metrics.unwrap_or((0, 0));
-            self.find.highlight = build_find_highlight(&[], -1, scope, total_rows, scrollback_len);
+            self.find.highlight = build_find_highlight(&[], -1, scope);
             cx.notify();
             return;
         }
@@ -4158,14 +4169,14 @@ impl EdgeTermApp {
         let Some(outcome) = outcome else {
             return;
         };
-        let (matches, total_rows, scrollback_len) = match outcome {
+        let (matches, _total_rows, scrollback_len) = match outcome {
             Ok(result) => result,
             Err(error) => {
                 self.find.error = Some(error);
                 self.find.matches.clear();
                 self.find.match_count = 0;
                 self.find.active = -1;
-                self.find.highlight = build_find_highlight(&[], -1, scope, 0, 0);
+                self.find.highlight = build_find_highlight(&[], -1, scope);
                 cx.notify();
                 return;
             }
@@ -4242,13 +4253,8 @@ impl EdgeTermApp {
             -1
         };
         self.find.active = highlight_index;
-        self.find.highlight = build_find_highlight(
-            &self.find.matches,
-            highlight_index,
-            scope,
-            total_rows,
-            scrollback_len,
-        );
+        self.find.highlight =
+            build_find_highlight(&self.find.matches, highlight_index, scope);
 
         if target >= 0 {
             let matched = extra
@@ -4956,7 +4962,6 @@ impl EdgeTermApp {
         self.open_submenu = None;
         match action {
             MenuAction::NewSession => self.request_new_session(cx),
-            MenuAction::QuickLocal => self.open_quick_local_shell(cx),
             MenuAction::ImportSshConfig => self.open_input_dialog_ssh_config(cx),
             MenuAction::ExportSessions => self.open_input_export(ExportKind::Sessions, cx),
             MenuAction::ImportSessions => self.open_input_export(ExportKind::ImportSessions, cx),
@@ -4964,7 +4969,6 @@ impl EdgeTermApp {
             MenuAction::ImportSettings => self.open_input_export(ExportKind::ImportSettings, cx),
             MenuAction::Settings => self.open_display_settings(cx),
             MenuAction::Shortcuts => self.open_shortcuts_dialog(cx),
-            MenuAction::Quit => self.request_quit(cx),
             MenuAction::Copy => {
                 self.copy_selection(cx);
             }
@@ -5176,10 +5180,7 @@ impl EdgeTermApp {
         self.settings.theme = mode;
         let _ = self.settings.save();
         let _ = self.service.save_startup_theme(core_theme(mode));
-        self.refresh_terminal_sizes_dummy();
     }
-
-    fn refresh_terminal_sizes_dummy(&mut self) {}
 
     pub fn reset_panel_layout(&mut self, cx: &mut Context<Self>) {
         // React's resetPanelLayout restores the dock placement only; panel
@@ -5711,9 +5712,6 @@ impl EdgeTermApp {
             ContextAction::DuplicateTab(id) => self.duplicate_tab(&id, cx),
             ContextAction::SplitTab(id, direction) => self.split_tab(&id, direction, cx),
             ContextAction::ActivateTab(id) => self.activate_tab(&id, cx),
-            ContextAction::SenderSend(id) => {
-                self.send_saved_command(&id, cx);
-            }
             ContextAction::SenderEdit(id) => {
                 self.edit_saved_command(&id, cx);
             }
@@ -5775,7 +5773,6 @@ impl EdgeTermApp {
             ContextAction::FileRefresh(side) => self.refresh_side(side, cx),
             ContextAction::FileUp(side) => self.navigate_side_up(side, cx),
             ContextAction::FileHome(side) => self.navigate_side_home(side, cx),
-            ContextAction::FilePathPrompt(side) => self.open_side_path_prompt(side, cx),
             ContextAction::FileUpload(side) => self.pick_upload_paths(side, cx),
             ContextAction::FileDownload(side) => self.download_selected(side, cx),
             ContextAction::FileToggleSort(side) => self.cycle_sort(side, cx),
@@ -5815,7 +5812,6 @@ impl EdgeTermApp {
                 let _ = self.settings.save();
                 self.refresh_terminal_sizes(cx);
             }
-            ContextAction::SenderToggleCompact => self.toggle_sender_compact(cx),
         }
         cx.notify();
     }
@@ -5854,15 +5850,6 @@ impl EdgeTermApp {
             .scrollback_len
             .saturating_sub(term.screen().scrollback());
         Some((top_abs + row, col, edge))
-    }
-
-    /// Refreshes the cached scrollback length after output arrives.
-    pub(crate) fn note_scrollback(&mut self, session_id: &str) {
-        if let Some(session) = self.sessions.get_mut(session_id)
-            && let Some(term) = session.term.as_mut()
-        {
-            session.scrollback_len = term.total_scrollback();
-        }
     }
 
     /// Whether the program in this session asked for mouse events, in which
@@ -6601,27 +6588,6 @@ pub fn terminal_key_bytes(
     }
 }
 
-/// Normalizes a value being entered into a numeric field.
-pub fn parse_u32(text: &str) -> Option<u32> {
-    text.trim().parse::<u32>().ok()
-}
-
-/// Formats bytes for compact display in transfer rows.
-pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
-    let mut idx = 0;
-    while value >= 1024.0 && idx + 1 < UNITS.len() {
-        value /= 1024.0;
-        idx += 1;
-    }
-    if idx == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[idx])
-    }
-}
-
 pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
@@ -6657,8 +6623,6 @@ pub const ENCODINGS: &[&str] = &[
     "windows-1251",
     "koi8-r",
 ];
-
-pub const LOCALE_SUGGESTIONS: &[&str] = &["en_US.UTF-8", "C.UTF-8", "zh_CN.UTF-8"];
 
 /// Default session colour swatches (the session dialog palette). Mirrors
 /// `SESSION_COLORS` in `src/types.ts`.
@@ -7223,10 +7187,6 @@ pub fn line_ending_suffix(ending: LineEnding) -> &'static str {
         LineEnding::Lf => "\n",
         LineEnding::Crlf => "\r\n",
     }
-}
-
-pub fn transfer_kind_for_upload() -> TransferKind {
-    TransferKind::Read
 }
 
 #[cfg(test)]

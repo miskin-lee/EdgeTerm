@@ -6,9 +6,7 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, px, rgb};
 
 use edgeterm_core::model::SavedCommand;
 
-use crate::state::{
-    EdgeTermApp, FocusKind, SENDER_COLOR_NAMES, line_ending_label, sender_color_hex,
-};
+use crate::state::{EdgeTermApp, FocusKind, line_ending_label, sender_color_hex};
 use crate::theme::Theme;
 use crate::ui::{ClickExt, muted, small_button, tip};
 
@@ -786,7 +784,4 @@ impl EdgeTermApp {
             .into_any_element()
     }
 
-    pub fn sender_color_names() -> &'static [&'static str] {
-        SENDER_COLOR_NAMES
-    }
 }

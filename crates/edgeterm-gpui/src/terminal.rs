@@ -38,16 +38,12 @@ pub struct FindHighlight {
     pub rows: HashMap<usize, Vec<(u16, u16, usize)>>,
     pub active: i32,
     pub scope: Option<FindScope>,
-    pub total_rows: usize,
-    pub scrollback_len: usize,
 }
 
 pub fn build_find_highlight(
     matches: &[FindMatch],
     active: i32,
     scope: Option<FindScope>,
-    total_rows: usize,
-    scrollback_len: usize,
 ) -> FindHighlight {
     let mut rows: HashMap<usize, Vec<(u16, u16, usize)>> = HashMap::new();
     for (index, matched) in matches.iter().enumerate() {
@@ -57,13 +53,7 @@ pub fn build_find_highlight(
                 .push((segment.start_col, segment.end_col, index));
         }
     }
-    FindHighlight {
-        rows,
-        active,
-        scope,
-        total_rows,
-        scrollback_len,
-    }
+    FindHighlight { rows, active, scope }
 }
 
 struct BufferSnapshot {
@@ -391,7 +381,6 @@ pub struct TerminalView {
     pub cols: u16,
     pub rows: u16,
     scrollback: usize,
-    encoding_label: Option<String>,
     /// Streaming decoder so a multi-byte character split across two reads is
     /// not replaced twice; rebuilt whenever the encoding changes.
     decoder: Option<encoding_rs::Decoder>,
@@ -421,7 +410,6 @@ impl TerminalView {
             cols,
             rows,
             scrollback,
-            encoding_label: encoding.map(|e| e.to_string()),
             decoder: encoding
                 .and_then(|label| Encoding::for_label(label.as_bytes()))
                 .filter(|encoding| *encoding != encoding_rs::UTF_8)
@@ -432,15 +420,6 @@ impl TerminalView {
             osc_filter: SystemdOscFilter::default(),
             contexts: Vec::new(),
         }
-    }
-
-    /// Rebuilds the streaming decoder after the profile's encoding changes.
-    pub fn set_encoding(&mut self, encoding: Option<&str>) {
-        self.encoding_label = encoding.map(|label| label.to_string());
-        self.decoder = encoding
-            .and_then(|label| Encoding::for_label(label.as_bytes()))
-            .filter(|encoding| *encoding != encoding_rs::UTF_8)
-            .map(|encoding| encoding.new_decoder_without_bom_handling());
     }
 
     /// Remembers a new scrollback limit. `vt100` fixes the limit when the
@@ -702,27 +681,6 @@ impl TerminalView {
         out
     }
 
-    /// Every line of the buffer, scrollback included, with soft-wrapped rows
-    /// joined exactly as they were written.
-    pub fn buffer_text(&mut self) -> String {
-        let rows = self.buffer_rows();
-        let mut out = String::new();
-        for (row, (chars, wrapped)) in rows.iter().enumerate() {
-            out.extend(chars.iter().map(|(ch, _)| *ch));
-            let blank = chars.is_empty();
-            if !*wrapped {
-                out.push('\n');
-            }
-            if row + 1 == rows.len() && blank {
-                out.pop();
-            }
-        }
-        while out.ends_with('\n') {
-            out.pop();
-        }
-        out
-    }
-
     /// Text of an absolute row between two inclusive columns, when that row is
     /// on the visible screen.
     pub fn visible_row_text(
@@ -856,10 +814,38 @@ impl TerminalView {
         Some(text)
     }
 
-    pub fn contents(&self) -> String {
-        self.parser.screen().contents()
+    /// Total scrollback rows and total rows (scrollback + visible screen) in the buffer.
+    pub fn buffer_metrics(&mut self) -> (usize, usize) {
+        let saved = self.parser.screen().scrollback();
+        self.parser.screen_mut().set_scrollback(usize::MAX);
+        let scrollback_len = self.parser.screen().scrollback();
+        self.parser.screen_mut().set_scrollback(saved);
+        (scrollback_len, scrollback_len + self.rows as usize)
     }
 
+    /// Every line of the buffer, scrollback included, with soft-wrapped rows
+    /// joined exactly as they were written. Test-only helper.
+    #[cfg(test)]
+    pub fn buffer_text(&mut self) -> String {
+        let rows = self.buffer_rows();
+        let mut out = String::new();
+        for (row, (chars, wrapped)) in rows.iter().enumerate() {
+            out.extend(chars.iter().map(|(ch, _)| *ch));
+            let blank = chars.is_empty();
+            if !*wrapped {
+                out.push('\n');
+            }
+            if row + 1 == rows.len() && blank {
+                out.pop();
+            }
+        }
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        out
+    }
+
+    #[cfg(test)]
     pub fn visible_text(&self) -> String {
         let screen = self.parser.screen();
         let mut out = String::new();
@@ -872,15 +858,6 @@ impl TerminalView {
             out.push('\n');
         }
         out
-    }
-
-    /// Total scrollback rows and total rows (scrollback + visible screen) in the buffer.
-    pub fn buffer_metrics(&mut self) -> (usize, usize) {
-        let saved = self.parser.screen().scrollback();
-        self.parser.screen_mut().set_scrollback(usize::MAX);
-        let scrollback_len = self.parser.screen().scrollback();
-        self.parser.screen_mut().set_scrollback(saved);
-        (scrollback_len, scrollback_len + self.rows as usize)
     }
 
     /// Absolute row index corresponding to the first row of the current viewport.
@@ -1579,7 +1556,8 @@ mod tests {
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].start, target.start);
 
-        let highlight = build_find_highlight(&matches, 0, None, total, sb_len);
+        let _ = (total, sb_len);
+        let highlight = build_find_highlight(&matches, 0, None);
         assert_eq!(highlight.rows.len(), 7);
         let first_row = matches[0].segments[0].row;
         view.reveal_abs_range(first_row, first_row, sb_len);

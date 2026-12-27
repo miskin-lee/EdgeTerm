@@ -7,6 +7,11 @@
 //! normal form: no split with a single child and no split nested inside a
 //! split of the same direction.
 
+/// Width of every draggable splitter, shared by pane and dock splitters.
+pub const SPLITTER_PX: f32 = 5.0;
+/// Smallest pane size along a split's axis while dragging its splitter.
+pub const MIN_PANE_PX: f32 = 120.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitDir {
     Row,
@@ -46,40 +51,61 @@ pub enum LayoutNode {
     },
 }
 
-/// A rectangle in fractions of the workspace: 0…1 on both axes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
+impl LayoutNode {
+    /// Pixel size of each pane for a given workspace size, subtracting
+    /// `splitter` pixels between children at every split.
+    pub fn pane_pixels(
+        &self,
+        workspace_w: f32,
+        workspace_h: f32,
+        splitter: f32,
+    ) -> Vec<(String, f32, f32)> {
+        let mut out = Vec::new();
+        walk_pixels(self, workspace_w, workspace_h, splitter, &mut out);
+        out
+    }
 }
 
-/// A draggable boundary between two children of a split.
-#[derive(Debug, Clone)]
-pub struct SplitterRect {
-    /// Child indices from the root down to the split node.
-    pub path: Vec<usize>,
-    /// The boundary after this child.
-    pub index: usize,
-    pub direction: SplitDir,
-    pub rect: Rect,
-    /// The split's own size along its axis, as a fraction of the workspace.
-    pub extent: f32,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct LayoutRects {
-    pub panes: Vec<(String, Rect)>,
-    pub splitters: Vec<SplitterRect>,
-}
-
-impl LayoutRects {
-    pub fn pane(&self, id: &str) -> Option<Rect> {
-        self.panes
-            .iter()
-            .find(|(pane, _)| pane == id)
-            .map(|(_, rect)| *rect)
+fn walk_pixels(
+    node: &LayoutNode,
+    width: f32,
+    height: f32,
+    splitter: f32,
+    out: &mut Vec<(String, f32, f32)>,
+) {
+    match node {
+        LayoutNode::Leaf(id) => out.push((id.clone(), width.max(0.0), height.max(0.0))),
+        LayoutNode::Split {
+            direction,
+            children,
+            sizes,
+        } => {
+            let row = *direction == SplitDir::Row;
+            let count = children.len();
+            if count == 0 {
+                return;
+            }
+            let total: f32 = if sizes.len() == children.len() && sizes.iter().sum::<f32>() > 0.0 {
+                sizes.iter().sum()
+            } else {
+                count as f32
+            };
+            let gaps = splitter * count.saturating_sub(1) as f32;
+            let available = if row {
+                (width - gaps).max(0.0)
+            } else {
+                (height - gaps).max(0.0)
+            };
+            for (index, child) in children.iter().enumerate() {
+                let weight = sizes.get(index).copied().unwrap_or(1.0) / total;
+                let size = available * weight;
+                if row {
+                    walk_pixels(child, size, height, splitter, out);
+                } else {
+                    walk_pixels(child, width, size, splitter, out);
+                }
+            }
+        }
     }
 }
 
@@ -95,21 +121,6 @@ impl LayoutNode {
                 children.iter().flat_map(|child| child.pane_ids()).collect()
             }
         }
-    }
-
-    /// The pane `step` places after (1) or before (-1) `pane_id`, wrapping.
-    pub fn adjacent_pane(&self, pane_id: &str, step: i32) -> Option<String> {
-        let ids = self.pane_ids();
-        if ids.is_empty() {
-            return None;
-        }
-        let index = ids.iter().position(|id| id == pane_id);
-        let Some(index) = index else {
-            return ids.first().cloned();
-        };
-        let len = ids.len() as i32;
-        let next = ((index as i32 + step) % len + len) % len;
-        ids.get(next as usize).cloned()
     }
 
     /// Puts a new pane beside an existing one, on the given side, taking half
@@ -232,45 +243,6 @@ impl LayoutNode {
         }
     }
 
-    /// Moves the boundary after child `index` of the split at `path` by
-    /// `delta` (a fraction of that split's extent); neither neighbour goes
-    /// below `min_size`. Returns whether the tree changed.
-    pub fn resize_split(
-        &mut self,
-        path: &[usize],
-        index: usize,
-        delta: f32,
-        min_size: f32,
-    ) -> bool {
-        let Some((head, rest)) = path.split_first() else {
-            let LayoutNode::Split { sizes, .. } = self else {
-                return false;
-            };
-            if index + 1 >= sizes.len() {
-                return false;
-            }
-            let low = min_size - sizes[index];
-            let high = sizes[index + 1] - min_size;
-            if low > high {
-                return false;
-            }
-            let applied = delta.clamp(low, high);
-            if applied == 0.0 {
-                return false;
-            }
-            sizes[index] += applied;
-            sizes[index + 1] -= applied;
-            return true;
-        };
-        let LayoutNode::Split { children, .. } = self else {
-            return false;
-        };
-        let Some(child) = children.get_mut(*head) else {
-            return false;
-        };
-        child.resize_split(rest, index, delta, min_size)
-    }
-
     /// Replaces the sizes of the split at `path`. Used while dragging a
     /// splitter so every pointer move is computed from the drag origin.
     pub fn set_split_sizes(&mut self, path: &[usize], new_sizes: &[f32]) -> bool {
@@ -291,24 +263,6 @@ impl LayoutNode {
             return false;
         };
         child.set_split_sizes(rest, new_sizes)
-    }
-
-    /// Where everything goes, in fractions of the workspace: the rectangle of
-    /// each pane and the line of each splitter.
-    pub fn rects(&self) -> LayoutRects {
-        let mut out = LayoutRects::default();
-        walk_rects(
-            self,
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 1.0,
-                h: 1.0,
-            },
-            &[],
-            &mut out,
-        );
-        out
     }
 }
 
@@ -370,68 +324,6 @@ fn normalize_split(direction: SplitDir, children: Vec<LayoutNode>, sizes: Vec<f3
     }
 }
 
-fn walk_rects(node: &LayoutNode, rect: Rect, path: &[usize], out: &mut LayoutRects) {
-    match node {
-        LayoutNode::Leaf(id) => {
-            out.panes.push((id.clone(), rect));
-        }
-        LayoutNode::Split {
-            direction,
-            children,
-            sizes,
-        } => {
-            let row = *direction == SplitDir::Row;
-            let count = children.len();
-            let mut offset = 0.0f32;
-            for (index, child) in children.iter().enumerate() {
-                let size = child_size(sizes, index, count);
-                let child_rect = if row {
-                    Rect {
-                        x: rect.x + rect.w * offset,
-                        y: rect.y,
-                        w: rect.w * size,
-                        h: rect.h,
-                    }
-                } else {
-                    Rect {
-                        x: rect.x,
-                        y: rect.y + rect.h * offset,
-                        w: rect.w,
-                        h: rect.h * size,
-                    }
-                };
-                let mut child_path = path.to_vec();
-                child_path.push(index);
-                walk_rects(child, child_rect, &child_path, out);
-                offset += size;
-                if index + 1 < count {
-                    out.splitters.push(SplitterRect {
-                        path: path.to_vec(),
-                        index,
-                        direction: *direction,
-                        rect: if row {
-                            Rect {
-                                x: rect.x + rect.w * offset,
-                                y: rect.y,
-                                w: 0.0,
-                                h: rect.h,
-                            }
-                        } else {
-                            Rect {
-                                x: rect.x,
-                                y: rect.y + rect.h * offset,
-                                w: rect.w,
-                                h: 0.0,
-                            }
-                        },
-                        extent: if row { rect.w } else { rect.h },
-                    });
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,40 +367,13 @@ mod tests {
     }
 
     #[test]
-    fn resize_split_respects_minimum_size() {
-        let mut tree = LayoutNode::leaf("a").split_pane("a", SplitSide::Right, "b");
-        // Moving the divider 0.6 clamps so neither child drops below 0.4.
-        assert!(tree.resize_split(&[], 0, 0.6, 0.4));
-        let LayoutNode::Split { sizes, .. } = &tree else {
-            panic!("expected split");
-        };
-        assert!((sizes[0] - 0.6).abs() < 1e-5);
-        assert!((sizes[1] - 0.4).abs() < 1e-5);
-        // Already at the limit: no further movement in that direction.
-        assert!(!tree.resize_split(&[], 0, 0.1, 0.4));
-    }
-
-    #[test]
-    fn rects_match_split_fractions() {
+    fn pane_pixels_match_split_fractions_and_splitters() {
         let tree = LayoutNode::leaf("a").split_pane("a", SplitSide::Right, "b");
-        let rects = tree.rects();
-        assert_eq!(rects.panes.len(), 2);
-        assert_eq!(rects.splitters.len(), 1);
-        let a = rects.pane("a").unwrap();
-        let b = rects.pane("b").unwrap();
-        assert!((a.w - 0.5).abs() < 1e-5);
-        assert!((b.x - 0.5).abs() < 1e-5);
-        assert_eq!(rects.splitters[0].index, 0);
-        assert_eq!(rects.splitters[0].direction, SplitDir::Row);
-    }
-
-    #[test]
-    fn adjacent_pane_wraps() {
-        let tree = LayoutNode::leaf("a")
-            .split_pane("a", SplitSide::Right, "b")
-            .split_pane("b", SplitSide::Right, "c");
-        assert_eq!(tree.adjacent_pane("a", 1).as_deref(), Some("b"));
-        assert_eq!(tree.adjacent_pane("a", -1).as_deref(), Some("c"));
-        assert_eq!(tree.adjacent_pane("c", 1).as_deref(), Some("a"));
+        let pixels = tree.pane_pixels(805.0, 400.0, 5.0);
+        assert_eq!(pixels.len(), 2);
+        assert!((pixels[0].1 - 400.0).abs() < 1e-4);
+        assert!((pixels[1].1 - 400.0).abs() < 1e-4);
+        assert!((pixels[0].2 - 400.0).abs() < 1e-4);
+        assert!((pixels[1].2 - 400.0).abs() < 1e-4);
     }
 }

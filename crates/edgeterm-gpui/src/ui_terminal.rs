@@ -9,6 +9,7 @@ use gpui::{
 
 use edgeterm_core::model::SessionKind;
 
+use crate::layout::SPLITTER_PX;
 use crate::state::{
     EdgeTermApp, FindToggle, FocusKind, LayoutNode, SessionUi, SplitDir, SplitDir::*, TabDropZone,
 };
@@ -204,25 +205,44 @@ impl EdgeTermApp {
                     .min_h(px(0.0))
                     .when(*direction == Column, |d| d.flex_col());
                 let count = children.len();
+                let gaps = SPLITTER_PX * count.saturating_sub(1) as f32;
+                let usable_w = (extent_w - gaps).max(1.0);
+                let usable_h = (extent_h - gaps).max(1.0);
                 for (index, child) in children.iter().enumerate() {
                     let weight = sizes.get(index).copied().unwrap_or(1.0) / total;
+                    let (child_w, child_h) = if *direction == Row {
+                        (usable_w * weight, extent_h)
+                    } else {
+                        (extent_w, usable_h * weight)
+                    };
                     let mut wrapper = div()
                         .flex()
                         .flex_grow(weight)
                         .flex_basis(px(0.0))
                         .min_w(px(0.0))
                         .min_h(px(0.0));
+                    let child_path = {
+                        let mut next = path.to_vec();
+                        next.push(index);
+                        next
+                    };
                     if index + 1 < count {
                         let drag_path = path.to_vec();
                         let start_sizes = sizes.clone();
                         let dir = *direction;
-                        let extent = if dir == Row { extent_w } else { extent_h };
+                        let extent = if dir == Row { usable_w } else { usable_h };
                         let splitter = div()
                             .flex_shrink_0()
                             .bg(rgb(theme.border))
                             .hover(move |style| style.bg(rgb(theme.accent)))
-                            .when(dir == Row, |d| d.w(px(5.0)).h_full().cursor_col_resize())
-                            .when(dir == Column, |d| d.h(px(5.0)).w_full().cursor_row_resize())
+                            .when(
+                                dir == Row,
+                                |d| d.w(px(SPLITTER_PX)).h_full().cursor_col_resize(),
+                            )
+                            .when(
+                                dir == Column,
+                                |d| d.h(px(SPLITTER_PX)).w_full().cursor_row_resize(),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -241,29 +261,20 @@ impl EdgeTermApp {
                             );
                         wrapper = wrapper.child(self.render_layout_node(
                             child,
-                            &{
-                                let mut next = path.to_vec();
-                                next.push(index);
-                                next
-                            },
-                            extent_w * weight,
-                            extent_h * weight,
+                            &child_path,
+                            child_w,
+                            child_h,
                             theme,
                             cx,
                         ));
                         container = container.child(wrapper).child(splitter);
                         continue;
                     }
-                    let child_path = {
-                        let mut next = path.to_vec();
-                        next.push(index);
-                        next
-                    };
                     wrapper = wrapper.child(self.render_layout_node(
                         child,
                         &child_path,
-                        extent_w * weight,
-                        extent_h * weight,
+                        child_w,
+                        child_h,
                         theme,
                         cx,
                     ));
@@ -925,9 +936,12 @@ impl EdgeTermApp {
             .when(self.background_image_path.is_none(), |d| {
                 d.bg(rgb(theme.term_bg))
             })
-            .when(is_active, |d| {
-                d.border_1().border_color(rgb(theme.accent_soft))
-            })
+            .border_1()
+            .border_color(rgb(if is_active {
+                theme.accent_soft
+            } else {
+                theme.border
+            }))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -1048,20 +1062,33 @@ impl EdgeTermApp {
                 self.tr("Session disconnected — reconnect to use tmux")
                     .to_string()
             });
-            toolbar = toolbar.child(muted(message, theme)).child(
-                ui_button(self.tr("Reconnect"), theme).clickable(cx.listener({
-                    let id = session.id.clone();
-                    move |this, _, _, cx| this.reconnect_session(&id, cx)
-                })),
-            );
+            toolbar = toolbar
+                .child(muted(message, theme).min_w(px(0.0)).truncate())
+                .child(
+                    ui_button(self.tr("Reconnect"), theme)
+                        .flex_shrink_0()
+                        .clickable(cx.listener({
+                            let id = session.id.clone();
+                            move |this, _, _, cx| this.reconnect_session(&id, cx)
+                        })),
+                );
         }
+        let mut windows = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .flex_grow(1.0)
+            .min_w(px(0.0))
+            .overflow_hidden();
         for window in &tmux.windows {
             let id = window.id.clone();
             let selected = tmux.active_window.as_deref() == Some(window.id.as_str());
-            toolbar = toolbar.child(
+            windows = windows.child(
                 div()
                     .id(format!("tmux-window-{}", window.id))
                     .px_1()
+                    .flex_shrink_0()
                     .rounded_sm()
                     .when(selected, |d| {
                         d.bg(rgb(theme.bg_active))
@@ -1077,30 +1104,38 @@ impl EdgeTermApp {
             );
         }
         toolbar = toolbar
-            .child(div().flex_grow(1.0))
+            .child(windows)
             .child(
                 crate::ui::small_button("＋", theme)
+                    .flex_shrink_0()
                     .clickable(cx.listener(|this, _, _, cx| this.tmux_new_window(cx))),
             )
             .child(
                 crate::ui::small_button("◫", theme)
+                    .flex_shrink_0()
                     .clickable(cx.listener(|this, _, _, cx| this.tmux_split(true, cx))),
             )
             .child(
                 crate::ui::small_button("⬓", theme)
+                    .flex_shrink_0()
                     .clickable(cx.listener(|this, _, _, cx| this.tmux_split(false, cx))),
             )
             .child(
                 crate::ui::small_button("×", theme)
+                    .flex_shrink_0()
                     .clickable(cx.listener(|this, _, _, cx| this.request_close_tmux_pane(cx))),
             )
             .child(
                 crate::ui::small_button(self.tr("Detach"), theme)
+                    .flex_shrink_0()
                     .clickable(cx.listener(|this, _, _, cx| this.tmux_detach(cx))),
             );
-        if let Some(error) = &tmux.error {
+        // While disconnected the message above already carries the error.
+        if tmux.connected && let Some(error) = &tmux.error {
             toolbar = toolbar.child(
                 div()
+                    .flex_shrink_0()
+                    .max_w(px(160.0))
                     .text_color(rgb(theme.red))
                     .truncate()
                     .child(self.error_text(error)),
@@ -1558,18 +1593,6 @@ impl EdgeTermApp {
         });
         self.pending_tmux_close = Some((session_id, pane));
         self.focus_kind = FocusKind::Dialog;
-        cx.notify();
-    }
-
-    pub fn tmux_close_pane(&mut self, cx: &mut Context<Self>) {
-        if let Some(session_id) = self.active_session_id()
-            && let Some(tmux) = self
-                .sessions
-                .get_mut(&session_id)
-                .and_then(|session| session.tmux.as_mut())
-        {
-            tmux.close_pane();
-        }
         cx.notify();
     }
 

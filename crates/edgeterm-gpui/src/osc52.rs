@@ -194,7 +194,7 @@ mod tests {
     fn terminal_parser_ignores_osc52_bytes() {
         let mut view = crate::terminal::TerminalView::new(20, 2, None, 10);
         view.process(format!("a\x1b]52;c;{}\x07b", base64_of("hidden")).as_bytes());
-        let text = view.visible_text();
+        let text = view.screen().contents();
         assert!(text.contains("ab"));
         assert!(!text.contains("hidden"));
         assert!(!text.contains("52;"));

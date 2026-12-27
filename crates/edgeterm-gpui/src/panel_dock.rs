@@ -11,6 +11,9 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Smallest usable panel size inside a shared dock while dragging its splitter.
+pub const MIN_PANEL_PX: f32 = 72.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PanelName {
@@ -182,10 +185,6 @@ impl PanelDocks {
                 .unwrap_or_default()
         };
         Self::from_parts(list("left"), list("right"), list("bottom"))
-    }
-
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
     }
 }
 

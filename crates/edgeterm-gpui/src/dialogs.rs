@@ -3,16 +3,14 @@
 use gpui::{Context, KeyDownEvent, Window};
 
 use edgeterm_core::model::{
-    AuthKind, AuthPrompt, CommandScope, LineEnding, SessionGroup, SessionKind, SessionProfile,
+    AuthKind, AuthPrompt, SessionGroup, SessionKind, SessionProfile,
 };
 
 use crate::state::{
-    COMMON_BAUD_RATES, Dialog, EdgeTermApp, EditableText, FocusKind, FormState, SessionDialogState,
+    COMMON_BAUD_RATES, Dialog, EdgeTermApp, FocusKind, FormState, SessionDialogState,
     color_for_session, default_port, default_profile, flattened_group_choices, group_category,
     port_after_kind_switch, random_session_color,
 };
-use crate::theme::ThemeMode;
-
 /// Localizes one of the structured warnings returned by `import_ssh_config`.
 fn localize_ssh_warning(language: &str, raw: &str) -> String {
     if let Some((alias, rest)) = raw.split_once(": ") {
@@ -570,12 +568,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn open_settings_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialog = Some(Dialog::Settings);
-        self.focus_kind = FocusKind::Dialog;
-        cx.notify();
-    }
-
     pub fn open_shortcuts_dialog(&mut self, cx: &mut Context<Self>) {
         self.shortcuts_draft = Some(self.settings.shortcuts.clone());
         self.dialog = Some(Dialog::Shortcuts {
@@ -643,16 +635,6 @@ impl EdgeTermApp {
 
     pub fn session_dialog_set_auth(&mut self, auth: &str, cx: &mut Context<Self>) {
         self.form.set("auth", auth);
-        cx.notify();
-    }
-
-    pub fn session_dialog_cycle_auth(&mut self, cx: &mut Context<Self>) {
-        let next = match self.form.get("auth") {
-            "password" => "key",
-            "key" => "agent",
-            _ => "password",
-        };
-        self.form.set("auth", next);
         cx.notify();
     }
 
@@ -1235,7 +1217,6 @@ impl EdgeTermApp {
 
     pub fn cancel_dialog(&mut self, cx: &mut Context<Self>) {
         let dialog = self.dialog.take();
-        let mut restore_display = false;
         match dialog {
             Some(Dialog::HostKey {
                 change, session_id, ..
@@ -1267,29 +1248,18 @@ impl EdgeTermApp {
                 crate::state::InputAction::ZmodemOffer { respond, .. } => {
                     let _ = respond.try_send(None);
                 }
-                crate::state::InputAction::DisplayBackgroundPath => {
-                    restore_display = self.display_draft.is_some();
-                }
                 _ => {}
             },
             _ => {}
         }
-        self.dialog = if restore_display {
-            Some(Dialog::Display)
-        } else {
-            None
-        };
+        self.dialog = None;
         self.form.clear();
         self.paste_warning_remember = false;
         self.dialog_attention = false;
         self.dialog_drag = None;
         self.dialog_offset = (0.0, 0.0);
         if self.focus_kind == FocusKind::Dialog {
-            self.focus_kind = if restore_display {
-                FocusKind::Dialog
-            } else {
-                FocusKind::Terminal
-            };
+            self.focus_kind = FocusKind::Terminal;
         }
         cx.notify();
     }
@@ -1473,12 +1443,6 @@ impl EdgeTermApp {
             } => {
                 self.dialog = None;
                 self.perform_batch_confirm(local, remote, items, upload, dest_dir, cx);
-            }
-            Dialog::Settings => {
-                let _ = self.settings.save();
-                self.dialog = None;
-                self.focus_kind = FocusKind::Terminal;
-                self.refresh_terminal_sizes(cx);
             }
             Dialog::Display => self.apply_display_settings(cx),
             Dialog::Update => {
@@ -1702,66 +1666,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn session_dialog_error(&self) -> Option<String> {
-        match &self.dialog {
-            Some(Dialog::Session(state)) => state.error.clone(),
-            Some(Dialog::Input(dialog)) => dialog.error.clone(),
-            _ => None,
-        }
-    }
-
-    pub fn dialog_is(&self, f: impl Fn(&Dialog) -> bool) -> bool {
-        self.dialog.as_ref().map(f).unwrap_or(false)
-    }
-}
-
-/// Shared by dialogs and the sender: parses the line ending suffix selector.
-pub fn ending_from_str(value: &str) -> LineEnding {
-    match value {
-        "crlf" => LineEnding::Crlf,
-        "none" => LineEnding::None,
-        _ => LineEnding::Lf,
-    }
-}
-
-pub fn ending_to_str(ending: LineEnding) -> &'static str {
-    match ending {
-        LineEnding::None => "none",
-        LineEnding::Lf => "lf",
-        LineEnding::Crlf => "crlf",
-    }
-}
-
-pub fn scope_label(lang: &str, scope: &CommandScope) -> String {
-    match scope {
-        CommandScope::Global => crate::i18n::t(lang, "Everywhere").to_string(),
-        CommandScope::Kind { kind } => crate::i18n::translate(
-            lang,
-            "All {kind}",
-            &[("kind", crate::i18n::t(lang, crate::state::kind_label(*kind)))],
-        ),
-        CommandScope::Group { id } => {
-            crate::i18n::translate(lang, "Group {name}", &[("name", id)])
-        }
-        CommandScope::Profile { id } => {
-            crate::i18n::translate(lang, "Profile {name}", &[("name", id)])
-        }
-    }
-}
-
-/// Convenience used by the settings dialog to cycle a theme.
-pub fn next_theme(theme: ThemeMode) -> ThemeMode {
-    match theme {
-        ThemeMode::Dark => ThemeMode::Light,
-        ThemeMode::Light => ThemeMode::SerialxDark,
-        ThemeMode::SerialxDark => ThemeMode::SerialxLight,
-        ThemeMode::SerialxLight => ThemeMode::Dark,
-    }
-}
-
-/// Creates a fresh editable field pre-filled with `value`.
-pub fn editable(value: impl Into<String>) -> EditableText {
-    EditableText::new(value)
 }
 
 #[cfg(test)]

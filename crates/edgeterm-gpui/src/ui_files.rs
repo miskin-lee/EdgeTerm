@@ -7,10 +7,11 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, px, rgb};
 use edgeterm_core::model::{FileEntry, SessionKind};
 
 use crate::state::{
-    BrowserState, ContextAction, ContextItem, ContextMenu, EdgeTermApp, FILER_W, FileItem,
-    FocusKind, SessionUi, SideRef, SortKey, format_bytes,
+    BrowserState, ContextAction, ContextItem, ContextMenu, EdgeTermApp, FileItem,
+    FocusKind, SessionUi, SideRef, SortKey,
 };
 use crate::theme::Theme;
+use crate::transfer::format_bytes;
 use crate::ui::{ClickExt, muted, small_button, tip, ui_button};
 
 fn file_icon_glyph(entry: &FileEntry, theme: &Theme) -> (&'static str, u32) {
@@ -1041,57 +1042,6 @@ impl EdgeTermApp {
             .bg(rgb(theme.bg_app))
             .child(content)
             .child(self.render_transfer_footer(Some(&session.id), &protocol, theme, cx))
-            .into_any_element()
-    }
-
-    pub fn filer_panel_width() -> f32 {
-        FILER_W
-    }
-
-    pub fn local_file_items(&self) -> Vec<FileItem> {
-        self.filer.local.selected_items()
-    }
-
-    pub fn select_all_local_files(&mut self, cx: &mut Context<Self>) {
-        if let Some(listing) = &self.filer.local.listing {
-            let paths: Vec<String> = listing.entries.iter().map(|e| e.path.clone()).collect();
-            self.filer.local.selected = paths.into_iter().collect();
-        }
-        cx.notify();
-    }
-
-    pub fn browser_entries_count(&self, side: &SideRef) -> usize {
-        self.browser_ref(side)
-            .and_then(|browser| browser.listing.as_ref())
-            .map(|listing| listing.entries.len())
-            .unwrap_or(0)
-    }
-
-    pub fn browser_error(&self, side: &SideRef) -> Option<String> {
-        self.browser_ref(side)
-            .and_then(|browser| browser.error.clone())
-    }
-
-    pub fn browser_selected(&self, side: &SideRef) -> usize {
-        self.browser_ref(side)
-            .map(|browser| browser.selected.len())
-            .unwrap_or(0)
-    }
-
-    pub fn browser_path(&self, side: &SideRef) -> String {
-        self.side_path(side)
-    }
-
-    pub fn file_upload_button(
-        &self,
-        theme: Theme,
-        side: SideRef,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        ui_button("Upload", theme)
-            .clickable(cx.listener(move |this, _, _, cx| {
-                this.pick_upload_paths(side.clone(), cx);
-            }))
             .into_any_element()
     }
 }

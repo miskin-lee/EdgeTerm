@@ -402,21 +402,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn open_side_path_prompt(&mut self, side: SideRef, cx: &mut Context<Self>) {
-        let path = self.side_path(&side);
-        self.open_input_dialog(
-            self.tr("Open Folder").to_string(),
-            vec![InputField {
-                key: "path".into(),
-                label: self.tr("Path").to_string(),
-                secret: false,
-            }],
-            InputAction::FilerPath(side),
-            vec![("path".to_string(), path)],
-            cx,
-        );
-    }
-
     pub fn create_folder_prompt(&mut self, side: SideRef, cx: &mut Context<Self>) {
         self.open_input_dialog(
             self.tr("New Folder").to_string(),
@@ -463,7 +448,6 @@ impl EdgeTermApp {
             InputAction::FilerRename {
                 side,
                 from: item.path.clone(),
-                is_dir: item.is_dir,
             },
             vec![("name".to_string(), item.name)],
             cx,
@@ -482,21 +466,6 @@ impl EdgeTermApp {
         self.dialog = Some(Dialog::ConfirmDeleteFiles { side, entries });
         self.focus_kind = crate::state::FocusKind::Dialog;
         cx.notify();
-    }
-
-    pub fn open_upload_prompt(&mut self, remote: SideRef, cx: &mut Context<Self>) {
-        let remote_dir = self.side_path(&remote);
-        self.open_input_dialog(
-            self.tr("Upload").to_string(),
-            vec![InputField {
-                key: "path".into(),
-                label: self.tr("Local file or folder").to_string(),
-                secret: false,
-            }],
-            InputAction::FilerUpload { remote, remote_dir },
-            vec![("path".to_string(), String::new())],
-            cx,
-        );
     }
 
     /// Drops paths dragged in from the desktop onto a browser: uploaded when
@@ -998,25 +967,6 @@ impl EdgeTermApp {
         self.pick_download_dir(remote, items, cx);
     }
 
-    pub fn download_items(
-        &mut self,
-        remote: SideRef,
-        items: Vec<FileItem>,
-        cx: &mut Context<Self>,
-    ) {
-        let dest_side = match &remote {
-            SideRef::FilerRemote => SideRef::FilerLocal,
-            SideRef::SessionRemote(id) => SideRef::SessionLocal(id.clone()),
-            _ => return,
-        };
-        let present: Vec<FileEntry> = self
-            .browser(&dest_side)
-            .and_then(|browser| browser.listing.as_ref())
-            .map(|listing| listing.entries.clone())
-            .unwrap_or_default();
-        self.download_items_checked(remote, items, dest_side, None, present, cx);
-    }
-
     /// Asks for a destination folder, then downloads into it after checking
     /// that folder's real contents for name collisions.
     pub fn pick_download_dir(
@@ -1381,50 +1331,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn upload_local_path(
-        &mut self,
-        remote: SideRef,
-        remote_dir: String,
-        local_path: String,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session_id) = self.remote_session_for(&remote) else {
-            self.toast("No remote session");
-            return;
-        };
-        let name = Path::new(&local_path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| local_path.clone());
-        let target = join_remote(&remote_dir, &name);
-        let transfer_id = self.begin_transfer(
-            Some(session_id.clone()),
-            crate::state::TransferKindUi::Upload,
-            name,
-        );
-        let service = self.service.clone();
-        let local_for_task = local_path.clone();
-        let transfer_for_task = transfer_id.clone();
-        let handle = crate::state::runtime().spawn(async move {
-            service.grant_transfer_path(&local_for_task, TransferKind::Read);
-            service
-                .sftp_upload(&session_id, local_for_task, target, Some(transfer_for_task))
-                .await
-                .map_err(|error| error.to_string())
-        });
-        let remote_for_update = remote.clone();
-        cx.spawn(async move |this, cx| {
-            let result = handle.await;
-            let _ = this.update(cx, |app, cx| {
-                app.finish_transfer(&transfer_id, result);
-                app.refresh_side(remote_for_update, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     pub fn begin_transfer(
         &mut self,
         session_id: Option<String>,
@@ -1617,15 +1523,6 @@ impl EdgeTermApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         match action {
-            InputAction::FilerPath(side) => {
-                let path = self.form.get("path").trim().to_string();
-                if self.side_is_remote(side) {
-                    self.load_remote_browser(side.clone(), Some(path), cx);
-                } else {
-                    self.load_local_browser(side.clone(), path, cx);
-                }
-                Ok(())
-            }
             InputAction::FilerMkdir(side) => {
                 let name = self.form.get("name").trim().to_string();
                 if let Some(problem) = self.new_entry_problem(side, &name) {
@@ -1720,11 +1617,7 @@ impl EdgeTermApp {
                 }
                 Ok(())
             }
-            InputAction::FilerRename {
-                side,
-                from,
-                is_dir: _,
-            } => {
+            InputAction::FilerRename { side, from } => {
                 let name = self.form.get("name").trim().to_string();
                 if name.is_empty() {
                     return Err("Enter a new name".into());
@@ -1774,17 +1667,6 @@ impl EdgeTermApp {
                             .map_err(|e| e.to_string())
                     });
                 }
-                Ok(())
-            }
-            InputAction::FilerUpload { remote, remote_dir } => {
-                let local = self.form.get("path").trim().to_string();
-                if local.is_empty() {
-                    return Err("Enter a local path to upload".into());
-                }
-                if !Path::new(&local).exists() {
-                    return Err("That local path does not exist".into());
-                }
-                self.upload_local_path(remote.clone(), remote_dir.clone(), local, cx);
                 Ok(())
             }
             _ => Err("Unsupported input action".into()),

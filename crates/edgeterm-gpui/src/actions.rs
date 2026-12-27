@@ -5,14 +5,13 @@ use std::path::Path;
 
 use gpui::Context;
 
-use edgeterm_core::model::{SessionKind, SessionProfile};
+use edgeterm_core::model::SessionKind;
 use edgeterm_core::transfer_access::TransferKind;
 
-use crate::dialogs::{next_theme, scope_label};
-use crate::shortcuts::{AppShortcut, COMMANDS, KeyChord, chord_problem};
+use crate::shortcuts::{COMMANDS, KeyChord, chord_problem};
 use crate::state::{
     Dialog, DisplayField, DisplayNumber, DisplaySettingsDraft, EdgeTermApp, EditableText,
-    ExportKind, FocusKind, InputAction, InputField, SideRef, default_file_path,
+    ExportKind, FocusKind, InputAction, InputField, default_file_path,
 };
 
 fn non_empty(value: String) -> Option<String> {
@@ -285,21 +284,9 @@ impl EdgeTermApp {
                 .detach();
                 Ok(())
             }
-            InputAction::FilerPath(_)
-            | InputAction::FilerMkdir(_)
+            InputAction::FilerMkdir(_)
             | InputAction::FilerNewFile(_)
-            | InputAction::FilerRename { .. }
-            | InputAction::FilerUpload { .. } => self.submit_file_input(action, cx),
-            InputAction::DisplayBackgroundPath => {
-                let path = self.form.get("path").trim().to_string();
-                if path.is_empty() {
-                    return Err(self.tr("Enter an image path").into());
-                }
-                self.set_display_background_from(&path);
-                self.dialog = Some(Dialog::Display);
-                self.focus_kind = FocusKind::Dialog;
-                Ok(())
-            }
+            | InputAction::FilerRename { .. } => self.submit_file_input(action, cx),
             InputAction::SenderRepeat => self.apply_sender_repeat(cx),
             InputAction::XmodemSend {
                 session_id,
@@ -744,31 +731,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn set_display_font_family(&mut self, panel: bool, family: String, cx: &mut Context<Self>) {
-        if let Some(draft) = self.display_draft.as_mut() {
-            let target = if panel {
-                &mut draft.panel_font_family
-            } else {
-                &mut draft.buffer_font_family
-            };
-            if *target == family {
-                target.clear();
-            } else {
-                *target = family;
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn toggle_display_font_menu(&mut self, panel: bool, cx: &mut Context<Self>) {
-        self.display_font_menu = if self.display_font_menu == Some(panel) {
-            None
-        } else {
-            Some(panel)
-        };
-        cx.notify();
-    }
-
     pub fn select_display_font_family(
         &mut self,
         panel: bool,
@@ -807,17 +769,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn cycle_display_cursor_style(&mut self, cx: &mut Context<Self>) {
-        if let Some(draft) = self.display_draft.as_mut() {
-            draft.cursor_style = match draft.cursor_style.as_str() {
-                "block" => "underline".into(),
-                "underline" => "bar".into(),
-                _ => "block".into(),
-            };
-        }
-        cx.notify();
-    }
-
     pub fn toggle_display_cursor_blink(&mut self, cx: &mut Context<Self>) {
         if let Some(draft) = self.display_draft.as_mut() {
             draft.cursor_blink = !draft.cursor_blink;
@@ -829,17 +780,6 @@ impl EdgeTermApp {
         if let Some(draft) = self.display_draft.as_mut() {
             let next = draft.background_opacity as i16 + delta;
             draft.background_opacity = next.clamp(0, 100) as u8;
-        }
-        cx.notify();
-    }
-
-    pub fn cycle_display_background_fit(&mut self, cx: &mut Context<Self>) {
-        if let Some(draft) = self.display_draft.as_mut() {
-            draft.background_fit = match draft.background_fit.as_str() {
-                "cover" => "contain".into(),
-                "contain" => "repeat".into(),
-                _ => "cover".into(),
-            };
         }
         cx.notify();
     }
@@ -1069,10 +1009,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn shortcut_commands(&self) -> &'static [crate::shortcuts::ShortcutCommand] {
-        COMMANDS
-    }
-
     // --- profiles and groups ------------------------------------------------
 
     pub fn edit_profile(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1221,55 +1157,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn duplicate_open_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(profile) = self.profiles.iter().find(|p| p.id == id).cloned() {
-            let pane = self.active_pane.clone();
-            self.open_profile_in_pane(profile, &pane, cx);
-        }
-    }
-
-    pub fn groups_for_kind(&self, kind: SessionKind) -> Vec<&edgeterm_core::model::SessionGroup> {
-        let category = crate::state::group_category(kind);
-        self.groups
-            .iter()
-            .filter(|g| crate::state::group_category(g.kind) == category)
-            .collect()
-    }
-
-    pub fn profiles_in_group(
-        &self,
-        kind: SessionKind,
-        group: Option<&str>,
-    ) -> Vec<&SessionProfile> {
-        let category = crate::state::group_category(kind);
-        let mut out: Vec<&SessionProfile> = self
-            .profiles
-            .iter()
-            .filter(|p| {
-                crate::state::group_category(p.kind) == category
-                    && crate::state::effective_group_id(&self.groups, p).as_deref() == group
-            })
-            .collect();
-        out.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        out
-    }
-
-    pub fn group_name(&self, id: &str) -> Option<&str> {
-        self.groups
-            .iter()
-            .find(|g| g.id == id)
-            .map(|g| g.name.as_str())
-    }
-
-    pub fn scope_text(&self, scope: &edgeterm_core::model::CommandScope) -> String {
-        scope_label(self.lang(), scope)
-    }
-
     // --- settings -----------------------------------------------------------
 
     pub fn save_settings(&mut self) {
@@ -1281,71 +1168,10 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn toggle_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        match key {
-            "cursor_blink" => self.settings.cursor_blink = !self.settings.cursor_blink,
-            "copy_on_select" => self.settings.copy_on_select = !self.settings.copy_on_select,
-            "paste_warning" => self.settings.paste_warning = !self.settings.paste_warning,
-            "confirm_close" => self.settings.confirm_close = !self.settings.confirm_close,
-            "quit_confirm" => self.settings.quit_confirm = !self.settings.quit_confirm,
-            "suggestions_enabled" => {
-                self.settings.suggestions_enabled = !self.settings.suggestions_enabled;
-                if self.settings.suggestions_enabled {
-                    self.command_history
-                        .load(self.service.list_command_history());
-                } else {
-                    for session in self.sessions.values_mut() {
-                        session.suggestions.clear();
-                        session.suggestion_index = -1;
-                    }
-                }
-            }
-            "show_timestamps" => self.settings.show_timestamps = !self.settings.show_timestamps,
-            "show_line_numbers" => {
-                self.settings.show_line_numbers = !self.settings.show_line_numbers
-            }
-            "semantic_highlight" => {
-                self.settings.semantic_highlight = !self.settings.semantic_highlight
-            }
-            "default_record" => self.settings.default_record = !self.settings.default_record,
-            "show_session_panel" => {
-                self.settings.show_session_panel = !self.settings.show_session_panel
-            }
-            "show_filer_panel" => self.settings.show_filer_panel = !self.settings.show_filer_panel,
-            "show_sender_panel" => {
-                self.settings.show_sender_panel = !self.settings.show_sender_panel
-            }
-            _ => {}
-        }
-        self.save_settings();
-        if key.starts_with("show_") {
-            self.refresh_terminal_sizes(cx);
-        }
-        cx.notify();
-    }
-
-    pub fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = next_theme(self.settings.theme);
-        self.set_theme(next);
-        cx.notify();
-    }
-
     pub fn set_language(&mut self, lang: &str, cx: &mut Context<Self>) {
         self.settings.ui_language = Some(crate::i18n::normalize_language(lang).to_string());
         self.sync_controller_languages();
         self.save_settings();
-        cx.notify();
-    }
-
-    pub fn reload_i18n(&mut self, cx: &mut Context<Self>) {
-        let dir = self.settings.i18n_dir.clone();
-        crate::i18n::reload(dir.as_deref().map(std::path::Path::new));
-        if let Some(language) = self.settings.ui_language.as_mut() {
-            *language = crate::i18n::normalize_language(language).to_string();
-        }
-        self.sync_controller_languages();
-        self.save_settings();
-        self.toast(self.tr("Language list reloaded").to_string());
         cx.notify();
     }
 
@@ -1360,143 +1186,10 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.settings.font_size = (self.settings.font_size + delta).clamp(8.0, 32.0);
-        self.save_settings();
-        self.refresh_terminal_sizes(cx);
-    }
-
-    pub fn adjust_line_height(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.settings.line_height = (self.settings.line_height + delta).clamp(1.0, 2.0);
-        self.save_settings();
-        self.refresh_terminal_sizes(cx);
-    }
-
-    pub fn cycle_right_click(&mut self, cx: &mut Context<Self>) {
-        self.settings.right_click = if self.settings.right_click == "menu" {
-            "copyPaste".into()
-        } else {
-            "menu".into()
-        };
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub fn cycle_default_backspace(&mut self, cx: &mut Context<Self>) {
-        self.settings.default_backspace = if self.settings.default_backspace == "controlH" {
-            "delete".into()
-        } else {
-            "controlH".into()
-        };
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub fn cycle_default_encoding(&mut self, cx: &mut Context<Self>) {
-        let mut options: Vec<Option<String>> = vec![None];
-        options.extend(crate::state::ENCODINGS.iter().map(|s| Some(s.to_string())));
-        let current = self.settings.default_encoding.clone();
-        let idx = options.iter().position(|o| *o == current).unwrap_or(0);
-        self.settings.default_encoding = options[(idx + 1) % options.len()].clone();
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub fn cycle_default_locale(&mut self, cx: &mut Context<Self>) {
-        let mut options: Vec<Option<String>> = vec![None];
-        options.extend(
-            crate::state::LOCALE_SUGGESTIONS
-                .iter()
-                .map(|s| Some(s.to_string())),
-        );
-        let current = self.settings.default_locale.clone();
-        let idx = options.iter().position(|o| *o == current).unwrap_or(0);
-        self.settings.default_locale = options[(idx + 1) % options.len()].clone();
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub fn adjust_scrollback(&mut self, delta: i64, cx: &mut Context<Self>) {
-        let value = self.settings.terminal_scrollback as i64 + delta;
-        self.settings.terminal_scrollback = value.clamp(1_000, 1_000_000) as u32;
-        self.save_settings();
-        cx.notify();
-    }
-
     pub fn request_reset_settings(&mut self, cx: &mut Context<Self>) {
         self.dialog = Some(Dialog::ConfirmResetSettings);
         self.focus_kind = FocusKind::Dialog;
         cx.notify();
     }
 
-    pub fn request_clear_history(&mut self, cx: &mut Context<Self>) {
-        self.dialog = Some(Dialog::ConfirmClearHistory);
-        self.focus_kind = FocusKind::Dialog;
-        cx.notify();
-    }
-
-    // --- Filer panel helpers ------------------------------------------------
-
-    pub fn toggle_filer_side(&mut self, cx: &mut Context<Self>) {
-        self.filer.show_local = !self.filer.show_local;
-        let side = if self.filer.show_local {
-            SideRef::FilerLocal
-        } else {
-            SideRef::FilerRemote
-        };
-        if self.filer.show_local {
-            let home = self.service.local_home();
-            self.load_local_browser(side, home, cx);
-        } else if self.filer.remote_session.is_some() {
-            self.load_remote_browser(side, None, cx);
-        }
-        cx.notify();
-    }
-
-    pub fn open_selected_local_file(&mut self, cx: &mut Context<Self>) {
-        let items = self.filer.local.selected_items();
-        if let Some(item) = items.first() {
-            if item.is_dir {
-                self.load_local_browser(SideRef::FilerLocal, item.path.clone(), cx);
-            } else if let Err(error) = self.service.open_local_path(&item.path) {
-                self.toast(self.tr_args(
-                    "Cannot open file: {error}",
-                    &[("error", &error.to_string())],
-                ));
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn perform_shortcut_for_command(&mut self, action: AppShortcut, cx: &mut Context<Self>) {
-        // Window-less variant used by menu items that map to shortcuts.
-        match action {
-            AppShortcut::NewSession => self.request_new_session(cx),
-            AppShortcut::CloseSession => {
-                if let Some(id) = self.active_session_id() {
-                    self.request_close_session(&id, cx);
-                }
-            }
-            AppShortcut::Find => self.open_find(cx),
-            AppShortcut::FindNext => self.trigger_find_next(cx),
-            AppShortcut::Clear => self.clear_active_terminal(cx),
-            AppShortcut::RevealCwd => self.reveal_cwd(cx),
-            AppShortcut::PrevTab => self.cycle_tab(false, cx),
-            AppShortcut::NextTab => self.cycle_tab(true, cx),
-            AppShortcut::SplitRight => self.split_active(crate::state::SplitDir::Row, cx),
-            AppShortcut::SplitDown => self.split_active(crate::state::SplitDir::Column, cx),
-            AppShortcut::PrevPane => self.cycle_pane(false),
-            AppShortcut::NextPane => self.cycle_pane(true),
-            AppShortcut::Copy => {
-                self.copy_selection(cx);
-            }
-            AppShortcut::Paste => self.paste_clipboard(cx),
-            AppShortcut::SelectAll => self.select_all(cx),
-            AppShortcut::PanelSessions => self.toggle_panel(crate::state::SidePanel::Sessions, cx),
-            AppShortcut::PanelFiler => self.toggle_panel(crate::state::SidePanel::Filer, cx),
-            AppShortcut::PanelSender => self.toggle_panel(crate::state::SidePanel::Sender, cx),
-            AppShortcut::Tab(n) => self.select_tab_number(n, cx),
-        }
-        cx.notify();
-    }
 }

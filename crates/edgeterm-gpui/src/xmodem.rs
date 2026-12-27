@@ -331,10 +331,6 @@ impl XmodemTransfer {
         self.inbox.push(bytes);
     }
 
-    pub fn has_ended(&self) -> bool {
-        self.ended.lock().is_some()
-    }
-
     /// Input the protocol did not consume, for the terminal: what came in
     /// after the transfer ended, and the tail of a failed one.
     pub fn leftover(&self) -> Vec<u8> {
@@ -347,10 +343,6 @@ impl XmodemTransfer {
     }
 
     /// Stops the transfer because of a local error; the peer is told.
-    pub fn fail(&self, error: TransferError) {
-        self.finish(Some(error), true);
-    }
-
     /// Stops the transfer without telling the peer (the session is gone).
     pub fn abandon(&self, message: &str) {
         self.finish(Some(TransferError::Failed(message.to_string())), false);

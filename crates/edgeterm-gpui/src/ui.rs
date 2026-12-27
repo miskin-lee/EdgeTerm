@@ -1789,7 +1789,7 @@ impl EdgeTermApp {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let width = self.dock_side_width();
+        let width = self.dock_side_width(dock);
         let height = self.bottom_dock_height();
         let inner = self.render_dock_area(dock, panels, theme, cx);
         match dock {

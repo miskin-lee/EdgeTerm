@@ -33,15 +33,6 @@ impl ThemeMode {
     pub fn is_light(self) -> bool {
         matches!(self, ThemeMode::Light | ThemeMode::SerialxLight)
     }
-
-    pub fn as_key(self) -> &'static str {
-        match self {
-            ThemeMode::Dark => "dark",
-            ThemeMode::Light => "light",
-            ThemeMode::SerialxDark => "serialx-dark",
-            ThemeMode::SerialxLight => "serialx-light",
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -50,7 +41,6 @@ pub struct Theme {
     pub bg_app: u32,
     pub bg_panel: u32,
     pub bg_panel_alt: u32,
-    pub bg_terminal: u32,
     pub bg_field: u32,
     pub bg_active: u32,
     pub bg_hover: u32,
@@ -70,8 +60,6 @@ pub struct Theme {
     pub dir_label: u32,
     pub symlink_label: u32,
     pub panel_session: u32,
-    pub panel_sender: u32,
-    pub panel_filer: u32,
     pub tag_colors: [u32; 8],
     pub term_bg: u32,
     pub term_fg: u32,
@@ -97,7 +85,6 @@ impl Theme {
             bg_app: 0x181818,
             bg_panel: 0x181818,
             bg_panel_alt: 0x1f1f1f,
-            bg_terminal: 0x1f1f1f,
             bg_field: 0x313131,
             bg_active: 0x04395e,
             bg_hover: 0x2a2d2e,
@@ -117,8 +104,6 @@ impl Theme {
             dir_label: 0x9cdcfe,
             symlink_label: 0xc586c0,
             panel_session: 0x6ea8fe,
-            panel_sender: 0xff9f66,
-            panel_filer: 0x59d6b2,
             tag_colors: [
                 0xf14c4c, 0xf0883e, 0xe3b341, 0x3fb950, 0x39c5cf, 0x4ea1f3, 0xbc8cff, 0xdb61a2,
             ],
@@ -139,7 +124,6 @@ impl Theme {
             bg_app: 0xf8f8f8,
             bg_panel: 0xf8f8f8,
             bg_panel_alt: 0xffffff,
-            bg_terminal: 0xffffff,
             bg_field: 0xffffff,
             bg_active: 0xe8e8e8,
             bg_hover: 0xf2f2f2,
@@ -159,8 +143,6 @@ impl Theme {
             dir_label: 0x26569e,
             symlink_label: 0x652d90,
             panel_session: 0x2563eb,
-            panel_sender: 0xc2410c,
-            panel_filer: 0x087f6b,
             tag_colors: [
                 0xcd3131, 0xc2410c, 0xa16207, 0x15803d, 0x0e7490, 0x005fb8, 0x7c3aed, 0xbe185d,
             ],
@@ -181,7 +163,6 @@ impl Theme {
             bg_app: 0x0f1116,
             bg_panel: 0x0e1015,
             bg_panel_alt: 0x13161c,
-            bg_terminal: 0x0b0d11,
             bg_field: 0x13161c,
             bg_active: 0x34365e,
             bg_hover: 0x181b23,
@@ -201,8 +182,6 @@ impl Theme {
             dir_label: 0x62b0f5,
             symlink_label: 0xb98af5,
             panel_session: 0x62b0f5,
-            panel_sender: 0xf2b45c,
-            panel_filer: 0x4fc9dc,
             tag_colors: [
                 0xef8a83, 0xf29a5c, 0xe3c26b, 0x4fc38a, 0x4fc9dc, 0x62b0f5, 0xb98af5, 0xec8fc6,
             ],
@@ -223,7 +202,6 @@ impl Theme {
             bg_app: 0xf4f4f2,
             bg_panel: 0xfbfbf9,
             bg_panel_alt: 0xf7f7f5,
-            bg_terminal: 0xffffff,
             bg_field: 0xffffff,
             bg_active: 0xe7e7e2,
             bg_hover: 0xf0f0ec,
@@ -243,8 +221,6 @@ impl Theme {
             dir_label: 0x2f7fd4,
             symlink_label: 0x8a3ee0,
             panel_session: 0x2f7fd4,
-            panel_sender: 0xb2740b,
-            panel_filer: 0x0f8593,
             tag_colors: [
                 0xcb4b40, 0xc25e12, 0x9a7b0a, 0x2f8a5b, 0x0f8593, 0x2f7fd4, 0x8a3ee0, 0xc2408c,
             ],
@@ -269,7 +245,4 @@ impl Theme {
         }
     }
 
-    pub fn color(hex: u32) -> Rgba {
-        rgb(hex)
-    }
 }

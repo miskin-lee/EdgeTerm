@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use crate::panel_dock::{DockSlot, PanelName};
+use crate::panel_dock::{DockSlot, MIN_PANEL_PX, PanelName};
+use crate::layout::{MIN_PANE_PX, SPLITTER_PX};
 use crate::settings::{
-    BOTTOM_MAX, BOTTOM_MIN, BOTTOM_MIN_SENDER, SENDER_COMPACT_H, SIDEBAR_MAX, SIDEBAR_MIN,
+    BOTTOM_MIN, BOTTOM_MIN_SENDER, SENDER_COMPACT_H, SIDEBAR_MIN,
 };
 use crate::state::{
     ContextAction, ContextItem, ContextMenu, DockDrag, EdgeTermApp, MENU_H, PanelDropTarget,
@@ -35,9 +36,7 @@ impl EdgeTermApp {
     ) {
         let start = if dock == DockSlot::Bottom { y } else { x };
         let start_size = match dock {
-            DockSlot::Left | DockSlot::Right => {
-                self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
-            }
+            DockSlot::Left | DockSlot::Right => self.sidebar_width_px(dock),
             DockSlot::Bottom => self.bottom_dock_height(),
         };
         self.drag = Some(DockDrag::PanelSize {
@@ -118,8 +117,8 @@ impl EdgeTermApp {
                     return;
                 }
                 let pos = if direction == SplitDir::Row { x } else { y };
-                // A pane never gets smaller than 120px along the split axis.
-                let min = (120.0 / extent).min(0.5);
+                // A pane never gets smaller than MIN_PANE_PX along the split axis.
+                let min = (MIN_PANE_PX / extent).min(0.5);
                 let low = min - start_sizes[index];
                 let high = start_sizes[index + 1] - min;
                 if low > high {
@@ -144,27 +143,30 @@ impl EdgeTermApp {
                 let mut changed = false;
                 match dock {
                     DockSlot::Left => {
-                        let next = (start_size + (x - start)).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                        let max = self.sidebar_max_width().max(SIDEBAR_MIN);
+                        let next = (start_size + (x - start)).clamp(SIDEBAR_MIN, max);
                         if (next - self.settings.sidebar_width).abs() > 0.01 {
                             self.settings.sidebar_width = next;
                             changed = true;
                         }
                     }
                     DockSlot::Right => {
-                        let next = (start_size - (x - start)).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-                        if (next - self.settings.sidebar_width).abs() > 0.01 {
-                            self.settings.sidebar_width = next;
+                        let max = self.sidebar_max_width().max(SIDEBAR_MIN);
+                        let next = (start_size - (x - start)).clamp(SIDEBAR_MIN, max);
+                        if (next - self.settings.right_sidebar_width).abs() > 0.01 {
+                            self.settings.right_sidebar_width = next;
                             changed = true;
                         }
                     }
                     DockSlot::Bottom => {
+                        let max = self.bottom_drag_max();
                         if start_size <= SENDER_COMPACT_H + 0.5 {
                             // Dragging the compact bar upwards expands it and
                             // enters the 120–600 range; dragging down does nothing.
                             if y < start - 2.0 {
                                 self.settings.sender_collapsed = false;
                                 self.settings.bottom_height = (BOTTOM_MIN_SENDER + (start - y))
-                                    .clamp(BOTTOM_MIN_SENDER, BOTTOM_MAX);
+                                    .clamp(BOTTOM_MIN_SENDER, max.max(BOTTOM_MIN_SENDER));
                                 changed = true;
                             }
                         } else {
@@ -173,7 +175,7 @@ impl EdgeTermApp {
                             } else {
                                 BOTTOM_MIN
                             };
-                            let next = (start_size + (start - y)).clamp(min, BOTTOM_MAX);
+                            let next = (start_size + (start - y)).clamp(min, max.max(min));
                             if (next - self.settings.bottom_height).abs() > 0.01 {
                                 self.settings.bottom_height = next;
                                 changed = true;
@@ -195,7 +197,7 @@ impl EdgeTermApp {
                 b,
             } => {
                 let per_weight = (extent / total_weight.max(0.001)).max(0.001);
-                let min = 72.0 / per_weight;
+                let min = MIN_PANEL_PX / per_weight;
                 let pos = if self.settings.dock_of(a) == DockSlot::Bottom {
                     x
                 } else {
@@ -280,12 +282,12 @@ impl EdgeTermApp {
             return None;
         }
         let left_w = if !self.dock_panels(DockSlot::Left).is_empty() {
-            self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            self.sidebar_width_px(DockSlot::Left)
         } else {
             0.0
         };
         let right_w = if !self.dock_panels(DockSlot::Right).is_empty() {
-            self.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            self.sidebar_width_px(DockSlot::Right)
         } else {
             0.0
         };
@@ -333,9 +335,10 @@ impl EdgeTermApp {
             }
         }
         // Preview where a newly shown dock would appear.
-        let main_x = left_w + if left_w > 0.0 { 5.0 } else { 0.0 };
-        let main_w = (w - left_w - right_w - 10.0).max(1.0);
-        let main_h = (h - bottom_h - if bottom_h > 0.0 { 5.0 } else { 0.0 }).max(1.0);
+        let gap = |size: f32| if size > 0.0 { SPLITTER_PX } else { 0.0 };
+        let main_x = left_w + gap(left_w);
+        let main_w = (w - left_w - right_w - gap(left_w) - gap(right_w)).max(1.0);
+        let main_h = (h - bottom_h - gap(bottom_h)).max(1.0);
         let preview_w = 240.0f32.min(main_w * 0.3);
         let preview_h = 180.0f32.min(h * 0.35);
         let area = match dock {

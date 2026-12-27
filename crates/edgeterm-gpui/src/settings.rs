@@ -214,6 +214,8 @@ pub struct Settings {
     pub panel_docks: PanelDocks,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f32,
+    #[serde(default = "default_sidebar_width")]
+    pub right_sidebar_width: f32,
     #[serde(default = "default_bottom_height")]
     pub bottom_height: f32,
     #[serde(default)]
@@ -276,6 +278,7 @@ impl Default for Settings {
             show_sender_panel: false,
             panel_docks: PanelDocks::default(),
             sidebar_width: default_sidebar_width(),
+            right_sidebar_width: default_sidebar_width(),
             bottom_height: default_bottom_height(),
             sender_collapsed: false,
             background_opacity: default_background_opacity(),
@@ -475,6 +478,7 @@ impl Settings {
             self.background_image = None;
         }
         self.sidebar_width = self.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.right_sidebar_width = self.right_sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.bottom_height = self.bottom_height.clamp(BOTTOM_MIN, BOTTOM_MAX);
         self.background_opacity = self.background_opacity.min(100);
         self.sender_repeat_every = self.sender_repeat_every.clamp(1, 86_400);
@@ -549,10 +553,6 @@ impl Settings {
             Some(language) => language.as_str(),
             None => crate::i18n::normalize_language(crate::i18n::detect_system_language()),
         }
-    }
-
-    pub fn is_zh(&self) -> bool {
-        self.ui_language() == crate::i18n::BUILTIN_ZH_CN
     }
 
     pub fn panel_visible(&self, panel: PanelName) -> bool {
