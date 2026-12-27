@@ -48,6 +48,14 @@ const EVENT_QUEUE_CAPACITY: usize = 2048;
 /// launcher (and on some systems the opened application) finished. A reaper
 /// thread collects the child so it cannot linger as a zombie.
 fn spawn_detached(command: &mut std::process::Command) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // The GUI binary has no console; without this flag `cmd /C start`
+        // would open a console window that flashes while it launches.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = command.spawn().map_err(err)?;
     let _ = std::thread::Builder::new()
         .name("edgeterm-open".into())

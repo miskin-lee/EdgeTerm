@@ -43,11 +43,11 @@
 ### 2.1 结构与运行时
 
 - 常量：`MAX_APP_DATA_BYTES = 64 MiB`、`MAX_BACKGROUND_BYTES = 8 MiB`、`EVENT_QUEUE_CAPACITY = 2048`（`app.rs:40-44`）。
-- `runtime()`（`app.rs:64-73`）：进程级 tokio 多线程 runtime（线程名前缀 `edgeterm-core`），SSH/SFTP/FTP/Telnet 及需要 `spawn_blocking` 的文件操作共用。
-- `spawn_detached`（`app.rs:50-58`）：`Command::spawn` 后交给 `edgeterm-open` 线程 `wait()`，打开路径/URL/外部应用不阻塞调用方。
-- `AppService` 字段（`app.rs:76-86`）：`sessions: SessionManager`、`store: Store`、`auth_prompts: AuthPrompts`、`host_key_changes: HostKeyChanges`、`transfers: Transfers`、`ssh_transports: SshTransports`、`transfer_access: TransferAccess`、`local_scope: LocalScope`、`host: ChannelHost`。
-- `AppService::new()`（`app.rs:90-104`）：创建有界事件通道并载入 `Store::load()`，返回 `(Arc<Self>, Receiver<CoreEvent>)`。
-- `event_sink()` / `progress(transfer)`（`app.rs:106-112`）分别返回 `Arc<dyn EventSink>` 与带 transfer id 的 `Arc<dyn ProgressSink>`。
+- `runtime()`（`app.rs:72-81`）：进程级 tokio 多线程 runtime（线程名前缀 `edgeterm-core`），SSH/SFTP/FTP/Telnet 及需要 `spawn_blocking` 的文件操作共用。
+- `spawn_detached`（`app.rs:50-66`）：`Command::spawn` 后交给 `edgeterm-open` 线程 `wait()`，打开路径/URL/外部应用不阻塞调用方；Windows 下先给命令加上 `CREATE_NO_WINDOW`，避免无控制台的 GUI 进程通过 `cmd /C start` 打开文件/URL 时弹出控制台窗口。
+- `AppService` 字段（`app.rs:84-94`）：`sessions: SessionManager`、`store: Store`、`auth_prompts: AuthPrompts`、`host_key_changes: HostKeyChanges`、`transfers: Transfers`、`ssh_transports: SshTransports`、`transfer_access: TransferAccess`、`local_scope: LocalScope`、`host: ChannelHost`。
+- `AppService::new()`（`app.rs:98-112`）：创建有界事件通道并载入 `Store::load()`，返回 `(Arc<Self>, Receiver<CoreEvent>)`。
+- `event_sink()` / `progress(transfer)`（`app.rs:114-120`）分别返回 `Arc<dyn EventSink>` 与带 transfer id 的 `Arc<dyn ProgressSink>`。
 
 ### 2.2 公开 API 分组
 
@@ -60,30 +60,30 @@
 | 会话 | `open_session`(267)、`accept_host_key`(463)、`answer_auth_prompt`(472)、`close_session`(476)、`list_sessions`(497)、`write_session`(501)、`write_session_bytes`(505)、`resize_session`(509)、`session_cwd`(514) | 见 2.3 |
 | 配置查询 | `default_recording_dir`(518)、`list_serial_ports`(522) | |
 | 本地文件 | `local_home`(528)、`local_hostname`(532)、`local_list`(536)、`local_parent`(542)、`local_mkdir`(546)、`local_create_file`(551)、`local_is_directory`(556)、`open_local_path`(560)、`open_with_dialog`(578)、`open_url`(597)、`open_local_with_app`(615)、`local_rename`(632)、`local_remove`(638)、`local_copy_into`(652) | `local_list` 会把结果目录登记进 `LocalScope`；写操作先 `require_entry`/`require_dir`；`open_*` 用 `spawn_detached` |
-| 远端文件 | `sftp_home`(667)、`sftp_list`(671)、`sftp_canonicalize`(675)、`sftp_mkdir`(683)、`sftp_create_file`(688)、`sftp_rename`(695)、`sftp_remove`(702)、`sftp_download`(726)、`sftp_upload`(753)、`sftp_download_directory`(781)、`sftp_upload_directory`(809)、`cancel_transfer`(836)、`grant_transfer_path`(842) | 组装 `SftpRequest`；下载/上传及目录传输方法以 `checked_absolute` 校验本地路径，并要求 `LocalScope` 允许或 `TransferAccess` 已授权（`app.rs:726-835`）；`sftp_remove` 只作用于远端路径 |
+| 远端文件 | `sftp_home`(667)、`sftp_list`(671)、`sftp_canonicalize`(675)、`sftp_mkdir`(683)、`sftp_create_file`(688)、`sftp_rename`(695)、`sftp_remove`(702)、`sftp_download`(726)、`sftp_upload`(753)、`sftp_download_directory`(781)、`sftp_upload_directory`(809)、`cancel_transfer`(836)、`grant_transfer_path`(842) | 组装 `SftpRequest`；下载/上传及目录传输方法以 `checked_absolute` 校验本地路径，并要求 `LocalScope` 允许或 `TransferAccess` 已授权（`app.rs:734-843`）；`sftp_remove` 只作用于远端路径 |
 | ZMODEM/XMODEM 磁盘 | `zmodem_file_info`(846)、`zmodem_read_chunk`(850)、`zmodem_create_file`(854)、`zmodem_write_chunk`(858)、`zmodem_finish_file`(862) | 经 `transfer_io`，只接受 `TransferAccess` 已授权路径 |
 | 字体/外观 | `list_system_fonts`(868)、`system_monospace_family`(872)、`save_startup_theme`(878)、`save_startup_compatibility_mode`(882)、`save_background_image`(886)、`background_image_path`(934)、`read_background_image`(940)、`delete_background_image`(950) | 背景图校验格式/大小、复制到配置目录并清理未引用的旧副本 |
 | 工具 | `progress_callback`(1036)、`block_on`(1043) | `block_on` 供 UI 层在非 async 上下文中执行 core future |
 
 ### 2.3 `open_session` / `start_session` 流程
 
-`open_session`（`app.rs:267-285`）调用 `start_session`（`app.rs:287-461`）并在非取消错误时写日志：
+`open_session`（`app.rs:274-293`）调用 `start_session`（`app.rs:294-469`）并在非取消错误时写日志：
 
-1. **会话 id 与连接取消登记**：id 为空则生成 UUID；`ssh_transports.begin_connect(&id)` 返回 `ActiveConnect`，若已取消立即返回 `ConnectionClosed` 风格错误（`app.rs:295-305`）。
-2. **档案解析与密码合并**：`profile.id` 非空时从 `store.get` 取出已保存档案并 `merge_secrets`（Dialog 新输入的非空密码/口令覆盖旧值，否则沿用已存值）；否则使用内联 profile（快速连接）（`app.rs:306-313`）。
-3. **命令通道**：`tokio_mpsc::channel(COMMAND_QUEUE=256)`；`make_info` 生成 `SessionInfo`；录制器按 `profile.record` 按需创建（SSH/SFTP 在握手成功后创建，避免认证失败留下空文件）（`app.rs:314-322, 414`）。
-4. **按协议启动**（`app.rs:325-451`）：
+1. **会话 id 与连接取消登记**：id 为空则生成 UUID；`ssh_transports.begin_connect(&id)` 返回 `ActiveConnect`，若已取消立即返回 `ConnectionClosed` 风格错误（`app.rs:303-313`）。
+2. **档案解析与密码合并**：`profile.id` 非空时从 `store.get` 取出已保存档案并 `merge_secrets`（Dialog 新输入的非空密码/口令覆盖旧值，否则沿用已存值）；否则使用内联 profile（快速连接）（`app.rs:314-321`）。
+3. **命令通道**：`tokio_mpsc::channel(COMMAND_QUEUE=256)`；`make_info` 生成 `SessionInfo`；录制器按 `profile.record` 按需创建（SSH/SFTP 在握手成功后创建，避免认证失败留下空文件）（`app.rs:322-330, 422`）。
+4. **按协议启动**（`app.rs:333-459`）：
    - `Ftp`：`spawn_blocking(ftp::connect)` 后 `ftp::spawn` 启动 owner 线程，并保留控制 socket 克隆用于关闭时 `shutdown` 唤醒阻塞读；
    - `Local`：`local::spawn(..., cols, rows)` 启动 PTY 线程；
    - `Serial`：`serial::spawn` 返回 owner 线程 `JoinHandle`；
    - `Telnet`：`telnet::connect().await` 后 `telnet::spawn`，附加 `AutoLogin::new(&profile, now)`；
    - `Ssh`：优先尝试 `reuse_session_id` 对应的 `SshTransports::get` → `connect_on` 复用已认证传输；否则 `AuthPrompter::ui(...)` + `ssh::connect(profile, jump_chain, prompter, cancel, cols, rows)`；返回 `HostKeyChanged` 时注册一次性 id 并直接返回 `OpenSessionOutcome::HostKeyChanged`；成功后 `ssh_transports.register(&id, ...)` 再 `ssh::spawn`；
    - `Sftp`：同样支持复用（`connect_sftp_on`）或 `ssh::connect_sftp`（新认证），`ssh::spawn_sftp` 无终端界面。
-5. **登记会话**：`sessions.insert(SessionHandle { info, tx, encoding: terminal_encoding(&profile), owner_thread, close_cancel, close_socket })`，返回 `Connected { info }`（`app.rs:452-460`）。
+5. **登记会话**：`sessions.insert(SessionHandle { info, tx, encoding: terminal_encoding(&profile), owner_thread, close_cancel, close_socket })`，返回 `Connected { info }`（`app.rs:460-468`）。
 
-`close_session(id, cancel_pending)`（`app.rs:476-495`）：撤销连接中状态并注销 SSH 传输映射 → 移除 `SessionHandle` → 置位 `close_cancel` → 若是 FTP 则 `close_socket.shutdown(Both)` → 发送 `SessionCommand::Close` 并丢弃发送端 → 串口会话 `join` owner 线程并处理 panic 错误。
+`close_session(id, cancel_pending)`（`app.rs:489-508`）：撤销连接中状态并注销 SSH 传输映射 → 移除 `SessionHandle` → 置位 `close_cancel` → 若是 FTP 则 `close_socket.shutdown(Both)` → 发送 `SessionCommand::Close` 并丢弃发送端 → 串口会话 `join` owner 线程并处理 panic 错误。
 
-`accept_host_key(id)`（`app.rs:463-470`）：`host_key_changes.peek(id)`（过期/未知返回错误）→ `ssh::accept_host_key(host, port, public_key)` 重写 `known_hosts` → 成功后 `forget(id)`。
+`accept_host_key(id)`（`app.rs:476-483`）：`host_key_changes.peek(id)`（过期/未知返回错误）→ `ssh::accept_host_key(host, port, public_key)` 重写 `known_hosts` → 成功后 `forget(id)`。
 
 ---
 
@@ -137,7 +137,7 @@
 
 - 路径辅助：`credentials_path_for`(1371)、`groups_path_for`(1375)、`sender_commands_path_for`(1379)、`command_history_path_for`(1383)、`appearance_path_for`(1387)；`portable_data_dir()`(1396) 检查可执行文件旁 `data/`；`config_dir()`(1408) 返回便携目录或 `dirs::config_dir()/EdgeTerm`。
 - 上限：`MAX_SAVED_COMMANDS = 1000`、`MAX_COMMAND_HISTORY = 5000`、`MAX_HISTORY_COMMAND_LEN = 500`（`store.rs:20-22`）。
-- 文件：`sessions.json`、`credentials.json`、`session_groups.json`、`sender_commands.json`、`command_history.json`、`appearance.json`（后者的 `Appearance`/`WindowGeometry` 定义在 892/910）；背景图副本位于配置目录 `backgrounds/`（由 `app.rs:886-960` 管理）。
+- 文件：`sessions.json`、`credentials.json`、`session_groups.json`、`sender_commands.json`、`command_history.json`、`appearance.json`（后者的 `Appearance`/`WindowGeometry` 定义在 892/910）；背景图副本位于配置目录 `backgrounds/`（由 `app.rs:894-968` 管理）。
 
 ### 6.2 凭据保险库
 
@@ -349,7 +349,7 @@
 - `graphics_compat.rs`：`InjectedVariable`（23）与被注入变量全局表 `INJECTED`（29）；`apply()`(43) 在应用启动前按配置写入环境变量（Linux 禁用 WebKitGTK dmabuf 等；WebView2 参数用于旧环境兼容）；`injected()`(33) 供本地 shell 启动时恢复原始环境，避免污染子进程。
 - `nvidia_quirk.rs`：仅在 Linux 启用；`collect`(57) 读 sysfs 判 NVIDIA 专有驱动主 GPU，`session_type`(94)/`is_hyprland`(125) 判会话环境，`plan`(143) 决定是否注入 `WEBKIT_DISABLE_DMABUF_RENDERER`/`__NV_DISABLE_EXPLICIT_SYNC` 等（尊重用户已有设置，`ESCAPE_HATCH_VARS` 40），`apply`(186)、`injected`(178)。
 - `logging.rs`：`MAX_BYTES = 1 MiB`（18），`LOG` 文件全局锁（20）；`install()`(24) 打开日志并安装 panic hook；`record(level, args)`(31) 格式化写入；`open_log()`(60) 轮转保留一个 `.1`；`log_dir()`(116) 与 `timestamp()`(126)。
-- 日志宏在 core 内广泛使用（如 `crate::log_error!`，见 `app.rs:282`、`session/ssh.rs`、`store.rs` 等）。
+- 日志宏在 core 内广泛使用（如 `crate::log_error!`，见 `app.rs:290`、`session/ssh.rs`、`store.rs` 等）。
 
 ---
 
@@ -361,6 +361,6 @@
   2. 输出先 8ms/64KiB 聚合（`session/mod.rs:25-29, 349-385`），减少事件与 UI 重绘。
   3. 所有持久化写入走 `write_owner_only` 原子替换 + 独立写线程；损坏文件隔离并阻止覆盖（`store.rs:824-880, 1254-1300, 1422-1545`）。
   4. 凭据与公开档案分离，信封使用机器+用户派生密钥加密；跨机/跨账户不可解密（`store.rs:42-116`）。
-  5. 主机密钥变更必须由后端一次性 id 确认后重写 `known_hosts`（`app.rs:463-470`、`session/host_keys.rs:16-64`、`session/ssh.rs:719-783`）。
+  5. 主机密钥变更必须由后端一次性 id 确认后重写 `known_hosts`（`app.rs:476-483`、`session/host_keys.rs:16-64`、`session/ssh.rs:719-783`）。
   6. 本地写入受 `LocalScope` 与 `TransferAccess` 双重白名单限制；递归删除拒绝根且不跟随符号链接；传输落盘使用临时文件 + 备份 + 原子替换（`fs_local.rs:350-428`、`session/transfer.rs:25-230`）。
   7. 错误结构化：`ErrorCode` + 模板 + 参数，`classify_message` 保证跨越通道后仍可本地化（`error.rs:29, 234, 548-680`）。

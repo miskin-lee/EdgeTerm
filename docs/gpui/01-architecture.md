@@ -69,8 +69,8 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 设计不变量（由代码结构与注释明确）：
 
 1. **core 不依赖任何 GUI 框架**（`crates/edgeterm-core/src/lib.rs:1-5`）。它只通过 `session::EventSink` / `ProgressSink` 两个 trait 向外汇报输出、状态、认证挑战和传输进度（`crates/edgeterm-core/src/session/mod.rs:40-62`），宿主实现位于 `crates/edgeterm-core/src/host.rs`。
-2. **UI 只通过 `AppService` 和两个共享管理员访问 core**：GPUI 层持有一份 `service.store`（用于 `flush()`、`flush` 之外的少量直接访问）与 `service` 其他字段，但所有业务操作都走 `AppService` 上的方法。`AppService` 公开字段包括 `sessions`、`store`、`auth_prompts`、`host_key_changes`、`transfers`、`ssh_transports`、`transfer_access`、`local_scope`（`crates/edgeterm-core/src/app.rs:76-86`）。
-3. **事件传递使用有界队列 + 背压**：`AppService::new` 建立容量 `EVENT_QUEUE_CAPACITY = 2048` 的 `async_channel`（`app.rs:42-44, 90-104`）；`ChannelHost::send` 在队列满时 `send_blocking` 而不是丢弃或无限堆积（`host.rs:44-56`）。
+2. **UI 只通过 `AppService` 和两个共享管理员访问 core**：GPUI 层持有一份 `service.store`（用于 `flush()`、`flush` 之外的少量直接访问）与 `service` 其他字段，但所有业务操作都走 `AppService` 上的方法。`AppService` 公开字段包括 `sessions`、`store`、`auth_prompts`、`host_key_changes`、`transfers`、`ssh_transports`、`transfer_access`、`local_scope`（`crates/edgeterm-core/src/app.rs:84-94`）。
+3. **事件传递使用有界队列 + 背压**：`AppService::new` 建立容量 `EVENT_QUEUE_CAPACITY = 2048` 的 `async_channel`（`app.rs:42-44, 98-112`）；`ChannelHost::send` 在队列满时 `send_blocking` 而不是丢弃或无限堆积（`host.rs:44-56`）。
 4. **会话输出先聚合再上报**：每个会话的 `OutputPump` 攒批，最大 64 KiB，读循环空闲时最多等 `OUTPUT_FLUSH_DELAY = 8ms` 再 flush（`session/mod.rs:25-29, 349-385`）；GPUI 侧再按最多 256 条事件一批应用（`crates/edgeterm-gpui/src/state.rs:1782-1813`）。
 5. **所有本地持久化写盘都在专用后台线程**：`Store` 的 `Writer` 线程（`store.rs:1422-1510`）与 GPUI 设置的单写线程（`settings.rs:22-58`），通过 owner-only 临时文件 + rename 原子替换（`store.rs:1519`，`write_owner_only`）。
 
@@ -83,7 +83,7 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 | 文件 | 职责（详见 02-core-analysis.md） |
 | --- | --- |
 | `lib.rs` | 导出 15 个模块；`nvidia_quirk` 仅 Linux/Unix 测试启用（`lib.rs:16-17`） |
-| `app.rs` | `AppService`：唯一 UI 入口；全局 tokio runtime（`runtime()`，`app.rs:64`） |
+| `app.rs` | `AppService`：唯一 UI 入口；全局 tokio runtime（`runtime()`，`app.rs:72`） |
 | `host.rs` | `CoreEvent`（Output/State/AuthPrompt/Progress）、`ChannelHost`、`EventProgress` |
 | `error.rs` | `ErrorKind`、`ErrorCode`（结构化错误码 + 英文模板/本地化键 + 参数）、`AppError`、`classify_message` |
 | `model.rs` | `SessionProfile`/`SessionGroup`/`SessionInfo`/`AppData` 等序列化模型与 `split_command_line` |
@@ -192,12 +192,12 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 | 执行体 | 归属 | 说明 |
 | --- | --- | --- |
 | GPUI 主线程 / 前台执行器 | `edgeterm-gpui` | 渲染、输入、状态变更；`EdgeTermApp` 的所有 `&mut self` 动作都在这里 |
-| tokio 多线程 runtime `edgeterm-core` | `core::app::runtime()`（`app.rs:64-73`） | SSH/SFTP、FTP 连接、Telnet、cwd 查询、本地文件异步操作的公共 runtime；`AppService` 的 `async fn` 在其上轮询 |
+| tokio 多线程 runtime `edgeterm-core` | `core::app::runtime()`（`app.rs:72-81`） | SSH/SFTP、FTP 连接、Telnet、cwd 查询、本地文件异步操作的公共 runtime；`AppService` 的 `async fn` 在其上轮询 |
 | 兜底 runtime `edgeterm-session` | `session::spawn_detached`（`session/mod.rs:82-116`） | 当 `SharedTransport` 等被在没有 runtime 的线程（如 UI 事件循环）丢弃时，仍能异步发送 disconnect |
-| 每会话任务/线程 | `session/*` | SSH/Telnet/SSH-SFTP 为 tokio 任务；本地 shell 为 PTY 读取线程 + 输出聚合线程 + 命令队列线程（`session/local.rs:48-130` 注释）；串口为阻塞 owner 线程（返回值用于关闭时 join）；FTP 连接在 `spawn_blocking` 完成，随后启动 owner 线程（`session/ftp.rs:188`，`app.rs:326-341`） |
+| 每会话任务/线程 | `session/*` | SSH/Telnet/SSH-SFTP 为 tokio 任务；本地 shell 为 PTY 读取线程 + 输出聚合线程 + 命令队列线程（`session/local.rs:48-130` 注释）；串口为阻塞 owner 线程（返回值用于关闭时 join）；FTP 连接在 `spawn_blocking` 完成，随后启动 owner 线程（`session/ftp.rs:188`，`app.rs:334-349`） |
 | `edgeterm-store` 线程 | `store::Writer`（`store.rs:1434-1510`） | 串行执行所有 store 文件写盘与 `flush` 屏障；线程起不来时回退为调用方直写 |
 | `edgeterm-settings` 线程 | `settings.rs:22-58` | 串行写 `gpui-settings.json`；`Settings::flush()` 通过屏障等待 |
-| `edgeterm-open` 回收线程 | `app.rs:46-58` `spawn_detached` | 打开文件/URL/外部程序时不等待子进程，由回收线程 `wait()` 防止僵尸 |
+| `edgeterm-open` 回收线程 | `app.rs:46-66` `spawn_detached` | 打开文件/URL/外部程序时不等待子进程，由回收线程 `wait()` 防止僵尸；Windows 下为 `cmd /C start` 等启动器加 `CREATE_NO_WINDOW`，避免弹出控制台窗口 |
 | 其它短线程 | `fs_local` 拖拽清理、录制写线程等 | 见 02-core-analysis.md |
 
 ### 5.2 事件传递与背压
@@ -214,15 +214,15 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 - 普通文本：`EdgeTermApp::write_session_input`（`state.rs:3214-3229`）——tmux 可见时路由到活动 pane，否则 `AppService::write_session` → `SessionManager::write_text`（按会话编码编码、4 MiB 上限、`try_send` 到容量 256 的命令队列，`session/mod.rs:267-302`）。
 - 二进制协议数据（X/YMODEM）：`write_session_bytes` → `SessionManager::write_confirmed`（`session/mod.rs:304-314`），等待 owner 真正写入并 flush 后回复，提供背压。
-- resize：`AppService::resize_session` → `SessionCommand::Resize`（`app.rs:509-512`）。
+- resize：`AppService::resize_session` → `SessionCommand::Resize`（`app.rs:522-525`）。
 - 写入失败不会静默：`SessionManager::dispatch` 对满队列返回 `retry` 错误（"session … is busy; the command was not queued"），UI 侧以 toast/错误文本提示。
 
 ### 5.4 文件与传输
 
 - 远端文件系统统一抽象：`SftpRequest::{Home, List, Canonicalize, Mkdir, CreateFile, Remove, Rename, Download, DownloadDirectory, Upload, UploadDirectory}` 与 `SftpResponse`（`session/mod.rs:118-180`）；SSH 由 russh-sftp 实现，FTP 由 suppaftp 实现。
-- 进度通过 `ProgressSink`（`AppService` 创建带 transfer id 的 `EventProgress`，`app.rs:110-112`、`host.rs:95-113`）回到 `CoreEvent::Progress`；SFTP/FTP 侧由 `ProgressReporter` 节流到 50ms 一次（`session/transfer.rs:330-368`）。
+- 进度通过 `ProgressSink`（`AppService` 创建带 transfer id 的 `EventProgress`，`app.rs:114-120`、`host.rs:95-113`）回到 `CoreEvent::Progress`；SFTP/FTP 侧由 `ProgressReporter` 节流到 50ms 一次（`session/transfer.rs:330-368`）。
 - 传输可取消：`Transfers` 管理活动传输的 `CancelFlag`（`session/transfer.rs:376-475`），复制在分块之间检查并清理半成品/回滚备份。
-- ZMODEM/XMODEM 的本地磁盘 I/O 不经 WebView，而是经 `AppService` 的 `zmodem_*` 方法（`app.rs:846-866`）在 `transfer_io.rs` 中以 1 MiB 分块、基于 `TransferAccess` 授权路径完成。
+- ZMODEM/XMODEM 的本地磁盘 I/O 不经 WebView，而是经 `AppService` 的 `zmodem_*` 方法（`app.rs:859-877`）在 `transfer_io.rs` 中以 1 MiB 分块、基于 `TransferAccess` 授权路径完成。
 
 ### 5.5 定时器与后台循环（GPUI）
 
@@ -271,10 +271,10 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 | 机制 | 保护对象 | 位置 |
 | --- | --- | --- |
 | `TransferAccess` | ZMODEM/XMODEM 本地读写；仅来自原生对话框/系统拖入授权；最多 256 条；文件精确、目录递归、区分读写 | `transfer_access.rs:18-130` |
-| `LocalScope` | Filer 本地写操作（建/删/改名/复制目标）；仅允许 `local_list` 展示过的目录 | `local_scope.rs:40-160`、`app.rs:536-540` |
-| `checked_absolute` / 扩展名校验 | 数据导入导出路径（绝对、无 `..`、`.edgeterm`、≤ 64 MiB） | `app.rs:180-235`、`store.rs:1016-1040` |
+| `LocalScope` | Filer 本地写操作（建/删/改名/复制目标）；仅允许 `local_list` 展示过的目录 | `local_scope.rs:40-160`、`app.rs:544-548` |
+| `checked_absolute` / 扩展名校验 | 数据导入导出路径（绝对、无 `..`、`.edgeterm`、≤ 64 MiB） | `app.rs:188-243`、`store.rs:1016-1040` |
 | 路径净化与符号链接拒绝 | 远端文件名 → 本地子路径、上传计划、目录遍历；递归删除拒绝根且不跟随符号链接 | `session/transfer.rs:25-80, 206-330`、`fs_local.rs:350-428` |
-| 主机密钥变更一次性 id | 接受变更时从后端登记中取回握手所见的公钥 | `session/host_keys.rs:16-64`、`app.rs:463-470` |
+| 主机密钥变更一次性 id | 接受变更时从后端登记中取回握手所见的公钥 | `session/host_keys.rs:16-64`、`app.rs:471-478` |
 | 认证挑战一次性/超时 | keyboard-interactive 回答一次性、180s 超时、不落盘 | `session/auth.rs:26-92` |
 | 本地作用域内临时目录 | 远程编辑与拖拽暂存目录私有权限（Unix 0700）并拒绝符号链接 | `fs_local.rs:634-697`（GPUI 侧远程编辑路径） |
 
