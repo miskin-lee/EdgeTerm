@@ -558,7 +558,10 @@ impl EdgeTermApp {
                     }
                 };
                 if delta != 0.0 {
-                    this.scroll_tab_strip_by(&wheel_pane, delta, cx);
+                    // GPUI's wheel delta points opposite to DOM scroll
+                    // offsets, so invert it to keep tabs scrolling with the
+                    // wheel direction.
+                    this.scroll_tab_strip_by(&wheel_pane, -delta, cx);
                 }
             }))
             .child(content);

@@ -1092,7 +1092,11 @@ impl EdgeTermApp {
             }
             return true;
         }
-        if mods.shift && key == "enter" && focus == FocusKind::SenderInput {
+        if key == "enter"
+            && (mods.shift || mods.control || mods.platform)
+            && !mods.alt
+            && focus == FocusKind::SenderInput
+        {
             self.sender.input.insert("\n");
             cx.notify();
             return true;

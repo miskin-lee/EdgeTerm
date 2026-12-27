@@ -470,6 +470,7 @@ impl EdgeTermApp {
             div()
                 .flex_grow(1.0)
                 .min_w(px(0.0))
+                .min_h(px(0.0))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -493,15 +494,32 @@ impl EdgeTermApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_1()
-                                .child(div().w(px(110.0)).child(self.render_text_field(
-                                    &self.sender.search.value,
-                                    self.sender.search.cursor,
-                                    search_focused,
-                                    theme,
-                                    "Search",
-                                    20.0,
-                                    false,
-                                )))
+                                .child(
+                                    div()
+                                        .w(px(110.0))
+                                        .cursor_text()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                // Close the More popup here so the
+                                                // root click handler keeps the
+                                                // search field focused.
+                                                this.sender.more_open = false;
+                                                this.sender.page = 0;
+                                                this.focus_kind = FocusKind::SenderSearch;
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(self.render_text_field(
+                                            &self.sender.search.value,
+                                            self.sender.search.cursor,
+                                            search_focused,
+                                            theme,
+                                            "Search",
+                                            20.0,
+                                            false,
+                                        )),
+                                )
                                 .child(small_button("◀", theme).clickable(
                                     cx.listener(|this, _, _, cx| this.sender_prev_page(cx)),
                                 ))
@@ -569,17 +587,29 @@ impl EdgeTermApp {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .child(div().flex_grow(1.0).min_w(px(0.0)).max_w(px(150.0)).child(
-                        self.render_text_field(
-                            &self.sender.name.value,
-                            self.sender.name.cursor,
-                            name_focused,
-                            theme,
-                            self.tr("Command name"),
-                            22.0,
-                            false,
-                        ),
-                    ))
+                    .child(
+                        div()
+                            .flex_grow(1.0)
+                            .min_w(px(0.0))
+                            .max_w(px(150.0))
+                            .cursor_text()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.focus_kind = FocusKind::SenderName;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(self.render_text_field(
+                                &self.sender.name.value,
+                                self.sender.name.cursor,
+                                name_focused,
+                                theme,
+                                self.tr("Command name"),
+                                22.0,
+                                false,
+                            )),
+                    )
                     .child(small_button(save_label, theme).clickable(cx.listener(
                         |this, event: &gpui::ClickEvent, _, cx| {
                             let position = event.position();
@@ -600,6 +630,14 @@ impl EdgeTermApp {
                     .flex_grow(1.0)
                     .min_h(px(64.0))
                     .overflow_hidden()
+                    .cursor_text()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.focus_kind = FocusKind::SenderInput;
+                            cx.notify();
+                        }),
+                    )
                     .child(self.render_text_field(
                         &self.sender.input.value,
                         self.sender.input.cursor,
