@@ -30,16 +30,18 @@ fn localize_ssh_warning(language: &str, raw: &str) -> String {
             .strip_prefix("jump host ")
             .and_then(|value| value.split_once(": "))
         {
+            let error = crate::i18n::localize_diagnostic_text(language, error);
             return crate::i18n::translate(
                 language,
                 "{alias}: jump host {hop}: {error}",
-                &[("alias", alias), ("hop", hop), ("error", error)],
+                &[("alias", alias), ("hop", hop), ("error", error.as_str())],
             );
         }
+        let error = crate::i18n::localize_diagnostic_text(language, rest);
         return crate::i18n::translate(
             language,
             "{alias}: {error}",
-            &[("alias", alias), ("error", rest)],
+            &[("alias", alias), ("error", error.as_str())],
         );
     }
     raw.to_string()

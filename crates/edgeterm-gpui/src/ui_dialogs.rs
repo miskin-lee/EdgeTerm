@@ -1229,7 +1229,7 @@ impl EdgeTermApp {
                     .text_size(px(11.0))
                     .line_height(gpui::relative(1.35))
                     .text_color(rgb(theme.fg_dim))
-                    .child(self.tr(text).to_string()),
+                    .child(self.error_text(text)),
             )
     }
 
@@ -2752,7 +2752,7 @@ impl EdgeTermApp {
             ));
         }
         if let Some(error) = error {
-            let error = self.tr(&error).to_string();
+            let error = self.error_text(&error);
             body = body.child(
                 div()
                     .text_color(rgb(theme.red))
@@ -2964,7 +2964,7 @@ impl EdgeTermApp {
                 .child(self.tr_args("In {location}", &[("location", &location)])),
         );
         if let Some(error) = error {
-            let error = self.tr(&error).to_string();
+            let error = self.error_text(&error);
             body = body.child(
                 div()
                     .text_color(rgb(theme.red))

@@ -1027,7 +1027,7 @@ impl XmodemController {
             Ok(info) => info,
             Err(error) => {
                 self.release();
-                let detail = self.localize_error(&error.to_string());
+                let detail = self.language.localize_error(&error);
                 self.report(
                     self.tr_args(
                         "{label} failed: {error}",
@@ -1109,7 +1109,7 @@ impl XmodemController {
         let label = "XMODEM";
         if let Err(error) = self.service.zmodem_create_file(&target).await {
             self.release();
-            let detail = self.localize_error(&error.to_string());
+            let detail = self.language.localize_error(&error);
             self.report(
                 self.tr_args(
                     "{label} failed: {error}",

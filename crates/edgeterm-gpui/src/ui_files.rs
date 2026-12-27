@@ -343,7 +343,7 @@ impl EdgeTermApp {
                     .child(if browser.loading {
                         self.tr("Loading…").to_string()
                     } else if let Some(error) = &browser.error {
-                        self.tr(error).to_string()
+                        self.error_text(error)
                     } else {
                         self.tr("Empty folder").to_string()
                     }),
@@ -574,7 +574,7 @@ impl EdgeTermApp {
         let title = self.side_title(side);
         let selected = browser.selected.len();
         let footer = if let Some(error) = &browser.error {
-            self.tr(error).to_string()
+            self.error_text(error)
         } else if browser.loading {
             self.tr("Loading…").to_string()
         } else {
@@ -759,7 +759,7 @@ impl EdgeTermApp {
                     div()
                         .text_color(rgb(theme.red))
                         .truncate()
-                        .child(self.tr(message)),
+                        .child(self.error_text(message)),
                 );
             }
         } else {

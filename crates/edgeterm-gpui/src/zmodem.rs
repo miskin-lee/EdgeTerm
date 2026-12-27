@@ -469,9 +469,7 @@ impl ZmodemController {
                                                 });
                                             }
                                             Err(error) => {
-                                                problem = Some(
-                                                    self.localize_detail(&error.to_string()),
-                                                );
+                                                problem = Some(self.language.localize_error(&error));
                                                 break;
                                             }
                                         }

@@ -879,7 +879,7 @@ impl EdgeTermApp {
                 div()
                     .text_color(rgb(theme.red))
                     .truncate()
-                    .child(error.clone()),
+                    .child(self.error_text(error)),
             );
         }
         container = container.child(toolbar);
@@ -1743,7 +1743,7 @@ impl EdgeTermApp {
                     }))
                     .text_color(rgb(theme.fg_dim))
                     .text_size(px(11.0))
-                    .child(self.tr(message)),
+                    .child(self.error_text(message)),
             );
         }
         if session.profile.kind == SessionKind::Ssh

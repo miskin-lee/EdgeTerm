@@ -1566,9 +1566,26 @@ impl EdgeTermApp {
         t(self.lang(), key)
     }
 
+    /// Localizes an error or diagnostic message using its structured code
+    /// when it came from the core, or its locale key otherwise.
+    pub fn error_text(&self, message: &str) -> String {
+        crate::i18n::localize_diagnostic_text(self.lang(), message)
+    }
+
     /// Translate `key` and substitute `{name}` placeholders with `args`.
+    /// Error parameters are localized through the structured error model.
     pub fn tr_args(&self, key: &str, args: &[(&str, &str)]) -> String {
-        crate::i18n::translate(self.lang(), key, args)
+        let language = self.lang();
+        let mut text = t(language, key).to_string();
+        for (name, value) in args {
+            let value = if *name == "error" {
+                crate::i18n::localize_diagnostic_text(language, *value)
+            } else {
+                (*value).to_string()
+            };
+            text = text.replace(&format!("{{{name}}}"), &value);
+        }
+        text
     }
 
     /// Translate `key` and replace each `{}` placeholder with the matching
@@ -2009,6 +2026,8 @@ impl EdgeTermApp {
     }
 
     pub fn session_failed(&mut self, session_id: &str, message: String, cx: &mut Context<Self>) {
+        let original = message;
+        let message = self.error_text(&original);
         let failed_line = self.tr_args(
             "[connection failed: {message}]",
             &[("message", message.as_str())],
@@ -2016,7 +2035,7 @@ impl EdgeTermApp {
         let cancelled_message = t(self.lang(), "Connection cancelled").to_string();
         let cancelled_line = format!("\r\n{}\r\n", self.tr("[connection cancelled]"));
         if let Some(session) = self.sessions.get_mut(session_id) {
-            if message.to_ascii_lowercase().contains("cancel") {
+            if original.to_ascii_lowercase().contains("cancel") {
                 // Cancelled auth / connect: show as closed unless it was
                 // explicitly removed by the user.
                 if session.state == ConnState::Connecting {
@@ -2702,7 +2721,9 @@ impl EdgeTermApp {
             }
             CoreEvent::State { id, state, message } => {
                 let lang = self.lang().to_string();
-                let message = message.map(|message| crate::i18n::t(&lang, &message).to_string());
+                let message = message.map(|message| {
+                    crate::i18n::localize_diagnostic_text(&lang, &message)
+                });
                 let closed_line = format!(
                     "\r\n{} {}\r\n",
                     crate::i18n::t(&lang, "[session closed]"),

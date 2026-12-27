@@ -234,9 +234,9 @@ impl BufferedFileWriter {
 /// detail. Anything still unrecognized is an external technical detail and is
 /// returned unchanged.
 pub fn localize_detail(language: &crate::i18n::LanguageContext, raw: &str) -> String {
-    let translated = language.t(raw);
-    if translated != raw {
-        return translated;
+    let localized = language.localize_message(raw);
+    if localized != raw {
+        return localized;
     }
     if let Some(rest) = raw.strip_prefix("read of ")
         && let Some((length, rest)) = rest.split_once(" bytes exceeds the ")
@@ -247,60 +247,12 @@ pub fn localize_detail(language: &crate::i18n::LanguageContext, raw: &str) -> St
             &[("length", length), ("size", size)],
         );
     }
-    if let Some(path) = raw.strip_prefix("not a regular file: ") {
-        return language.translate("not a regular file: {path}", &[("path", path)]);
-    }
-    if let Some(path) = raw.strip_prefix("refusing to write through the link at ") {
-        return language.translate(
-            "refusing to write through the link at {path}",
-            &[("path", path)],
-        );
-    }
-    if let Some(path) = raw.strip_prefix("file has no usable name: ") {
-        return language.translate("file has no usable name: {path}", &[("path", path)]);
-    }
-    if let Some(rest) = raw.strip_prefix("ZMODEM write chunk exceeds ")
-        && let Some(size) = rest.strip_suffix(" bytes")
-    {
-        return language.translate(
-            "ZMODEM write chunk exceeds {size} bytes",
-            &[("size", size)],
-        );
-    }
-    if let Some(rest) = raw.strip_prefix("ZMODEM read length must be between 1 and ")
-        && let Some(size) = rest.strip_suffix(" bytes")
-    {
-        return language.translate(
-            "ZMODEM read length must be between 1 and {size} bytes",
-            &[("size", size)],
-        );
-    }
+
     if let Some(error) = raw.strip_prefix("invalid chunk encoding: ") {
         return language.translate(
             "invalid chunk encoding: {error}",
             &[("error", error)],
         );
-    }
-    if let Some(error) = raw.strip_prefix("local folder preparation failed: ") {
-        return language.translate(
-            "local folder preparation failed: {error}",
-            &[("error", error)],
-        );
-    }
-    if let Some(error) = raw.strip_prefix("local file commit failed: ") {
-        return language.translate("local file commit failed: {error}", &[("error", error)]);
-    }
-    if let Some(error) = raw.strip_prefix("local folder scan failed: ") {
-        return language.translate("local folder scan failed: {error}", &[("error", error)]);
-    }
-    if let Some(path) = raw.strip_prefix("local path is not a regular file: ") {
-        return language.translate(
-            "local path is not a regular file: {path}",
-            &[("path", path)],
-        );
-    }
-    if let Some(path) = raw.strip_prefix("invalid transfer target: ") {
-        return language.translate("invalid transfer target: {path}", &[("path", path)]);
     }
     raw.to_string()
 }

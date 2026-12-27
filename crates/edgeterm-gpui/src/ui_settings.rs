@@ -1010,7 +1010,7 @@ impl EdgeTermApp {
                     .border_color(rgb(theme.red))
                     .text_color(rgb(theme.red))
                     .text_size(px(11.0))
-                    .child(error.clone()),
+                    .child(self.error_text(error)),
             );
         }
 
@@ -1125,7 +1125,7 @@ impl EdgeTermApp {
                     div()
                         .text_color(rgb(theme.red))
                         .text_size(px(12.0))
-                        .child(self.tr(message).to_string()),
+                        .child(self.error_text(message)),
                 );
             }
         }
@@ -1280,7 +1280,7 @@ impl EdgeTermApp {
                 div()
                     .text_color(rgb(theme.fg_dim))
                     .text_size(px(11.0))
-                    .child(self.tr(&message).to_string()),
+                    .child(self.error_text(&message)),
             );
         }
         let buttons = div()

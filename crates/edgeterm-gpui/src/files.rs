@@ -1297,7 +1297,8 @@ impl EdgeTermApp {
                         true,
                         Some(transfer_for_task.clone()),
                     ) {
-                        failed.push(format!("{}: {error}", item.name));
+                        let detail = i18n::localize_diagnostic_text(&lang, &error.to_string());
+                        failed.push(format!("{}: {detail}", item.name));
                     }
                 }
                 if failed.is_empty() {
@@ -1341,7 +1342,8 @@ impl EdgeTermApp {
                     )
                     .await
                 {
-                    failed.push(format!("{}: {error}", item.name));
+                    let detail = i18n::localize_diagnostic_text(&lang, &error.to_string());
+                    failed.push(format!("{}: {detail}", item.name));
                 }
             }
             if failed.is_empty() {

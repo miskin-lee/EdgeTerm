@@ -462,6 +462,67 @@ pub fn translate(language: &str, key: &str, params: &[(&str, &str)]) -> String {
     text
 }
 
+/// Renders an `AppError` using its structured code and ordered arguments.
+pub fn localize_app_error(language: &str, error: &edgeterm_core::error::AppError) -> String {
+    if error.code() == edgeterm_core::error::ErrorCode::External {
+        return localize_diagnostic_text(language, error.message());
+    }
+    localize_coded(language, error.code(), error.params())
+}
+
+/// Localizes a diagnostic string that may have lost its typed `AppError`
+/// across a task or channel boundary. Known core messages are classified back
+/// into their structured code; locale keys are translated directly.
+pub fn localize_diagnostic_text(language: &str, message: &str) -> String {
+    let (code, params) = edgeterm_core::error::classify_message(message);
+    if code != edgeterm_core::error::ErrorCode::External {
+        return localize_coded(language, code, &params);
+    }
+    let direct = t(language, message);
+    if direct != message {
+        direct.to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+fn localize_coded(
+    language: &str,
+    code: edgeterm_core::error::ErrorCode,
+    params: &[String],
+) -> String {
+    let template = code.template();
+    if template.is_empty() {
+        return String::new();
+    }
+    let mut args: Vec<(String, String)> = Vec::new();
+    let mut rest = template;
+    let mut index = 0;
+    while let Some(open) = rest.find('{') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            break;
+        };
+        if let Some(value) = params.get(index) {
+            let localized = if edgeterm_core::error::classify_message(value).0
+                != edgeterm_core::error::ErrorCode::External
+            {
+                localize_diagnostic_text(language, value)
+            } else {
+                value.clone()
+            };
+            args.push((after_open[..close].to_string(), localized));
+        }
+        index += 1;
+        rest = &after_open[close + 1..];
+    }
+    let refs: Vec<(&str, &str)> = args
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    translate(language, template, &refs)
+}
+
 /// A cheaply cloneable language handle for background controllers and workers.
 ///
 /// `EdgeTermApp::set_language` updates every handle it owns, so long-running
@@ -496,6 +557,16 @@ impl LanguageContext {
     pub fn translate(&self, key: &str, params: &[(&str, &str)]) -> String {
         let code = self.code();
         translate(&code, key, params)
+    }
+
+    pub fn localize_error(&self, error: &edgeterm_core::error::AppError) -> String {
+        let code = self.code();
+        localize_app_error(&code, error)
+    }
+
+    pub fn localize_message(&self, message: &str) -> String {
+        let code = self.code();
+        localize_diagnostic_text(&code, message)
     }
 }
 

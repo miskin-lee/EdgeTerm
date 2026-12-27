@@ -1665,7 +1665,7 @@ impl EdgeTermApp {
                 .shadow_lg()
                 .text_color(rgb(theme.fg))
                 .text_size(px(12.0))
-                .child(self.tr(toast).to_string()),
+                .child(self.error_text(toast)),
         )
     }
 

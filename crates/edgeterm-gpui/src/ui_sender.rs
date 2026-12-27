@@ -637,7 +637,7 @@ impl EdgeTermApp {
                     .text_color(rgb(theme.red))
                     .text_size(px(10.0))
                     .truncate()
-                    .child(self.tr(error).to_string()),
+                    .child(self.error_text(error)),
             );
         }
         let body = div()
