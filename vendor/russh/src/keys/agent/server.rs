@@ -22,7 +22,6 @@ use crate::keys::key::PrivateKeyWithHashAlg;
 const MAX_AGENT_FRAME_LEN: usize = 256 * 1024;
 
 #[derive(Clone)]
-#[allow(clippy::type_complexity)]
 struct KeyStore(Arc<RwLock<HashMap<Vec<u8>, (Arc<PrivateKey>, Option<Instant>, Vec<Constraint>)>>>);
 
 impl KeyStore {

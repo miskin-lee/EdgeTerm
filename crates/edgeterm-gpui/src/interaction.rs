@@ -47,7 +47,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn begin_pane_split_drag(
         &mut self,
         path: Vec<usize>,
@@ -70,7 +69,6 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn begin_panel_slot_drag(
         &mut self,
         dock: DockSlot,

@@ -55,7 +55,6 @@ impl EdgeTermApp {
             .child(div().flex_1().min_w(px(0.0)).child(control))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn display_stepper_control(
         &self,
         field: DisplayField,

@@ -181,7 +181,6 @@ pub use limited_string::LimitedString;
 pub use name_list::NameList;
 
 pub(crate) mod macros {
-    #[allow(clippy::crate_in_macro_def)]
     macro_rules! map_err {
         ($result:expr) => {
             $result.map_err(|e| crate::Error::from(e))

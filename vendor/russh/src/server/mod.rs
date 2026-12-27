@@ -606,7 +606,6 @@ pub trait Handler: Sized {
     ///     Ok(())
     /// }
     /// ```
-    variables, clippy::too_many_arguments)]
     fn pty_request(
         &mut self,
         channel: ChannelId,

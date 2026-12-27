@@ -277,7 +277,6 @@ impl ZmodemController {
         let mut canceled = false;
         let mut send_canceled = false;
         let mut ended = false;
-        let mut failed = false;
         let mut last_report: Option<Instant> = None;
 
         loop {
@@ -288,7 +287,6 @@ impl ZmodemController {
                         && let Err(error) = self.flush_out(&mut out).await
                     {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                 }
@@ -298,7 +296,6 @@ impl ZmodemController {
                             "ZMODEM failed: no file is being sent",
                             TransferNoticeKind::Error,
                         );
-                        failed = true;
                         self.abort_sender(&mut sender, &mut out).await;
                         break;
                     };
@@ -310,14 +307,12 @@ impl ZmodemController {
                         Ok(data) => data,
                         Err(error) => {
                             self.report_error(&error, TransferNoticeKind::Error);
-                            failed = true;
                             self.abort_sender(&mut sender, &mut out).await;
                             break;
                         }
                     };
                     if let Err(error) = sender.submit_file(&data) {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         self.abort_sender(&mut sender, &mut out).await;
                         break;
                     }
@@ -337,7 +332,6 @@ impl ZmodemController {
                 SenderStep::FileCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                     if let Some(index) = current.take() {
@@ -367,7 +361,6 @@ impl ZmodemController {
                         );
                         if let Err(error) = sender.start_file(info) {
                             self.report_error(&error, TransferNoticeKind::Error);
-                            failed = true;
                             self.abort_sender(&mut sender, &mut out).await;
                             break;
                         }
@@ -376,7 +369,6 @@ impl ZmodemController {
                         last_report = None;
                     } else if let Err(error) = sender.finish() {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         self.abort_sender(&mut sender, &mut out).await;
                         break;
                     }
@@ -390,7 +382,7 @@ impl ZmodemController {
                             "ZMODEM: send canceled",
                             TransferNoticeKind::Success,
                         );
-                    } else if !failed && !ended && !canceled {
+                    } else if !ended && !canceled {
                         let count = sent_count.to_string();
                         let key = if sent_count == 1 {
                             "ZMODEM: sent {count} file"
@@ -414,7 +406,7 @@ impl ZmodemController {
                             "ZMODEM: transfer canceled",
                             TransferNoticeKind::Success,
                         );
-                    } else if !failed && !ended {
+                    } else if !ended {
                         self.report_text(
                             "ZMODEM failed: the other side canceled the transfer",
                             TransferNoticeKind::Error,
@@ -425,7 +417,6 @@ impl ZmodemController {
                 SenderStep::Idle => {
                     if let Err(error) = self.flush_out(&mut out).await {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                     if !files_selected {
@@ -440,7 +431,6 @@ impl ZmodemController {
                                     send_canceled = true;
                                     if let Err(error) = sender.finish() {
                                         self.report_error(&error, TransferNoticeKind::Error);
-                                        failed = true;
                                         self.abort_sender(&mut sender, &mut out).await;
                                         break;
                                     }
@@ -478,7 +468,6 @@ impl ZmodemController {
                                             &[("error", problem.as_str())],
                                             TransferNoticeKind::Error,
                                         );
-                                        failed = true;
                                         self.abort_sender(&mut sender, &mut out).await;
                                         break;
                                     }
@@ -489,7 +478,6 @@ impl ZmodemController {
                                     );
                                     if let Err(error) = sender.start_file(info) {
                                         self.report_error(&error, TransferNoticeKind::Error);
-                                        failed = true;
                                         self.abort_sender(&mut sender, &mut out).await;
                                         break;
                                     }
@@ -520,7 +508,6 @@ impl ZmodemController {
                             }
                             Err(error) => {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_sender(&mut sender, &mut out).await;
                                 break;
                             }
@@ -538,7 +525,6 @@ impl ZmodemController {
                                 sender.abort();
                             }
                             Err(_) => {
-                                ended = true;
                                 break;
                             }
                         },
@@ -594,7 +580,6 @@ impl ZmodemController {
                         && let Err(error) = self.flush_out(&mut out).await
                     {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                 }
@@ -603,7 +588,6 @@ impl ZmodemController {
                     if let Some(active_writer) = writer.as_mut() {
                         if let Err(error) = active_writer.push(&bytes).await {
                             self.report_error(&error, TransferNoticeKind::Error);
-                            failed = true;
                             self.abort_receiver(&mut receiver, &mut out).await;
                             break;
                         }
@@ -628,7 +612,6 @@ impl ZmodemController {
                     }
                     if let Err(error) = receiver.file_written(len) {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         self.abort_receiver(&mut receiver, &mut out).await;
                         break;
                     }
@@ -636,7 +619,6 @@ impl ZmodemController {
                 ReceiverStep::FileStarted { name, size } => {
                     if let Err(error) = self.flush_out(&mut out).await {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                     let safe = safe_offered_name(&name);
@@ -661,7 +643,6 @@ impl ZmodemController {
                         AskResult::Value(Some(path)) => {
                             if let Err(error) = self.service.zmodem_create_file(&path).await {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
@@ -672,7 +653,6 @@ impl ZmodemController {
                             last_bytes = 0;
                             if let Err(error) = receiver.accept_file_at(0) {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
@@ -680,7 +660,6 @@ impl ZmodemController {
                         AskResult::Value(None) => {
                             if let Err(error) = receiver.skip_file() {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
@@ -707,7 +686,6 @@ impl ZmodemController {
                 ReceiverStep::FileCompleted => {
                     if let Err(error) = self.flush_out(&mut out).await {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         break;
                     }
                     if let Some(mut active_writer) = writer.take() {
@@ -726,7 +704,6 @@ impl ZmodemController {
                             }
                             Err(error) => {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
@@ -785,7 +762,6 @@ impl ZmodemController {
                 ReceiverStep::Idle => {
                     if let Err(error) = self.flush_out(&mut out).await {
                         self.report_error(&error, TransferNoticeKind::Error);
-                        failed = true;
                         self.abort_receiver(&mut receiver, &mut out).await;
                         break;
                     }
@@ -798,7 +774,6 @@ impl ZmodemController {
                             }
                             Err(error) => {
                                 self.report_error(&error, TransferNoticeKind::Error);
-                                failed = true;
                                 self.abort_receiver(&mut receiver, &mut out).await;
                                 break;
                             }
@@ -816,7 +791,6 @@ impl ZmodemController {
                                 let _ = receiver.abort();
                             }
                             Err(_) => {
-                                ended = true;
                                 break;
                             }
                         },

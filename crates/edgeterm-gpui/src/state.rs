@@ -655,7 +655,7 @@ pub enum Dialog {
     HostKey {
         change: HostKeyChange,
         session_id: String,
-        profile: SessionProfile,
+        profile: Box<SessionProfile>,
         pane_id: PaneId,
     },
     Auth {
@@ -2261,7 +2261,7 @@ impl EdgeTermApp {
                             app.dialog = Some(Dialog::HostKey {
                                 change,
                                 session_id: session_id.clone(),
-                                profile,
+                                profile: Box::new(profile),
                                 pane_id,
                             });
                             app.focus_kind = FocusKind::Dialog;
@@ -6909,7 +6909,7 @@ pub enum SessionPanelRow {
         collapsed: bool,
     },
     Profile {
-        profile: SessionProfile,
+        profile: Box<SessionProfile>,
         depth: usize,
     },
 }
@@ -7011,7 +7011,7 @@ pub fn session_panel_sections(
         if let Some(members) = by_group.get(&key) {
             for profile in members {
                 rows.push(SessionPanelRow::Profile {
-                    profile: profile.clone(),
+                    profile: Box::new(profile.clone()),
                     depth,
                 });
                 count += 1;

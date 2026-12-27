@@ -109,7 +109,6 @@ pub struct TypeRun {
 /// name starts with what was typed, ignoring case, and keys that follow within
 /// `TYPE_SELECT_RESET_MS` extend it. A new run searches from the entry after
 /// the selected one. Returns `None` for a key that is not typing.
-#[allow(clippy::too_many_arguments)]
 pub fn type_to_select(
     entries: &[FileEntry],
     anchor: Option<&str>,

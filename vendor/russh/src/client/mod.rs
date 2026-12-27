@@ -1491,7 +1491,6 @@ impl Session {
         let reading = start_reading(stream_read, buffer, opening_cipher);
         pin!(reading);
 
-        #[allow(clippy::panic)] // false positive in select! macro
         while !self.common.disconnected {
             self.common.received_data = false;
             // Set whenever the keepalive timer elapses, even if no keepalive

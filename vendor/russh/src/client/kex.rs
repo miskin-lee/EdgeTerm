@@ -446,7 +446,6 @@ impl ClientKex {
                     return Err(Error::Kex);
                 }
 
-                #[allow(clippy::indexing_slicing, reason = "length checked")]
                 let r = Decoder::new(&input.buffer[1..])?;
                 ensure_end(&r)?;
 

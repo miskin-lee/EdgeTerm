@@ -91,7 +91,6 @@ impl EdgeTermApp {
         container.into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_dock_inner_splitter(
         &self,
         dock: DockSlot,

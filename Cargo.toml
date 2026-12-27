@@ -61,3 +61,7 @@ panic = "abort"
 
 [patch.crates-io]
 russh = { path = "vendor/russh" }
+
+[workspace.lints.clippy]
+# Render/event helper functions legitimately take many view parameters.
+too_many_arguments = "allow"

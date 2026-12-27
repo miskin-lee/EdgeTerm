@@ -263,7 +263,6 @@ impl AppService {
 
     /// Opens a session under a caller-minted id. See the original
     /// `open_session` command for the host-key and transport-reuse contract.
-    #[allow(clippy::too_many_arguments)]
     pub async fn open_session(
         &self,
         profile: SessionProfile,

@@ -256,7 +256,7 @@ impl<R: AsyncRead + AsyncWrite + Unpin + Send> Signer
 {
     type Error = AgentAuthError;
 
-    #[allow(clippy::manual_async_fn)]
+    
     fn auth_sign(
         &mut self,
         key: &AgentIdentity,

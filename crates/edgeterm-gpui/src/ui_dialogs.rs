@@ -739,7 +739,6 @@ impl EdgeTermApp {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn modal_card_panel(
         &self,
         title: &str,
@@ -963,7 +962,6 @@ impl EdgeTermApp {
         self.dialog_field_with_placeholder(key, label, "", secret, show_secret, theme, cx)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn dialog_field_with_placeholder(
         &self,
         key: &str,
@@ -2592,7 +2590,6 @@ impl EdgeTermApp {
 
     /// A confirmation dialog; `danger` paints the confirm button as
     /// destructive, matching the dialogs that delete or quit.
-    #[allow(clippy::too_many_arguments)]
     fn render_confirm_danger<F>(
         &self,
         title: &str,
@@ -2788,7 +2785,6 @@ impl EdgeTermApp {
         self.dialog_panel(&title, 520.0, theme, body.into_any_element(), buttons)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_delete_profile_dialog(
         &self,
         id: &str,
