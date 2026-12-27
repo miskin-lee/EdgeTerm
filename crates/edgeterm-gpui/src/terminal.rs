@@ -608,6 +608,17 @@ impl TerminalView {
         self.parser.screen_mut().set_scrollback(0);
     }
 
+    /// Moves the viewport `offset` lines above the live screen, clamped by
+    /// the screen model to the available scrollback.
+    pub fn set_scrollback_offset(&mut self, offset: usize) {
+        self.parser.screen_mut().set_scrollback(offset);
+    }
+
+    /// How many lines above the live screen the viewport currently sits.
+    pub fn scrollback_offset(&self) -> usize {
+        self.parser.screen().scrollback()
+    }
+
     pub fn clear(&mut self) {
         // Clear the buffer without replacing the parser: the shell still owns
         // the terminal modes it turned on (bracketed paste, alternate screen,

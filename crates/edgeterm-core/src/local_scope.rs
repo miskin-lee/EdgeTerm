@@ -187,60 +187,90 @@ pub(crate) fn checked_absolute(path: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    fn scope(showing: &[&str]) -> LocalScope {
+    fn test_root(tag: &str) -> PathBuf {
+        let raw =
+            std::env::temp_dir().join(format!("edgeterm-scope-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&raw).unwrap();
+        // Mirror what `local_list` stores: canonical, without the Windows
+        // verbatim prefix and expanded past any 8.3 short name.
+        crate::fs_local::strip_verbatim_prefix(std::fs::canonicalize(&raw).unwrap())
+    }
+
+    fn scope(showing: &[&Path]) -> LocalScope {
         let scope = LocalScope::default();
         for dir in showing {
-            scope.grant(Path::new(dir));
+            scope.grant(dir);
         }
         scope
     }
 
     #[test]
     fn an_entry_in_a_shown_folder_is_allowed() {
-        let scope = scope(&["/home/user/projects"]);
+        let root = test_root("entry");
+        let projects = root.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        let scope = scope(&[&projects]);
         assert!(
             scope
-                .require_entry("/home/user/projects/report.txt")
+                .require_entry(projects.join("report.txt").to_str().unwrap())
                 .is_ok()
         );
         // A name the folder does not hold yet: a new file or folder.
-        assert!(scope.require_entry("/home/user/projects/src").is_ok());
+        assert!(
+            scope
+                .require_entry(projects.join("src").to_str().unwrap())
+                .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn an_entry_beside_a_shown_folder_is_not() {
-        let scope = scope(&["/home/user/projects"]);
-        assert!(scope.require_entry("/home/user/.ssh/id_ed25519").is_err());
+        let root = test_root("beside");
+        let projects = root.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        let scope = scope(&[&projects]);
+        assert!(
+            scope
+                .require_entry(root.join("id_ed25519").to_str().unwrap())
+                .is_err()
+        );
         // A folder below the shown one is a different folder, and has not
         // been shown itself.
         assert!(
             scope
-                .require_entry("/home/user/projects/src/main.rs")
+                .require_entry(projects.join("src").join("main.rs").to_str().unwrap())
                 .is_err()
         );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_shown_folder_is_its_own_scope() {
-        let root = std::env::temp_dir().join(format!("edgeterm-scope-{}", uuid::Uuid::new_v4()));
+        let root = test_root("own");
         let projects = root.join("projects");
         std::fs::create_dir_all(&projects).unwrap();
         let scope = LocalScope::default();
         scope.grant(&projects);
         assert!(scope.require_dir(projects.to_str().unwrap()).is_ok());
         assert!(scope.require_dir(root.to_str().unwrap()).is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_path_that_climbs_out_is_refused() {
-        let scope = scope(&["/home/user/projects"]);
+        let root = test_root("climb");
+        let projects = root.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        let scope = scope(&[&projects]);
+        let escaped = projects.join("..").join("..").join("id_ed25519");
+        assert!(scope.require_entry(escaped.to_str().unwrap()).is_err());
         assert!(
             scope
-                .require_entry("/home/user/projects/../../.ssh/id_ed25519")
+                .require_dir(projects.join("..").to_str().unwrap())
                 .is_err()
         );
-        assert!(scope.require_dir("/home/user/projects/..").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -255,28 +285,35 @@ mod tests {
 
     #[test]
     fn a_relative_path_is_refused() {
-        let scope = scope(&["/home/user/projects"]);
+        let root = test_root("relative");
+        let projects = root.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        let scope = scope(&[&projects]);
         assert!(scope.require_entry("projects/report.txt").is_err());
         assert!(scope.require_entry("").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_folder_shown_again_keeps_one_entry() {
+        let root = test_root("again");
+        let projects = root.join("projects");
+        std::fs::create_dir_all(&projects).unwrap();
         let scope = LocalScope::default();
         {
             let dirs = scope.dirs.lock();
             assert!(dirs.is_empty());
         }
         for _ in 0..3 {
-            scope.grant(Path::new("/home/user/projects"));
+            scope.grant(&projects);
         }
         assert_eq!(scope.dirs.lock().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn the_oldest_folder_makes_way_once_the_list_is_full() {
-        let root = std::env::temp_dir().join(format!("edgeterm-scope-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = test_root("oldest");
         let scope = LocalScope::default();
         let dir = |index: usize| root.join(index.to_string());
         for index in 0..=MAX_DIRS {
@@ -288,6 +325,6 @@ mod tests {
         assert!(scope.require_dir(dir(0).to_str().unwrap()).is_err());
         assert!(scope.require_dir(dir(1).to_str().unwrap()).is_ok());
         assert!(scope.require_dir(dir(MAX_DIRS).to_str().unwrap()).is_ok());
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -65,12 +65,8 @@ impl EdgeTermApp {
         };
         match item {
             Some(entry) => {
-                let target = if entry.is_dir { "Open" } else { "Download" };
                 items.push(plain(
-                    self.tr_args(
-                        &format!("{target} {{name}}"),
-                        &[("name", &entry.name)],
-                    ),
+                    self.tr_args("Open {name}", &[("name", &entry.name)]),
                     ContextAction::FileOpen(side.clone(), entry.clone()),
                     busy,
                 ));

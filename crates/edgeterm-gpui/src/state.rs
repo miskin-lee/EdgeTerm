@@ -419,6 +419,12 @@ impl FormState {
         self.values.get_mut(&key)
     }
 
+    pub fn has_active_text(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|key| self.values.contains_key(key))
+    }
+
     pub fn active_text(&self) -> Option<&EditableText> {
         let key = self.active.as_ref()?;
         self.values.get(key)
@@ -1341,6 +1347,9 @@ pub struct EdgeTermApp {
     /// Concrete monospace family used when the settings leave the font unset.
     /// GPUI does not resolve the generic `monospace` name on every platform.
     pub monospace_family: String,
+    /// Installed families that draw Nerd Font symbols, used as fallbacks so
+    /// prompt glyphs still render when the buffer font lacks them.
+    pub symbol_fonts: Vec<String>,
 
     pub filer: FilerUi,
     pub file_browsers: BTreeMap<String, FileWorkspace>,
@@ -1350,6 +1359,9 @@ pub struct EdgeTermApp {
     pub remote_edits: crate::remote_edit::RemoteEdits,
     /// Remote files already downloaded for an external drag, keyed by path.
     pub remote_drag_staging: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
+    /// The terminal scrollbar being dragged and each terminal's track bounds.
+    pub terminal_scrollbar_drag: Option<String>,
+    pub terminal_scrollbar_bounds: Arc<Mutex<HashMap<String, Bounds<Pixels>>>>,
     /// The tmux pane a selection drag started in, and where each pane drew.
     pub tmux_selecting: Option<String>,
     pub tmux_pane_bounds: Arc<Mutex<HashMap<String, Bounds<Pixels>>>>,
@@ -1395,7 +1407,7 @@ impl EdgeTermApp {
     pub fn new(
         service: Arc<AppService>,
         event_rx: Receiver<CoreEvent>,
-        settings: Settings,
+        mut settings: Settings,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1422,10 +1434,26 @@ impl EdgeTermApp {
         let monospace_family = service
             .system_monospace_family()
             .unwrap_or_else(|| "monospace".to_string());
+        let mut symbol_fonts: Vec<String> = Vec::new();
+        for font in service.list_system_fonts() {
+            if font.symbols && !symbol_fonts.contains(&font.name) {
+                symbol_fonts.push(font.name);
+                if symbol_fonts.len() == 2 {
+                    break;
+                }
+            }
+        }
         let background_image_path = settings
             .background_image
             .as_deref()
-            .and_then(|name| service.background_image_path(name).ok());
+            .and_then(|name| service.background_image_path(name).ok())
+            .filter(|path| Path::new(path).is_file());
+        // The configured copy can disappear (manual cleanup, moved data
+        // directory); drop the dangling reference so settings match reality.
+        if settings.background_image.is_some() && background_image_path.is_none() {
+            settings.background_image = None;
+            let _ = settings.save();
+        }
         let mut command_history = CommandHistory::new();
         if settings.suggestions_enabled {
             command_history.load(service.list_command_history());
@@ -1480,6 +1508,7 @@ impl EdgeTermApp {
             cursor_visible: true,
             terminal_cell_w: initial_cell_w,
             monospace_family,
+            symbol_fonts,
             filer: FilerUi::default(),
             file_browsers: BTreeMap::new(),
             transfers: BTreeMap::new(),
@@ -1487,6 +1516,8 @@ impl EdgeTermApp {
             transfer_events,
             remote_edits,
             remote_drag_staging: Arc::new(Mutex::new(HashMap::new())),
+            terminal_scrollbar_drag: None,
+            terminal_scrollbar_bounds: Arc::new(Mutex::new(HashMap::new())),
             tmux_selecting: None,
             tmux_pane_bounds: Arc::new(Mutex::new(HashMap::new())),
             tmux_resize_drag: None,
@@ -1598,6 +1629,77 @@ impl EdgeTermApp {
         text
     }
 
+    /// Inserts committed input-method text into whichever non-terminal text
+    /// field currently has focus. Returns `false` when that focus is not a
+    /// text field the IME should feed.
+    pub fn ime_commit_focused(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.dialog.is_some() {
+            if matches!(self.dialog, Some(Dialog::Display)) && self.display_edit.is_some() {
+                self.edit_display_text(&text.replace(['\r', '\n'], " "));
+                return true;
+            }
+            let active_key = self.form.active.clone();
+            let numeric = matches!(active_key.as_deref(), Some("baud_rate") | Some("port"));
+            let cleaned: String = if numeric {
+                text.chars().filter(|ch| ch.is_ascii_digit()).collect()
+            } else {
+                text.replace(['\r', '\n'], " ")
+                    .chars()
+                    .filter(|ch| *ch != '\0')
+                    .collect()
+            };
+            if let Some(field) = self.form.active_text_mut() {
+                if !cleaned.is_empty() {
+                    field.insert(&cleaned);
+                }
+            }
+            return true;
+        }
+        match self.focus_kind.clone() {
+            FocusKind::SenderInput => {
+                self.sender.input.insert(text);
+                true
+            }
+            FocusKind::SenderName => {
+                self.sender.name.insert(&text.replace(['\r', '\n'], " "));
+                true
+            }
+            FocusKind::SenderSearch => {
+                self.sender.search.insert(&text.replace(['\r', '\n'], " "));
+                self.sender.page = 0;
+                true
+            }
+            FocusKind::Find if self.find.open => {
+                if self.find.select_query {
+                    self.find.query.clear();
+                    self.find.select_query = false;
+                }
+                let single: String = text
+                    .chars()
+                    .filter(|ch| *ch != '\r' && *ch != '\n' && !ch.is_control())
+                    .collect();
+                if !single.is_empty() {
+                    self.find.query.insert(&single);
+                    self.find.notice = None;
+                    self.run_find(true, true, cx);
+                }
+                true
+            }
+            FocusKind::SessionFilter => {
+                self.session_filter
+                    .insert(&text.replace(['\r', '\n'], " "));
+                true
+            }
+            FocusKind::FilerPath(_) => {
+                if let Some((_, edit)) = self.filer_path_edit.as_mut() {
+                    edit.insert(&text.replace(['\r', '\n'], " "));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn active_dialog_scroll(&self) -> gpui::ScrollHandle {
         match self.dialog {
             Some(Dialog::Session(_)) => self.session_dialog_scroll.clone(),
@@ -1662,10 +1764,29 @@ impl EdgeTermApp {
 
     pub fn refresh_sender_commands(&mut self) {
         self.sender_commands = self.service.list_sender_commands();
+        // Importing or syncing can remove the command being edited; leave
+        // that stale edit and restore whatever was in the composer before.
+        if let Some(id) = self.sender.editing_id.clone()
+            && !self.sender_commands.iter().any(|command| command.id == id)
+        {
+            self.sender.editing_id = None;
+            self.sender.error = None;
+            if let Some(draft) = self.sender.draft.take() {
+                self.sender.input = draft.input;
+                self.sender.name = draft.name;
+                self.sender.ending = draft.ending;
+                self.sender.color = draft.color;
+                self.sender.scope = draft.scope;
+            } else {
+                self.sender.name.clear();
+            }
+        }
     }
 
     pub fn toast(&mut self, message: impl Into<String>) {
-        self.toast = Some(message.into());
+        let message = message.into();
+        let language = self.lang();
+        self.toast = Some(crate::i18n::localize_diagnostic_text(language, &message));
     }
 
     // --- workspace helpers --------------------------------------------------
@@ -2060,6 +2181,18 @@ impl EdgeTermApp {
     }
 
     pub fn close_session_now(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        // An unloading file workspace must not leave its transfers running.
+        let active_transfers: Vec<String> = self
+            .transfers
+            .iter()
+            .filter(|(_, transfer)| {
+                transfer.session_id.as_deref() == Some(session_id) && !transfer.done
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for transfer_id in active_transfers {
+            self.cancel_transfer(&transfer_id, cx);
+        }
         let _ = self.service.close_session(session_id, false);
         let Some(mut session) = self.sessions.remove(session_id) else {
             return;
@@ -2072,6 +2205,7 @@ impl EdgeTermApp {
         self.file_browsers.remove(session_id);
         self.remote_edits.stop_session(session_id);
         self.terminal_bounds.lock().remove(session_id);
+        self.terminal_scrollbar_bounds.lock().remove(session_id);
         let pane_id = session.pane_id.clone();
         if let Some(pane) = self.panes.get_mut(&pane_id) {
             pane.tabs.retain(|id| id != session_id);
@@ -2596,6 +2730,18 @@ impl EdgeTermApp {
             .font_family
             .clone()
             .unwrap_or_else(|| self.monospace_family.clone())
+    }
+
+    /// The buffer font with installed Nerd Font symbol families appended as
+    /// fallbacks, mirroring the reference's `fontStack("mono", ...)` chain.
+    pub fn terminal_font(&self) -> gpui::Font {
+        let mut font = font(self.terminal_font_family());
+        if !self.symbol_fonts.is_empty() {
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(
+                self.symbol_fonts.clone(),
+            ));
+        }
+        font
     }
 
     pub fn panel_font_family(&self) -> String {
@@ -3140,9 +3286,9 @@ impl EdgeTermApp {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
 
-        // An input method owns Enter and Escape while it is composing.
-        if self.focus_kind == FocusKind::Terminal
-            && !self.ime_marked.is_empty()
+        // An input method owns Enter and Escape while it is composing, in
+        // text fields as well as the terminal.
+        if !self.ime_marked.is_empty()
             && !mods.modified()
             && (key == "enter" || key == "escape")
         {
@@ -3348,10 +3494,7 @@ impl EdgeTermApp {
                 && key.chars().all(|ch| ch.is_ascii_alphabetic());
             if action == crate::shortcuts::AppShortcut::Copy
                 && bare_ctrl_letter
-                && self
-                    .active_session()
-                    .map(|session| session.selection.is_none())
-                    .unwrap_or(true)
+                && !self.active_has_selection()
             {
                 self.handle_terminal_key(event, cx);
                 cx.notify();
@@ -4949,6 +5092,27 @@ impl EdgeTermApp {
         let Some(session) = self.active_session_mut() else {
             return;
         };
+        if session.tmux.as_ref().is_some_and(|tmux| tmux.visible) {
+            let mut selected = false;
+            if let Some(tmux) = session.tmux.as_mut()
+                && let Some(pane) = tmux
+                    .active_pane
+                    .as_deref()
+                    .and_then(|pane_id| tmux.panes.get_mut(pane_id))
+            {
+                let (_, total_rows) = pane.view.buffer_metrics();
+                let cols = pane.view.cols.saturating_sub(1);
+                let last = total_rows.saturating_sub(1);
+                pane.selection = Some(((0, 0), (last, cols)));
+                pane.drag_anchor = None;
+                selected = true;
+            }
+            if selected {
+                session.selection = None;
+                cx.notify();
+                return;
+            }
+        }
         let cols = session.term.as_ref().map(|term| term.cols).unwrap_or(1);
         let rows = session.scrollback_len + session.rows as usize;
         session.selection = Some(((0, 0), (rows.saturating_sub(1), cols.saturating_sub(1))));
@@ -5109,6 +5273,36 @@ impl EdgeTermApp {
             return;
         }
         let reported = session.reported_cwd.clone();
+        // The tmux active pane knows its own current path; prefer it over both
+        // OSC reports and the backend lookup, like the reference does.
+        if let Some(tmux) = session.tmux.as_ref().filter(|tmux| tmux.visible && tmux.connected)
+            && let Some(pane) = tmux.active_pane.as_deref()
+            && let Some(rx) = tmux.request_pane_cwd(pane)
+        {
+            let sid = session_id.clone();
+            cx.spawn(async move |this, cx| {
+                let path = rx.await.ok().flatten();
+                let _ = this.update(cx, |app, cx| {
+                    match path {
+                        Some(path) => {
+                            let path = if remote_capable {
+                                path
+                            } else {
+                                local_path_from_url_path(&path)
+                            };
+                            app.apply_reveal_cwd(&sid, path, remote_capable, cx);
+                        }
+                        None => {
+                            let message = app.tr("Cannot find working directory").to_string();
+                            app.toast(message);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         // An SSH shell's own OSC report wins: exact even inside sudo or a
         // nested shell, and needing no server round trip.
         if remote_capable && let Some(cwd) = reported {
@@ -5170,8 +5364,19 @@ impl EdgeTermApp {
         let has_selection = self
             .sessions
             .get(&session_id)
-            .and_then(|s| s.selection)
-            .is_some();
+            .map(|s| {
+                s.selection.is_some()
+                    || s.tmux
+                        .as_ref()
+                        .filter(|tmux| tmux.visible)
+                        .and_then(|tmux| {
+                            tmux.active_pane
+                                .as_ref()
+                                .and_then(|pane_id| tmux.panes.get(pane_id))
+                        })
+                        .is_some_and(|pane| pane.selection.is_some())
+            })
+            .unwrap_or(false);
         let labels = (
             self.tr("Copy").to_string(),
             self.tr("Paste").to_string(),
@@ -5397,14 +5602,14 @@ impl EdgeTermApp {
             }
             ContextAction::FileOpenWith(side, item, app) => {
                 if self.side_is_remote(&side) {
-                    self.toast("Open With is only available for local files");
+                    self.open_remote_with_app(&side, &item, Some(app), cx);
                 } else {
                     self.open_local_with_app(&item, &app, cx);
                 }
             }
             ContextAction::FileOpenWithDialog(side, item) => {
                 if self.side_is_remote(&side) {
-                    self.toast("Open With is only available for local files");
+                    self.open_remote_with_app(&side, &item, None, cx);
                 } else {
                     self.open_local_with_dialog(&item, cx);
                 }
@@ -5630,6 +5835,27 @@ impl EdgeTermApp {
                     self.paste_clipboard(cx);
                 }
             } else {
+                // Menu mode mirrors xterm's `rightClickSelectsWord`: the word
+                // under the pointer becomes the selection before the menu
+                // opens, so Copy acts on it immediately.
+                if let Some((row, col, _)) = self.session_cell_at(
+                    session_id,
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                ) {
+                    let span = self
+                        .sessions
+                        .get_mut(session_id)
+                        .and_then(|session| session.term.as_mut())
+                        .and_then(|term| term.word_span(row, col, false));
+                    if let Some(span) = span
+                        && let Some(session) = self.sessions.get_mut(session_id)
+                    {
+                        session.selection = Some(span);
+                        session.drag_anchor = Some(span.0);
+                        session.drag_moved = false;
+                    }
+                }
                 self.open_terminal_context_menu(
                     session_id.to_string(),
                     f32::from(event.position.x),
@@ -5760,6 +5986,94 @@ impl EdgeTermApp {
             term.scroll(delta_lines);
         }
         cx.notify();
+    }
+
+    pub fn begin_terminal_scrollbar(
+        &mut self,
+        session_id: &str,
+        y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_scrollbar_drag = Some(session_id.to_string());
+        self.drag_terminal_scrollbar(y, cx);
+        cx.notify();
+    }
+
+    pub fn drag_terminal_scrollbar(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some(session_id) = self.terminal_scrollbar_drag.clone() else {
+            return;
+        };
+        let Some(bounds) = self
+            .terminal_scrollbar_bounds
+            .lock()
+            .get(&session_id)
+            .copied()
+        else {
+            return;
+        };
+        let top = f32::from(bounds.origin.y);
+        let height = f32::from(bounds.size.height);
+        if height <= 0.0 {
+            return;
+        }
+        let Some(session) = self.sessions.get_mut(&session_id) else {
+            return;
+        };
+        let scrollback = session.scrollback_len;
+        if scrollback == 0 {
+            return;
+        }
+        let rows = session.rows.max(1) as f32;
+        let thumb_frac = (rows / (scrollback as f32 + rows)).clamp(0.04, 1.0);
+        let thumb_h = height * thumb_frac;
+        let max_top = (height - thumb_h).max(1.0);
+        let thumb_top = ((y - top) - thumb_h / 2.0).clamp(0.0, max_top);
+        let fraction_from_top = thumb_top / max_top;
+        let offset = ((1.0 - fraction_from_top) * scrollback as f32).round() as usize;
+        if let Some(term) = session.term.as_mut() {
+            term.set_scrollback_offset(offset);
+        }
+        cx.notify();
+    }
+
+    pub fn end_terminal_scrollbar(&mut self) {
+        self.terminal_scrollbar_drag = None;
+    }
+
+    pub fn tmux_pane_scrolled(
+        &mut self,
+        pane_id: &str,
+        delta_lines: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.active_session_id() else {
+            return;
+        };
+        if let Some(pane) = self
+            .sessions
+            .get_mut(&session_id)
+            .and_then(|session| session.tmux.as_mut())
+            .and_then(|tmux| tmux.panes.get_mut(pane_id))
+        {
+            pane.view.scroll(delta_lines);
+        }
+        cx.notify();
+    }
+
+    /// Whether the active terminal (or the active tmux pane) has a selection.
+    pub fn active_has_selection(&self) -> bool {
+        let Some(session) = self.active_session() else {
+            return false;
+        };
+        if let Some(tmux) = session.tmux.as_ref().filter(|tmux| tmux.visible)
+            && let Some(pane) = tmux
+                .active_pane
+                .as_ref()
+                .and_then(|id| tmux.panes.get(id))
+        {
+            return pane.selection.is_some();
+        }
+        session.selection.is_some()
     }
 }
 

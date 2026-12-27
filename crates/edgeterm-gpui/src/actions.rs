@@ -559,7 +559,16 @@ impl EdgeTermApp {
             .settings
             .background_image
             .as_deref()
-            .and_then(|name| self.service.background_image_path(name).ok());
+            .and_then(|name| self.service.background_image_path(name).ok())
+            .filter(|path| Path::new(path).is_file());
+        if self.settings.background_image.is_some() && self.background_image_path.is_none() {
+            // The copy vanished from disk; clear the dangling setting instead
+            // of rendering a broken path on every frame.
+            if let Some(name) = self.settings.background_image.take() {
+                let _ = self.service.delete_background_image(&name);
+            }
+            let _ = self.settings.save();
+        }
         // Scrollback only feeds the parser when a session is built, so tell
         // every open terminal about the new limit now.
         let scrollback = self.settings.terminal_scrollback as usize;

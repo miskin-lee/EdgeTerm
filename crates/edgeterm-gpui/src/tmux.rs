@@ -544,6 +544,31 @@ impl TmuxSession {
         self.error = None;
     }
 
+    /// Asks tmux for the working directory of `pane`. The answer arrives on
+    /// the returned channel, or `None` when tmux is not usable.
+    pub fn request_pane_cwd(
+        &self,
+        pane: &str,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<String>>> {
+        let client = self.client.clone()?;
+        if !self.connected || tmux_id(pane, '%').is_err() {
+            return None;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let command = format!("display-message -p -t {pane} '#{{pane_current_path}}'");
+        runtime().spawn(async move {
+            let path = match client.request(&command).await {
+                Ok(lines) => lines
+                    .first()
+                    .map(|line| String::from_utf8_lossy(line).trim().to_string())
+                    .filter(|path| !path.is_empty()),
+                Err(_) => None,
+            };
+            let _ = tx.send(path);
+        });
+        Some(rx)
+    }
+
     pub fn write(&self, text: &str) -> bool {
         let Some(pane) = self.active_pane.clone() else {
             return false;

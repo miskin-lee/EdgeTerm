@@ -586,7 +586,7 @@ mod tests {
     fn replace_prompt_labels_merge_for_folders() {
         let (message, label) = replace_prompt("en", &[entry("d", true, 0)], true);
         assert_eq!(label, "Merge");
-        assert!(message.contains("local folder"));
+        assert!(message.contains("Local folder"));
         let (_, label) = replace_prompt("en", &[entry("f", false, 1)], false);
         assert_eq!(label, "Replace");
     }

@@ -35,6 +35,22 @@ impl EdgeTermApp {
         Some(id)
     }
 
+    /// Whether a non-terminal text field (or a dialog input) currently owns
+    /// text input and can receive IME commits.
+    fn ime_field_target(&self) -> bool {
+        if self.dialog.is_some() {
+            return (matches!(self.dialog, Some(crate::state::Dialog::Display))
+                && self.display_edit.is_some())
+                || self.form.has_active_text();
+        }
+        match self.focus_kind {
+            FocusKind::SenderInput | FocusKind::SenderName | FocusKind::SenderSearch => true,
+            FocusKind::Find => self.find.open,
+            FocusKind::SessionFilter | FocusKind::FilerPath(_) => true,
+            _ => false,
+        }
+    }
+
     fn ime_commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(session_id) = self.ime_target() else {
             return;
@@ -113,6 +129,14 @@ impl EntityInputHandler for EdgeTermApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.dialog.is_some() || self.focus_kind != FocusKind::Terminal {
+            if self.ime_field_target() {
+                self.clear_ime_preedit(cx);
+                self.ime_commit_focused(text, cx);
+                cx.notify();
+            }
+            return;
+        }
         if self.ime_target().is_none() {
             return;
         }
@@ -128,14 +152,21 @@ impl EntityInputHandler for EdgeTermApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session_id) = self.ime_target() else {
+        if let Some(session_id) = self.ime_target() {
+            self.ime_marked = new_text.to_string();
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                session.ime_preedit = new_text.to_string();
+            }
+            cx.notify();
             return;
-        };
-        self.ime_marked = new_text.to_string();
-        if let Some(session) = self.sessions.get_mut(&session_id) {
-            session.ime_preedit = new_text.to_string();
         }
-        cx.notify();
+        if self.ime_field_target() {
+            // There is no inline preedit for custom fields, but remembering
+            // the mark keeps Enter/Escape from leaking to the app while the
+            // IME is composing.
+            self.ime_marked = new_text.to_string();
+            cx.notify();
+        }
     }
 
     fn bounds_for_range(
@@ -158,6 +189,6 @@ impl EntityInputHandler for EdgeTermApp {
     }
 
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.ime_target().is_some()
+        self.ime_target().is_some() || self.ime_field_target()
     }
 }

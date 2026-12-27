@@ -492,7 +492,9 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("edgeterm-transfer-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        // Use the canonical path so comparisons with `canonicalize` match even
+        // when the platform temp directory uses an 8.3 short name.
+        std::fs::canonicalize(&dir).unwrap_or(dir)
     }
 
     #[test]
@@ -551,7 +553,7 @@ mod tests {
             assert!(validate_local_file_target(&link).is_err());
         }
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -568,7 +570,7 @@ mod tests {
         drop(temporary);
 
         assert_eq!(std::fs::read(&target).unwrap(), b"previous complete file");
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -591,7 +593,7 @@ mod tests {
         drop(commit);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -648,7 +650,7 @@ mod tests {
         assert_eq!(main.size, 300);
 
         assert!(plan_local_upload(&source.join("README.md"), "/srv/x").is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
@@ -670,7 +672,7 @@ mod tests {
         assert_eq!(remotes, ["/up/alias.bin", "/up/real/data.bin"]);
         assert_eq!(plan.total, 20);
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

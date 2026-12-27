@@ -821,7 +821,7 @@ impl EdgeTermApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Recording folder".into()),
+            prompt: Some(self.tr("Recording folder").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;

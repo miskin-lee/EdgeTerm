@@ -2061,7 +2061,7 @@ impl EdgeTermApp {
                     .border_1()
                     .border_color(rgb(theme.border))
                     .bg(rgb(theme.bg_panel))
-                    .font_family(self.terminal_font_family())
+                    .font(self.terminal_font())
                     .text_size(px(11.0))
                     .child(report),
             )
@@ -2212,6 +2212,9 @@ impl Render for EdgeTermApp {
                         cx,
                     );
                 }
+                if this.terminal_scrollbar_drag.is_some() {
+                    this.drag_terminal_scrollbar(f32::from(event.position.y), cx);
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -2236,6 +2239,9 @@ impl Render for EdgeTermApp {
                     }
                     if this.tmux_resize_drag.is_some() {
                         this.end_tmux_resize(cx);
+                    }
+                    if this.terminal_scrollbar_drag.is_some() {
+                        this.end_terminal_scrollbar();
                     }
                 }),
             )

@@ -797,7 +797,7 @@ impl EdgeTermApp {
         let font_size = self.settings.font_size;
         let line_h = (font_size * self.settings.line_height).max(8.0);
         let cell_w = self.terminal_cell_width();
-        let font_family = self.terminal_font_family();
+        let terminal_font = self.terminal_font();
         let bg_image_active = self.background_image_path.is_some();
         let terminal_bg = self.terminal_background(theme);
         let mut container = div()
@@ -964,7 +964,7 @@ impl EdgeTermApp {
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .w(px(run.cols as f32 * cell_w))
-                        .font_family(font_family.clone())
+                        .font(terminal_font.clone())
                         .text_size(px(font_size))
                         .line_height(px(line_h))
                         .text_color(rgb(run.fg))
@@ -1005,6 +1005,20 @@ impl EdgeTermApp {
                         );
                     }),
                 )
+                .on_scroll(cx.listener({
+                    let scroll_pane = pane_id.to_string();
+                    move |this, event: &gpui::ScrollEvent, _, cx| {
+                        let lines = match event.delta {
+                            ScrollDelta::Lines(point) => -point.y.round() as i32,
+                            ScrollDelta::Pixels(point) => {
+                                -(f32::from(point.y) / line_h.max(8.0)).round() as i32
+                            }
+                        };
+                        if lines != 0 {
+                            this.tmux_pane_scrolled(&scroll_pane, lines, cx);
+                        }
+                    }
+                }))
                 .child(
                     canvas(
                         {
@@ -1438,7 +1452,7 @@ impl EdgeTermApp {
         let font_size = self.settings.font_size;
         let line_h = (font_size * self.settings.line_height).max(8.0);
         let cell_w = self.terminal_cell_width();
-        let font_family = self.terminal_font_family();
+        let terminal_font = self.terminal_font();
         let terminal_bg = self.terminal_background(theme);
         let find_highlight = if self.find.open {
             Some(&self.find.highlight)
@@ -1486,7 +1500,7 @@ impl EdgeTermApp {
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .w(px(run.cols as f32 * cell_w))
-                    .font_family(font_family.clone())
+                    .font(terminal_font.clone())
                     .text_size(px(font_size))
                     .line_height(px(line_h))
                     .text_color(rgb(run.fg))
@@ -1573,6 +1587,54 @@ impl EdgeTermApp {
             .min_w(px(0.0))
             .min_h(px(0.0))
             .child(grid);
+
+        if !term.screen().alternate_screen() && session.scrollback_len > 0 {
+            let scrollback = session.scrollback_len;
+            let rows = session.rows.max(1) as usize;
+            let offset = term.scrollback_offset().min(scrollback);
+            let thumb_frac = ((rows as f32) / (scrollback as f32 + rows as f32)).clamp(0.04, 1.0);
+            let top_frac = (1.0 - offset as f32 / scrollback as f32) * (1.0 - thumb_frac);
+            let bounds_map = self.terminal_scrollbar_bounds.clone();
+            let sb_id = session.id.clone();
+            let sb_click = session.id.clone();
+            let scrollbar = div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(px(12.0))
+                .h_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top(gpui::relative(top_frac))
+                        .right(px(3.0))
+                        .w(px(6.0))
+                        .h(gpui::relative(thumb_frac))
+                        .rounded_full()
+                        .bg(rgb(theme.fg_dim))
+                        .opacity(0.65),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            bounds_map.lock().insert(sb_id.clone(), bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.begin_terminal_scrollbar(&sb_click, f32::from(event.position.y), cx);
+                    }),
+                );
+            area = area.child(scrollbar);
+        }
 
         if self.settings.suggestions_enabled && !session.suggestions.is_empty() {
             let (cursor_row, cursor_col) = term.screen().cursor_position();

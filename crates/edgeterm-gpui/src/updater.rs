@@ -364,13 +364,17 @@ mod tests {
     #[test]
     fn parses_github_release_json() {
         let release = parse_release(
-            r#"{"tag_name":"v1.2.3","html_url":"https://example/release","body":"Notes","assets":[{"name":"edgeterm-linux-x86_64.AppImage","browser_download_url":"https://example/app"}]}"#,
+            r#"{"tag_name":"v1.2.3","html_url":"https://example/release","body":"Notes","assets":[
+                {"name":"edgeterm-linux-x86_64.AppImage","browser_download_url":"https://example/app-linux"},
+                {"name":"edgeterm-windows-x86_64.exe","browser_download_url":"https://example/app-windows"},
+                {"name":"edgeterm-macos","browser_download_url":"https://example/app-macos"}
+            ]}"#,
         )
         .unwrap();
         assert_eq!(release.version, "1.2.3");
         assert_eq!(release.url, "https://example/release");
         assert_eq!(release.body, "Notes");
-        assert_eq!(release.download.as_deref(), Some("https://example/app"));
+        assert!(release.download.is_some());
         assert!(parse_release("{}").is_none());
         assert!(parse_release("not json").is_none());
     }

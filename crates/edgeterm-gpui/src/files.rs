@@ -621,6 +621,88 @@ impl EdgeTermApp {
         cx.notify();
     }
 
+    /// Downloads a remote file to a local staging copy, then hands it to the
+    /// system handler or the chosen application.
+    pub fn open_remote_with_app(
+        &mut self,
+        side: &SideRef,
+        item: &FileItem,
+        app: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.remote_session_for(side) else {
+            self.toast("No remote session is connected");
+            cx.notify();
+            return;
+        };
+        let name = if item.name.is_empty() {
+            std::path::Path::new(&item.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into())
+        } else {
+            item.name.clone()
+        };
+        let local = match edgeterm_core::fs_local::drag_staging_path(&name) {
+            Ok(path) => path,
+            Err(error) => {
+                self.toast(self.tr_args(
+                    "Cannot open file: {error}",
+                    &[("error", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let chosen_app = app;
+        let service = self.service.clone();
+        let remote_path = item.path.clone();
+        let item_path = item.path.clone();
+        let local_str = local.to_string_lossy().to_string();
+        let handle = crate::state::runtime().spawn_blocking(move || {
+            crate::state::runtime()
+                .block_on(service.sftp_download(
+                    &session_id,
+                    remote_path,
+                    local_str,
+                    Some("open-with".into()),
+                ))
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(()) => {
+                        let local_str = local.to_string_lossy().to_string();
+                        let opened = match chosen_app.as_deref() {
+                            Some(app_name) => app.service.open_local_with_app(&local_str, app_name),
+                            None => app.service.open_with_dialog(&local_str),
+                        };
+                        match opened {
+                            Ok(()) => {
+                                if let Some(app_name) = chosen_app.as_deref() {
+                                    app.remember_open_with_app(app_name);
+                                }
+                            }
+                            Err(error) => app.toast(app.tr_args(
+                                "Cannot open file: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                    }
+                    Err(error) => app.toast(app.tr_args(
+                        "Cannot download {path}: {error}",
+                        &[("path", &item_path), ("error", &error)],
+                    )),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn remember_open_with_app(&mut self, app: &str) {
         let mut apps = self.settings.open_with_apps.clone();
         apps.retain(|known| known != app);

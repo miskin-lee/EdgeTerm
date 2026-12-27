@@ -38,4 +38,4 @@ core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_Registry"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
