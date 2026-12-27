@@ -412,7 +412,6 @@ impl client::Handler for TestClientWithKexCapture {
         &mut self,
         shared_secret: Option<&[u8]>,
         names: &Names,
-        _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         // Capture the shared secret
         if let Some(secret) = shared_secret {
@@ -446,7 +445,6 @@ impl client::Handler for TestClientWithRekeyCapture {
         &mut self,
         shared_secret: Option<&[u8]>,
         _names: &Names,
-        _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let mut count = self.kex_count.lock().unwrap();
         *count += 1;

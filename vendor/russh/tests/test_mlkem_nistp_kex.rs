@@ -148,7 +148,6 @@ impl client::Handler for TestClient {
         &mut self,
         shared_secret: Option<&[u8]>,
         _names: &Names,
-        _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let k = shared_secret.expect("hybrid kex exposes K");
         self.secrets.lock().unwrap().push(k.to_vec());

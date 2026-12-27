@@ -241,7 +241,7 @@ impl<S: From<(ChannelId, ChannelMsg)> + Send + Sync + 'static> ChannelWriteHalf<
     }
 
     /// Request a pseudo-terminal with the given characteristics.
-    #[allow(clippy::too_many_arguments)] // length checked
+     // length checked
     pub async fn request_pty(
         &self,
         want_reply: bool,
@@ -551,7 +551,7 @@ impl<S: From<(ChannelId, ChannelMsg)> + Send + Sync + 'static> Channel<S> {
     }
 
     /// Request a pseudo-terminal with the given characteristics.
-    #[allow(clippy::too_many_arguments)] // length checked
+     // length checked
     pub async fn request_pty(
         &self,
         want_reply: bool,

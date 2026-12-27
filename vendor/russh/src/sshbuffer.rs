@@ -358,6 +358,11 @@ impl Writer for PacketBytesWriter {
 }
 
 impl PacketBytesWriter {
+    #[cfg(test)]
+    pub(crate) fn extend_from_slice(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
     fn freeze(self) -> Bytes {
         self.buffer.freeze()
     }

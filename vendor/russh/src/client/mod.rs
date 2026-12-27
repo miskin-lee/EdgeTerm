@@ -69,8 +69,8 @@ use crate::session::{CommonSession, EncryptedState, GlobalRequestResponse, NewKe
 use crate::ssh_read::SshRead;
 use crate::sshbuffer::{IncomingSshPacket, PacketWriter, SSHBuffer, SshId};
 use crate::{
-    ChannelId, ChannelOpenFailure, CryptoVec, Disconnect, Error, Limits, MethodSet, Sig, auth,
-    map_err, msg, negotiation,
+    ChannelId, ChannelOpenFailure, CryptoVec, Disconnect, Error, Limits, MethodSet, auth, map_err,
+    msg, negotiation,
 };
 
 mod encrypted;
@@ -1571,7 +1571,7 @@ impl Session {
                     if let Some(ref mut enc) = self.common.encrypted
                         && enc.data_read(channel, bytes, target)?
                     {
-                        let window = handler.adjust_window(channel, self.target_window_size);
+                        let window = handler.adjust_window(self.target_window_size);
                         if window > 0 {
                             self.target_window_size = window
                         }
@@ -2183,7 +2183,7 @@ async fn reply<H: Handler>(
                         }
 
                         handler
-                            .kex_done(newkeys.kex.shared_secret_bytes(), &newkeys.names, session)
+                            .kex_done(newkeys.kex.shared_secret_bytes(), &newkeys.names)
                             .await?;
                         {
                             let common = &mut session.common;
@@ -2213,7 +2213,7 @@ async fn reply<H: Handler>(
                         }
 
                         handler
-                            .kex_done(newkeys.kex.shared_secret_bytes(), &newkeys.names, session)
+                            .kex_done(newkeys.kex.shared_secret_bytes(), &newkeys.names)
                             .await?;
 
                         session
@@ -3564,9 +3564,9 @@ pub trait Handler: Sized + Send {
     
     fn auth_banner(
         &mut self,
-        _banner: &str,
-        _session: &mut Session,
+        banner: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &(banner);
         async { Ok(()) }
     }
 
@@ -3583,8 +3583,9 @@ pub trait Handler: Sized + Send {
     
     fn check_server_key(
         &mut self,
-        _server_public_key: &PublicKeyOrCertificate,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+        let _ = &(server_public_key);
         async { Ok(false) }
     }
 
@@ -3650,10 +3651,10 @@ pub trait Handler: Sized + Send {
     
     fn kex_done(
         &mut self,
-        _shared_secret: Option<&[u8]>,
-        _names: &negotiation::Names,
-        _session: &mut Session,
+        shared_secret: Option<&[u8]>,
+        names: &negotiation::Names,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &((shared_secret, names));
         async { Ok(()) }
     }
 
@@ -3663,10 +3664,6 @@ pub trait Handler: Sized + Send {
     
     fn channel_open_confirmation(
         &mut self,
-        _id: ChannelId,
-        _max_packet_size: u32,
-        _window_size: u32,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3675,8 +3672,6 @@ pub trait Handler: Sized + Send {
     
     fn channel_success(
         &mut self,
-        _channel: ChannelId,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3685,8 +3680,6 @@ pub trait Handler: Sized + Send {
     
     fn channel_failure(
         &mut self,
-        _channel: ChannelId,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3695,8 +3688,6 @@ pub trait Handler: Sized + Send {
     
     fn channel_close(
         &mut self,
-        _channel: ChannelId,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3705,9 +3696,10 @@ pub trait Handler: Sized + Send {
     
     fn channel_eof(
         &mut self,
-        _channel: ChannelId,
-        _session: &mut Session,
+        channel: ChannelId,
+        session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &((channel, session));
         async { Ok(()) }
     }
 
@@ -3715,11 +3707,6 @@ pub trait Handler: Sized + Send {
     
     fn channel_open_failure(
         &mut self,
-        _channel: ChannelId,
-        _reason: ChannelOpenFailure,
-        _description: &str,
-        _language: &str,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3733,17 +3720,13 @@ pub trait Handler: Sized + Send {
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
     
-    #[allow(clippy::too_many_arguments)]
+    
     fn server_channel_open_forwarded_tcpip(
         &mut self,
-        _channel: Channel<Msg>,
-        _connected_address: &str,
-        _connected_port: u32,
-        _originator_address: &str,
-        _originator_port: u32,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
+        channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &((channel, reply));
         async { Ok(()) }
     }
 
@@ -3758,10 +3741,6 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_forwarded_streamlocal(
         &mut self,
-        _channel: Channel<Msg>,
-        _socket_path: &str,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3777,9 +3756,6 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_agent_forward(
         &mut self,
-        _channel: Channel<Msg>,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3791,8 +3767,6 @@ pub trait Handler: Sized + Send {
     
     fn should_accept_unknown_server_channel(
         &mut self,
-        _id: ChannelId,
-        _channel_type: &str,
     ) -> impl Future<Output = bool> + Send {
         async { false }
     }
@@ -3807,9 +3781,6 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_unknown(
         &mut self,
-        _channel: Channel<Msg>,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3825,10 +3796,9 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_session(
         &mut self,
-        _channel: Channel<Msg>,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
+        reply: ChannelOpenHandle,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &(reply);
         async { Ok(()) }
     }
 
@@ -3841,16 +3811,9 @@ pub trait Handler: Sized + Send {
     /// [`reply.reject(reason).await`](ChannelOpenHandle::reject) to decline.
     /// Dropping `reply` automatically rejects.
     
-    #[allow(clippy::too_many_arguments)]
+    
     fn server_channel_open_direct_tcpip(
         &mut self,
-        _channel: Channel<Msg>,
-        _host_to_connect: &str,
-        _port_to_connect: u32,
-        _originator_address: &str,
-        _originator_port: u32,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3866,10 +3829,6 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_direct_streamlocal(
         &mut self,
-        _channel: Channel<Msg>,
-        _socket_path: &str,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3885,11 +3844,6 @@ pub trait Handler: Sized + Send {
     
     fn server_channel_open_x11(
         &mut self,
-        _channel: Channel<Msg>,
-        _originator_address: &str,
-        _originator_port: u32,
-        _reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3901,10 +3855,11 @@ pub trait Handler: Sized + Send {
     
     fn data(
         &mut self,
-        _channel: ChannelId,
-        _data: &[u8],
-        _session: &mut Session,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &((channel, data, session));
         async { Ok(()) }
     }
 
@@ -3915,11 +3870,12 @@ pub trait Handler: Sized + Send {
     
     fn extended_data(
         &mut self,
-        _channel: ChannelId,
-        _ext: u32,
-        _data: &[u8],
-        _session: &mut Session,
+        channel: ChannelId,
+        ext: u32,
+        data: &[u8],
+        session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let _ = &((channel, ext, data, session));
         async { Ok(()) }
     }
 
@@ -3929,9 +3885,6 @@ pub trait Handler: Sized + Send {
     
     fn xon_xoff(
         &mut self,
-        _channel: ChannelId,
-        _client_can_do: bool,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3940,9 +3893,6 @@ pub trait Handler: Sized + Send {
     
     fn exit_status(
         &mut self,
-        _channel: ChannelId,
-        _exit_status: u32,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3951,12 +3901,6 @@ pub trait Handler: Sized + Send {
     
     fn exit_signal(
         &mut self,
-        _channel: ChannelId,
-        _signal_name: Sig,
-        _core_dumped: bool,
-        _error_message: &str,
-        _lang_tag: &str,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3969,9 +3913,6 @@ pub trait Handler: Sized + Send {
     
     fn window_adjusted(
         &mut self,
-        _channel: ChannelId,
-        _new_size: u32,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async { Ok(()) }
     }
@@ -3979,7 +3920,7 @@ pub trait Handler: Sized + Send {
     /// Called when this client adjusts the network window. Return the
     /// next target window and maximum packet size.
     
-    fn adjust_window(&mut self, _channel: ChannelId, window: u32) -> u32 {
+    fn adjust_window(&mut self, window: u32) -> u32 {
         window
     }
 
@@ -3994,7 +3935,6 @@ pub trait Handler: Sized + Send {
     fn openssh_ext_host_keys_announced(
         &mut self,
         keys: Vec<PublicKey>,
-        _session: &mut Session,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async move {
             debug!("openssh_ext_hostkeys_announced: {keys:?}");

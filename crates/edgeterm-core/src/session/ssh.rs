@@ -3587,12 +3587,8 @@ mod tests {
         async fn pty_request(
             &mut self,
             channel: russh::ChannelId,
-            _term: &str,
             _cols: u32,
             _rows: u32,
-            _pix_width: u32,
-            _pix_height: u32,
-            _modes: &[(russh::Pty, u32)],
             session: &mut russh::server::Session,
         ) -> std::result::Result<(), Self::Error> {
             session.channel_success(channel)
@@ -4057,7 +4053,6 @@ mod tests {
             &mut self,
             _shared_secret: Option<&[u8]>,
             names: &Names,
-            _session: &mut client::Session,
         ) -> std::result::Result<(), Self::Error> {
             *self.0.lock() = Some(names.clone());
             Ok(())

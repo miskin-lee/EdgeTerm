@@ -174,12 +174,7 @@ impl russh::client::Handler for Client {
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: Channel<Msg>,
-        _connected_address: &str,
-        _connected_port: u32,
-        _originator_address: &str,
-        _originator_port: u32,
         reply: ChannelOpenHandle,
-        _session: &mut Session,
     ) -> Result<(), Self::Error> {
         let bytes = self.0.clone();
         tokio::spawn(async move {

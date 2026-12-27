@@ -46,12 +46,7 @@ impl server::Handler for Server {
     async fn channel_open_direct_tcpip(
         &mut self,
         channel: Channel<server::Msg>,
-        _host_to_connect: &str,
-        _port_to_connect: u32,
-        _originator_address: &str,
-        _originator_port: u32,
         reply: server::ChannelOpenHandle,
-        _session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         reply.accept().await;
         self.channels.push(channel);
@@ -61,7 +56,6 @@ impl server::Handler for Server {
     async fn exec_request(
         &mut self,
         channel: ChannelId,
-        _data: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         self.execs.fetch_add(1, Ordering::SeqCst);

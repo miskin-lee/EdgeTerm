@@ -121,7 +121,7 @@ impl Session {
                     if enc.client_compression.is_deferred() {
                         enc.client_compression.init_decompress(&mut enc.decompress);
                     }
-                    handler.auth_succeeded(self).await?;
+                    handler.auth_succeeded().await?;
                 }
                 Ok(())
             }
@@ -141,7 +141,7 @@ impl Session {
                     if enc.client_compression.is_deferred() {
                         enc.client_compression.init_decompress(&mut enc.decompress);
                     }
-                    handler.auth_succeeded(self).await
+                    handler.auth_succeeded().await
                 } else {
                     Ok(())
                 }
@@ -229,7 +229,6 @@ mod tests {
 
             async fn auth_publickey_offered(
                 &mut self,
-                _user: &str,
                 _public_key: PublicKeyOffer<'_>,
             ) -> Result<Auth, Self::Error> {
                 self.offers += 1;
@@ -430,7 +429,6 @@ mod tests {
 
             async fn auth_publickey_offered(
                 &mut self,
-                _user: &str,
                 offer: PublicKeyOffer<'_>,
             ) -> Result<Auth, Self::Error> {
                 if offer.public_key == &self.pk_ok_key {
@@ -498,7 +496,6 @@ mod tests {
 
             async fn auth_publickey_offered(
                 &mut self,
-                _user: &str,
                 _public_key: PublicKeyOffer<'_>,
             ) -> Result<Auth, Self::Error> {
                 Ok(Auth::Accept)
@@ -555,7 +552,6 @@ mod tests {
 
             async fn auth_publickey_offered(
                 &mut self,
-                _user: &str,
                 offer: PublicKeyOffer<'_>,
             ) -> Result<Auth, Self::Error> {
                 self.calls.push(("offered", offer.algorithm.clone()));
@@ -632,7 +628,6 @@ mod tests {
 
             async fn auth_publickey_offered(
                 &mut self,
-                _user: &str,
                 offer: PublicKeyOffer<'_>,
             ) -> Result<Auth, Self::Error> {
                 if *offer.algorithm == (Algorithm::Rsa { hash: None }) {
@@ -790,7 +785,6 @@ mod tests {
         async fn exec_request(
             &mut self,
             _channel: ChannelId,
-            _data: &[u8],
             _session: &mut Session,
         ) -> Result<(), Self::Error> {
             self.exec_called = true;
@@ -799,9 +793,6 @@ mod tests {
 
         async fn window_adjusted(
             &mut self,
-            _channel: ChannelId,
-            _new_size: u32,
-            _session: &mut Session,
         ) -> Result<(), Self::Error> {
             self.window_adjusted_called = true;
             Ok(())
@@ -1336,7 +1327,7 @@ impl Encrypted {
                             public_key: &pubkey,
                             algorithm: &algorithm,
                         };
-                        let auth = handler.auth_publickey_offered(user, offer).await?;
+                        let auth = handler.auth_publickey_offered(offer).await?;
                         auth == Auth::Accept
                     };
 
@@ -1407,7 +1398,7 @@ impl Encrypted {
                         public_key: &pubkey,
                         algorithm: &algorithm,
                     };
-                    let auth = handler.auth_publickey_offered(user, offer).await?;
+                    let auth = handler.auth_publickey_offered(offer).await?;
                     match auth {
                         Auth::Accept => {
                             let mut public_key = Vec::new();
@@ -1595,7 +1586,7 @@ impl Session {
                 }
                 self.channels.remove(&channel_num);
                 debug!("handler.channel_close {channel_num:?}");
-                handler.channel_close(channel_num, self).await
+                handler.channel_close().await
             }
             msg::CHANNEL_EOF => {
                 let channel_num = map_err!(ChannelId::decode(r))?;
@@ -1634,7 +1625,7 @@ impl Session {
                         DataReceived::Dropped => return Ok(()),
                         DataReceived::Accepted => {}
                         DataReceived::WindowAdjusted => {
-                            let window = handler.adjust_window(channel_num, self.target_window_size);
+                            let window = handler.adjust_window(self.target_window_size);
                             if window > 0 {
                                 self.target_window_size = window
                             }
@@ -1695,7 +1686,7 @@ impl Session {
                     let _ = chan.try_send(ChannelMsg::WindowAdjusted { new_size });
                 }
                 debug!("handler.window_adjusted {channel_num:?}");
-                handler.window_adjusted(channel_num, new_size, self).await
+                handler.window_adjusted().await
             }
 
             msg::CHANNEL_OPEN_CONFIRMATION => {
@@ -1731,12 +1722,7 @@ impl Session {
                     error!("no channel for id {local_id:?}");
                 }
                 handler
-                    .channel_open_confirmation(
-                        local_id,
-                        msg.maximum_packet_size,
-                        msg.initial_window_size,
-                        self,
-                    )
+                    .channel_open_confirmation()
                     .await
             }
 
@@ -1834,12 +1820,8 @@ impl Session {
                         handler
                             .pty_request(
                                 channel_num,
-                                &term,
                                 col_width,
                                 row_height,
-                                pix_width,
-                                pix_height,
-                                &modes[0..i],
                                 self,
                             )
                             .await
@@ -1864,14 +1846,7 @@ impl Session {
                         }
                         debug!("handler.x11_request {channel_num:?}");
                         handler
-                            .x11_request(
-                                channel_num,
-                                single_connection,
-                                &x11_auth_protocol,
-                                &x11_auth_cookie,
-                                x11_screen_number,
-                                self,
-                            )
+                            .x11_request()
                             .await
                     }
                     "env" => {
@@ -1891,7 +1866,7 @@ impl Session {
 
                         debug!("handler.env_request {channel_num:?}");
                         handler
-                            .env_request(channel_num, &env_variable, &env_value, self)
+                            .env_request()
                             .await
                     }
                     "shell" => {
@@ -1913,7 +1888,7 @@ impl Session {
                         }
                         debug!("handler.agent_request {channel_num:?}");
 
-                        let response = handler.agent_request(channel_num, self).await?;
+                        let response = handler.agent_request().await?;
                         if response {
                             self.channel_success(channel_num)?
                         } else {
@@ -1933,7 +1908,7 @@ impl Session {
                                 .await;
                         }
                         debug!("handler.exec_request {channel_num:?}");
-                        handler.exec_request(channel_num, &req, self).await
+                        handler.exec_request(channel_num, self).await
                     }
                     "subsystem" => {
                         let name = map_err!(String::decode(r))?;
@@ -1971,12 +1946,8 @@ impl Session {
                         debug!("handler.window_change {channel_num:?}");
                         handler
                             .window_change_request(
-                                channel_num,
                                 col_width,
                                 row_height,
-                                pix_width,
-                                pix_height,
-                                self,
                             )
                             .await
                     }
@@ -1991,7 +1962,7 @@ impl Session {
                             .unwrap_or(())
                         }
                         debug!("handler.signal {channel_num:?} {signal:?}");
-                        handler.signal(channel_num, signal, self).await
+                        handler.signal(signal).await
                     }
                     x => {
                         warn!("unknown channel request {x}");
@@ -2249,46 +2220,11 @@ impl Session {
 
         match &msg.typ {
             ChannelType::Session => handler.channel_open_session(channel, reply, self).await,
-            ChannelType::X11 {
-                originator_address,
-                originator_port,
-            } => {
-                handler
-                    .channel_open_x11(channel, originator_address, *originator_port, reply, self)
-                    .await
-            }
-            ChannelType::DirectTcpip(d) => {
-                handler
-                    .channel_open_direct_tcpip(
-                        channel,
-                        &d.host_to_connect,
-                        d.port_to_connect,
-                        &d.originator_address,
-                        d.originator_port,
-                        reply,
-                        self,
-                    )
-                    .await
-            }
-            ChannelType::ForwardedTcpIp(d) => {
-                handler
-                    .channel_open_forwarded_tcpip(
-                        channel,
-                        &d.host_to_connect,
-                        d.port_to_connect,
-                        &d.originator_address,
-                        d.originator_port,
-                        reply,
-                        self,
-                    )
-                    .await
-            }
-            ChannelType::DirectStreamLocal(d) => {
-                handler
-                    .channel_open_direct_streamlocal(channel, &d.socket_path, reply, self)
-                    .await
-            }
-            ChannelType::ForwardedStreamLocal(_) => {
+            ChannelType::X11 => handler.channel_open_x11().await,
+            ChannelType::DirectTcpip => handler.channel_open_direct_tcpip(channel, reply).await,
+            ChannelType::ForwardedTcpIp => handler.channel_open_forwarded_tcpip().await,
+            ChannelType::DirectStreamLocal => handler.channel_open_direct_streamlocal().await,
+            ChannelType::ForwardedStreamLocal => {
                 if let Some(ref mut enc) = self.common.encrypted {
                     msg.fail(
                         &mut enc.write,

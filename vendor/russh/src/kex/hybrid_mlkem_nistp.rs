@@ -227,7 +227,6 @@ mod tests {
 
     /// A client's INIT and the server's reply over `K`, `C` and `D`: (client, server, exchange, K), K computed here
     /// from the client's own secrets.
-    #[allow(clippy::type_complexity)]
     fn exchange<K, C, D>() -> (MlKemNistPKex<K, C, D>, MlKemNistPKex<K, C, D>, Exchange, Vec<u8>)
     where
         K: Kem,

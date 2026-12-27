@@ -54,8 +54,6 @@ impl server::Handler for Server {
 
     async fn agent_request(
         &mut self,
-        _channel: russh::ChannelId,
-        _session: &mut server::Session,
     ) -> Result<bool, Self::Error> {
         Ok(true)
     }

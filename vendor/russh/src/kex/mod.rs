@@ -201,14 +201,16 @@ pub(crate) trait KexAlgorithmImplementor {
     
     fn client_dh_gex_init(
         &mut self,
-        _gex: &GexParams,
-        _writer: &mut impl Writer,
+        gex: &GexParams,
+        writer: &mut impl Writer,
     ) -> Result<(), Error> {
+        let _ = &((gex, writer));
         Err(Error::KexInit)
     }
 
     
-    fn dh_gex_set_group(&mut self, _group: DhGroup) -> Result<(), Error> {
+    fn dh_gex_set_group(&mut self, group: DhGroup) -> Result<(), Error> {
+        let _ = &(group);
         Err(Error::KexInit)
     }
 
@@ -238,7 +240,7 @@ pub(crate) trait KexAlgorithmImplementor {
         buffer: &mut CryptoVec,
     ) -> Result<Vec<u8>, Error>;
 
-    #[allow(clippy::too_many_arguments)]
+    
     fn compute_keys(
         &self,
         session_id: &[u8],
@@ -494,7 +496,7 @@ impl SharedSecret {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+
 pub(crate) fn compute_keys<D: Digest>(
     shared_secret: Option<&SharedSecret>,
     session_id: &[u8],
@@ -629,7 +631,6 @@ pub(crate) fn compute_keys<D: Digest>(
 
 // NOTE: using MpInt::from_bytes().encode() will randomly fail,
 // I'm assuming it's due to specific byte values / padding but no time to investigate
-#[allow(clippy::indexing_slicing)] // length is known
 pub(crate) fn encode_mpint<W: Writer>(s: &[u8], w: &mut W) -> Result<(), Error> {
     // Skip initial 0s.
     let mut i = 0;

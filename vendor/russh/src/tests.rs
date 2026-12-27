@@ -265,9 +265,7 @@ mod channels {
 
             async fn server_channel_open_session(
                 &mut self,
-                _channel: Channel<client::Msg>,
                 reply: client::ChannelOpenHandle,
-                _session: &mut client::Session,
             ) -> Result<(), Self::Error> {
                 reply.accept().await;
                 Ok(())
@@ -307,7 +305,7 @@ mod channels {
             ) -> Result<server::Auth, Self::Error> {
                 Ok(server::Auth::Accept)
             }
-            async fn auth_succeeded(&mut self, _session: &mut Session) -> Result<(), Self::Error> {
+            async fn auth_succeeded(&mut self) -> Result<(), Self::Error> {
                 if let Some(a) = self.did_auth.take() {
                     a.send(()).unwrap();
                 }
@@ -358,7 +356,6 @@ mod channels {
             async fn auth_banner(
                 &mut self,
                 banner: &str,
-                _session: &mut client::Session,
             ) -> Result<(), Self::Error> {
                 assert_eq!(banner, "hello");
                 self.0.fetch_add(1, Ordering::SeqCst);
@@ -413,9 +410,7 @@ mod channels {
 
             async fn server_channel_open_session(
                 &mut self,
-                _channel: Channel<client::Msg>,
                 reply: client::ChannelOpenHandle,
-                _session: &mut client::Session,
             ) -> Result<(), Self::Error> {
                 reply.accept().await;
                 Ok(())
@@ -1599,12 +1594,8 @@ pub(crate) mod raw_no_crypto {
         async fn pty_request(
             &mut self,
             _channel: ChannelId,
-            _term: &str,
             _col_width: u32,
             _row_height: u32,
-            _pix_width: u32,
-            _pix_height: u32,
-            _modes: &[(Pty, u32)],
             _session: &mut server::Session,
         ) -> Result<(), Self::Error> {
             self.record("pty_request");
@@ -1613,10 +1604,6 @@ pub(crate) mod raw_no_crypto {
 
         async fn env_request(
             &mut self,
-            _channel: ChannelId,
-            _variable_name: &str,
-            _variable_value: &str,
-            _session: &mut server::Session,
         ) -> Result<(), Self::Error> {
             self.record("env_request");
             Ok(())
@@ -1625,7 +1612,6 @@ pub(crate) mod raw_no_crypto {
         async fn exec_request(
             &mut self,
             _channel: ChannelId,
-            _data: &[u8],
             _session: &mut server::Session,
         ) -> Result<(), Self::Error> {
             self.record("exec_request");
@@ -1634,9 +1620,7 @@ pub(crate) mod raw_no_crypto {
 
         async fn signal(
             &mut self,
-            _channel: ChannelId,
             _signal: Sig,
-            _session: &mut server::Session,
         ) -> Result<(), Self::Error> {
             self.record("signal");
             Ok(())
@@ -1773,7 +1757,6 @@ mod future_certificate {
 
                 async fn auth_publickey_offered(
                     &mut self,
-                    _user: &str,
                     _public_key: server::PublicKeyOffer<'_>,
                 ) -> Result<server::Auth, Self::Error> {
                     // Accept the key/certificate for the probe

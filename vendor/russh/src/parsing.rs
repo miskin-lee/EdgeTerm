@@ -46,36 +46,39 @@ impl OpenChannelMessage {
                 ChannelType::Session
             }
             "x11" => {
-                let originator_address = map_err!(String::decode(r))?;
-                let originator_port = map_err!(u32::decode(r))?;
+                map_err!(String::decode(r))?; // originator address
+                map_err!(u32::decode(r))?; // originator port
                 ensure_end(r)?;
-                ChannelType::X11 {
-                    originator_address,
-                    originator_port,
-                }
+                ChannelType::X11
             }
             "direct-tcpip" => {
-                let info = TcpChannelInfo::decode(r)?;
+                map_err!(String::decode(r))?; // host to connect
+                map_err!(u32::decode(r))?; // port to connect
+                map_err!(String::decode(r))?; // originator address
+                map_err!(u32::decode(r))?; // originator port
                 ensure_end(r)?;
-                ChannelType::DirectTcpip(info)
+                ChannelType::DirectTcpip
             }
             "direct-streamlocal@openssh.com" => {
-                let info = StreamLocalChannelInfo::decode(r)?;
+                String::decode(r)?; // socket path
                 String::decode(r)?; // originator address/reserved
                 u32::decode(r)?; // originator port/reserved
                 ensure_end(r)?;
-                ChannelType::DirectStreamLocal(info)
+                ChannelType::DirectStreamLocal
             }
             "forwarded-tcpip" => {
-                let info = TcpChannelInfo::decode(r)?;
+                map_err!(String::decode(r))?; // host to connect
+                map_err!(u32::decode(r))?; // port to connect
+                map_err!(String::decode(r))?; // originator address
+                map_err!(u32::decode(r))?; // originator port
                 ensure_end(r)?;
-                ChannelType::ForwardedTcpIp(info)
+                ChannelType::ForwardedTcpIp
             }
             "forwarded-streamlocal@openssh.com" => {
-                let info = StreamLocalChannelInfo::decode(r)?;
+                String::decode(r)?; // socket path
                 String::decode(r)?; // reserved
                 ensure_end(r)?;
-                ChannelType::ForwardedStreamLocal(info)
+                ChannelType::ForwardedStreamLocal
             }
             "auth-agent@openssh.com" => {
                 ensure_end(r)?;
@@ -124,58 +127,15 @@ impl OpenChannelMessage {
 #[derive(Debug)]
 pub enum ChannelType {
     Session,
-    X11 {
-        originator_address: String,
-        originator_port: u32,
-    },
-    DirectTcpip(TcpChannelInfo),
-    DirectStreamLocal(StreamLocalChannelInfo),
-    ForwardedTcpIp(TcpChannelInfo),
-    ForwardedStreamLocal(StreamLocalChannelInfo),
+    X11,
+    DirectTcpip,
+    DirectStreamLocal,
+    ForwardedTcpIp,
+    ForwardedStreamLocal,
     AgentForward,
     Unknown {
         typ: String,
     },
-}
-
-#[derive(Debug)]
-pub struct TcpChannelInfo {
-    pub host_to_connect: String,
-    pub port_to_connect: u32,
-    pub originator_address: String,
-    pub originator_port: u32,
-}
-
-#[derive(Debug)]
-pub struct StreamLocalChannelInfo {
-    pub socket_path: String,
-}
-
-impl Decode for StreamLocalChannelInfo {
-    type Error = ssh_encoding::Error;
-
-    fn decode(r: &mut Decoder<impl Reader>) -> Result<Self, Self::Error> {
-        let socket_path = String::decode(r)?.to_owned();
-        Ok(Self { socket_path })
-    }
-}
-
-impl Decode for TcpChannelInfo {
-    type Error = ssh_encoding::Error;
-
-    fn decode(r: &mut Decoder<impl Reader>) -> Result<Self, Self::Error> {
-        let host_to_connect = String::decode(r)?;
-        let port_to_connect = u32::decode(r)?;
-        let originator_address = String::decode(r)?;
-        let originator_port = u32::decode(r)?;
-
-        Ok(Self {
-            host_to_connect,
-            port_to_connect,
-            originator_address,
-            originator_port,
-        })
-    }
 }
 
 #[derive(Debug)]
@@ -244,7 +204,7 @@ mod tests {
 
         let parsed = OpenChannelMessage::parse(&mut Decoder::new(direct.as_slice()).unwrap())
             .expect("direct streamlocal reserved fields should be consumed");
-        assert!(matches!(parsed.typ, ChannelType::DirectStreamLocal(_)));
+        assert!(matches!(parsed.typ, ChannelType::DirectStreamLocal));
 
         let mut forwarded = channel_open_payload(b"forwarded-streamlocal@openssh.com");
         encode_string(&mut forwarded, b"/tmp/socket");
@@ -252,7 +212,7 @@ mod tests {
 
         let parsed = OpenChannelMessage::parse(&mut Decoder::new(forwarded.as_slice()).unwrap())
             .expect("forwarded streamlocal reserved field should be consumed");
-        assert!(matches!(parsed.typ, ChannelType::ForwardedStreamLocal(_)));
+        assert!(matches!(parsed.typ, ChannelType::ForwardedStreamLocal));
     }
 
     #[test]

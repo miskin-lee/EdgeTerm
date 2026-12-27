@@ -116,7 +116,7 @@ impl server::Handler for Server {
         Ok(Auth::Accept)
     }
 
-    fn adjust_window(&mut self, _: ChannelId, current: u32) -> u32 {
+    fn adjust_window(&mut self, current: u32) -> u32 {
         self.adjusts += 1;
         if self.adjusts < ADJUSTS { current } else { 1 }
     }

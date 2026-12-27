@@ -154,7 +154,6 @@ impl<S> AsyncWrite for ChannelTx<S>
 where
     S: From<(ChannelId, ChannelMsg)> + 'static + Send,
 {
-    #[allow(clippy::too_many_lines)]
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

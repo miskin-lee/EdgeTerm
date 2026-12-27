@@ -201,12 +201,8 @@ impl Handler for AppServer {
     /// The client's window size has changed.
     async fn window_change_request(
         &mut self,
-        _: ChannelId,
         col_width: u32,
         row_height: u32,
-        _: u32,
-        _: u32,
-        _: &mut Session,
     ) -> Result<(), Self::Error> {
         let rect = Rect {
             x: 0,
@@ -230,12 +226,8 @@ impl Handler for AppServer {
     async fn pty_request(
         &mut self,
         channel: ChannelId,
-        _: &str,
         col_width: u32,
         row_height: u32,
-        _: u32,
-        _: u32,
-        _: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         let rect = Rect {

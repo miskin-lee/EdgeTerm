@@ -795,7 +795,7 @@ impl Session {
                     if let Some(ref mut enc) = self.common.encrypted
                         && enc.data_read(channel, bytes, target)?
                     {
-                        let window = handler.adjust_window(channel, self.target_window_size);
+                        let window = handler.adjust_window(self.target_window_size);
                         if window > 0 {
                             self.target_window_size = window
                         }

@@ -151,7 +151,7 @@ impl Session {
                             let banner = map_err!(String::decode(&mut r))?;
                             let _language_tag = map_err!(String::decode(&mut r))?;
                             map_err!(ensure_end(&r))?;
-                            client.auth_banner(&banner, self).await?;
+                            client.auth_banner(&banner).await?;
                             return Ok(());
                         }
                         Some((&msg::USERAUTH_FAILURE, r)) => {
@@ -551,12 +551,7 @@ impl Session {
                 }
 
                 client
-                    .channel_open_confirmation(
-                        local_id,
-                        msg.maximum_packet_size,
-                        msg.initial_window_size,
-                        self,
-                    )
+                    .channel_open_confirmation()
                     .await
             }
             Some((&msg::CHANNEL_CLOSE, r)) => {
@@ -579,7 +574,7 @@ impl Session {
                     let _ = chan.send(ChannelMsg::Close).await;
                 }
                 self.channels.remove(&channel_num);
-                client.channel_close(channel_num, self).await
+                client.channel_close().await
             }
             Some((&msg::CHANNEL_EOF, r)) => {
                 let mut r = map_err!(Decoder::new(r))?;
@@ -600,8 +595,8 @@ impl Session {
                 let channel_num = map_err!(ChannelId::decode(&mut r))?;
                 let reason_code = ChannelOpenFailure::from_u32(map_err!(u32::decode(&mut r))?)
                     .unwrap_or(ChannelOpenFailure::AdministrativelyProhibited);
-                let descr = map_err!(String::decode(&mut r))?;
-                let language = map_err!(String::decode(&mut r))?;
+                map_err!(String::decode(&mut r))?;
+                map_err!(String::decode(&mut r))?;
                 map_err!(ensure_end(&r))?;
                 // Only valid for a channel the client opened that is not yet
                 // confirmed; an established channel must go through
@@ -620,7 +615,7 @@ impl Session {
                 }
 
                 client
-                    .channel_open_failure(channel_num, reason_code, &descr, &language, self)
+                    .channel_open_failure()
                     .await
             }
             Some((&msg::CHANNEL_DATA, r)) => {
@@ -643,7 +638,7 @@ impl Session {
                         DataReceived::Accepted => {}
                         DataReceived::WindowAdjusted => {
                             let next_window =
-                                client.adjust_window(channel_num, self.target_window_size);
+                                client.adjust_window(self.target_window_size);
                             if next_window > 0 {
                                 self.target_window_size = next_window
                             }
@@ -678,7 +673,7 @@ impl Session {
                         DataReceived::Accepted => {}
                         DataReceived::WindowAdjusted => {
                             let next_window =
-                                client.adjust_window(channel_num, self.target_window_size);
+                                client.adjust_window(self.target_window_size);
                             if next_window > 0 {
                                 self.target_window_size = next_window
                             }
@@ -715,7 +710,7 @@ impl Session {
                         if let Some(chan) = self.channels.get(&channel_num) {
                             let _ = chan.send(ChannelMsg::XonXoff { client_can_do }).await;
                         }
-                        client.xon_xoff(channel_num, client_can_do, self).await
+                        client.xon_xoff().await
                     }
                     "exit-status" => {
                         map_err!(u8::decode(&mut r))?; // should be 0.
@@ -724,7 +719,7 @@ impl Session {
                         if let Some(chan) = self.channels.get(&channel_num) {
                             let _ = chan.send(ChannelMsg::ExitStatus { exit_status }).await;
                         }
-                        client.exit_status(channel_num, exit_status, self).await
+                        client.exit_status().await
                     }
                     "exit-signal" => {
                         map_err!(u8::decode(&mut r))?; // should be 0.
@@ -745,14 +740,7 @@ impl Session {
                                 .await;
                         }
                         client
-                            .exit_signal(
-                                channel_num,
-                                signal_name,
-                                core_dumped,
-                                &error_message,
-                                &lang_tag,
-                                self,
-                            )
+                            .exit_signal()
                             .await
                     }
                     "keepalive@openssh.com" => {
@@ -827,7 +815,7 @@ impl Session {
                     // WindowSizeRef and notifying ChannelTx) already happens in grow().
                     let _ = chan.try_send(ChannelMsg::WindowAdjusted { new_size });
                 }
-                client.window_adjusted(channel_num, new_size, self).await
+                client.window_adjusted().await
             }
             Some((&msg::GLOBAL_REQUEST, r)) => {
                 let mut r = map_err!(Decoder::new(r))?;
@@ -857,7 +845,7 @@ impl Session {
                             }
                         }
                         map_err!(ensure_end(&r))?;
-                        return client.openssh_ext_host_keys_announced(keys, self).await;
+                        return client.openssh_ext_host_keys_announced(keys).await;
                     } else {
                         warn!("Unhandled global request: {req:?} {wants_reply:?}",);
                         if wants_reply == 1 {
@@ -879,7 +867,7 @@ impl Session {
                 if let Some(chan) = self.channels.get(&channel_num) {
                     let _ = chan.send(ChannelMsg::Success).await;
                 }
-                client.channel_success(channel_num, self).await
+                client.channel_success().await
             }
             Some((&msg::CHANNEL_FAILURE, r)) => {
                 let mut r = map_err!(Decoder::new(r))?;
@@ -891,7 +879,7 @@ impl Session {
                 if let Some(chan) = self.channels.get(&channel_num) {
                     let _ = chan.send(ChannelMsg::Failure).await;
                 }
-                client.channel_failure(channel_num, self).await
+                client.channel_failure().await
             }
             Some((&msg::CHANNEL_OPEN, r)) => {
                 let mut r = map_err!(Decoder::new(r))?;
@@ -961,78 +949,35 @@ impl Session {
                 match &msg.typ {
                     ChannelType::Session => {
                         client
-                            .server_channel_open_session(channel, reply, self)
+                            .server_channel_open_session(reply)
                             .await?
                     }
-                    ChannelType::DirectTcpip(d) => {
+                    ChannelType::DirectTcpip => {
+                        client.server_channel_open_direct_tcpip().await?
+                    }
+                    ChannelType::DirectStreamLocal => {
+                        client.server_channel_open_direct_streamlocal().await?
+                    }
+                    ChannelType::X11 => client.server_channel_open_x11().await?,
+                    ChannelType::ForwardedTcpIp => {
                         client
-                            .server_channel_open_direct_tcpip(
-                                channel,
-                                &d.host_to_connect,
-                                d.port_to_connect,
-                                &d.originator_address,
-                                d.originator_port,
-                                reply,
-                                self,
-                            )
+                            .server_channel_open_forwarded_tcpip(channel, reply)
                             .await?
                     }
-                    ChannelType::DirectStreamLocal(d) => {
+                    ChannelType::ForwardedStreamLocal => {
                         client
-                            .server_channel_open_direct_streamlocal(
-                                channel,
-                                &d.socket_path,
-                                reply,
-                                self,
-                            )
-                            .await?
-                    }
-                    ChannelType::X11 {
-                        originator_address,
-                        originator_port,
-                    } => {
-                        client
-                            .server_channel_open_x11(
-                                channel,
-                                originator_address,
-                                *originator_port,
-                                reply,
-                                self,
-                            )
-                            .await?
-                    }
-                    ChannelType::ForwardedTcpIp(d) => {
-                        client
-                            .server_channel_open_forwarded_tcpip(
-                                channel,
-                                &d.host_to_connect,
-                                d.port_to_connect,
-                                &d.originator_address,
-                                d.originator_port,
-                                reply,
-                                self,
-                            )
-                            .await?
-                    }
-                    ChannelType::ForwardedStreamLocal(d) => {
-                        client
-                            .server_channel_open_forwarded_streamlocal(
-                                channel,
-                                &d.socket_path,
-                                reply,
-                                self,
-                            )
+                            .server_channel_open_forwarded_streamlocal()
                             .await?
                     }
                     ChannelType::AgentForward => {
                         client
-                            .server_channel_open_agent_forward(channel, reply, self)
+                            .server_channel_open_agent_forward()
                             .await?
                     }
                     ChannelType::Unknown { typ } => {
-                        if client.should_accept_unknown_server_channel(id, typ).await {
+                        if client.should_accept_unknown_server_channel().await {
                             client
-                                .server_channel_open_unknown(channel, reply, self)
+                                .server_channel_open_unknown()
                                 .await?;
                         } else {
                             debug!("unknown channel type: {typ}");
