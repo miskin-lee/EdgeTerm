@@ -8,7 +8,8 @@ use edgeterm_core::model::{SessionGroup, SessionKind, SessionProfile};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementInputHandler, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, SharedString, Stateful, Window, canvas, div, px, rgb,
+    MouseDownEvent, MouseMoveEvent, SharedString, Stateful, Window, WindowControlArea, canvas, div,
+    px, rgb,
 };
 
 use crate::panel_dock::{DockSlot, PanelName};
@@ -904,9 +905,13 @@ impl EdgeTermApp {
         }
         // The empty stretch of the menu bar doubles as the title bar: dragging
         // it moves the window, double-clicking maximizes it, as on Tauri.
+        // Windows resolves drag/snap/double-click from the control area; the
+        // pointer handlers cover the platforms where `start_window_move` is
+        // implemented (Linux/macOS).
         bar = bar.child(
             div()
                 .id("titlebar-drag")
+                .window_control_area(WindowControlArea::Drag)
                 .flex_grow(1.0)
                 .h_full()
                 .on_mouse_down(
@@ -954,6 +959,7 @@ impl EdgeTermApp {
                 .child(
                     button("—", theme)
                         .mr_1()
+                        .window_control_area(WindowControlArea::Min)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|_, _, window, cx| {
@@ -966,6 +972,7 @@ impl EdgeTermApp {
                 .child(
                     button("▢", theme)
                         .mr_1()
+                        .window_control_area(WindowControlArea::Max)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|_, _, window, cx| {
@@ -977,6 +984,7 @@ impl EdgeTermApp {
                 )
                 .child(
                     button("✕", theme)
+                        .window_control_area(WindowControlArea::Close)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _window, cx| {

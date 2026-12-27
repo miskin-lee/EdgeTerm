@@ -160,15 +160,15 @@ EdgeTerm 是一个终端 / SSH / Telnet / SFTP / FTP / 串口客户端。与旧 
 
 ## 4. 启动流程
 
-`crates/edgeterm-gpui/src/main.rs:52-143`：
+`crates/edgeterm-gpui/src/main.rs:57-154`（文件顶部 `main.rs:4` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` 让 Windows 发布构建以 GUI 子系统启动，避免先弹出控制台窗口；调试构建保留控制台输出）：
 
-1. `crash_report::install_panic_hook()`（`main.rs:53`）与 `edgeterm_core::logging::install()`（`main.rs:54`）。
-2. `let (service, events) = AppService::new();`（`main.rs:55`）——加载 `Store`、创建容量 2048 的事件队列；随后 `Settings::load()`（`main.rs:56`，读取 `config_dir()/gpui-settings.json` 并初始化 i18n 目录）；读取上次窗口几何 `service.startup_window()`（`main.rs:57`）。
-3. `application().with_assets(file_icons::IconAssets).run(...)`（`main.rs:59`）打开窗口：
-   - 恢复上次窗口大小（宽/高下限 800×500；`maximized` 时以 `WindowBounds::Maximized(restore_bounds)` 打开），首次默认 1300×820，`WindowBackgroundAppearance::Opaque`，`app_id = "edgeterm"`（`main.rs:63-87`）。
-   - 非 macOS 请求 `WindowDecorations::Client` 自绘标题栏；macOS 使用 `None` 并保留系统红绿灯（`main.rs:88-93`）。
-4. 在窗口回调里构造 `EdgeTermApp::new(service, events, settings, window, cx)`（`main.rs:96-104`），并聚焦其 `focus` handle。
-5. `on_window_should_close`（`main.rs:110-138`）：
+1. `crash_report::install_panic_hook()`（`main.rs:58`）与 `edgeterm_core::logging::install()`（`main.rs:59`）。
+2. `let (service, events) = AppService::new();`（`main.rs:60`）——加载 `Store`、创建容量 2048 的事件队列；随后 `Settings::load()`（`main.rs:61`，读取 `config_dir()/gpui-settings.json` 并初始化 i18n 目录）；读取上次窗口几何 `service.startup_window()`（`main.rs:62`）。
+3. `application().with_assets(file_icons::IconAssets).run(...)`（`main.rs:64`）打开窗口：
+   - 恢复上次窗口大小（宽/高下限 800×500；`maximized` 时以 `WindowBounds::Maximized(restore_bounds)` 打开），首次默认 1300×820，`WindowBackgroundAppearance::Opaque`，`app_id = "edgeterm"`（`main.rs:68-91`）。
+   - 非 macOS 设置 `TitlebarOptions::appears_transparent = true` 并请求 `WindowDecorations::Client`：Windows 依据 `appears_transparent` 隐藏系统标题栏（不再出现系统标题栏及其重复控制按钮），由应用自绘标题栏与窗口按钮；macOS 保留原生标题栏与系统红绿灯（`main.rs:92-105`）。
+4. 在窗口回调里构造 `EdgeTermApp::new(service, events, settings, window, cx)`（`main.rs:108-117`），并聚焦其 `focus` handle。
+5. `on_window_should_close`（`main.rs:123-152`）：
    - 若存在 `Connected`/`Connecting` 会话且 `quit_confirm` 开启且未处于 `quitting`，打开 `Dialog::ConfirmQuit` 并阻止关闭；
    - 否则在返回 `true`（放行退出）前同步执行 `app.persist_window_geometry(window)`、`app.service.store.flush()` 与 `Settings::flush()`，保证队列中的写盘任务落盘。
 

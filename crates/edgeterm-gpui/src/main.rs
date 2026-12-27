@@ -1,3 +1,8 @@
+// Release builds are GUI apps: without the Windows subsystem attribute the
+// executable opens a console window before the first frame. Debug builds keep
+// the console so `eprintln!` diagnostics remain visible during development.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod actions;
 mod ai_tools;
 mod crash_report;
@@ -40,8 +45,8 @@ mod zmodem;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, px,
-    size,
+    App, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowOptions, px, size,
 };
 use gpui_platform::application;
 
@@ -84,9 +89,15 @@ fn main() {
                 focus: true,
                 show: true,
                 app_id: Some("edgeterm".into()),
-                // The app draws its own title bar and window buttons; asking for
-                // client-side decorations keeps the desktop's title bar (and its
-                // duplicate close button) from appearing above them.
+                // The app draws its own title bar and window buttons. Windows
+                // hides the system title bar only when `appears_transparent` is
+                // set; Linux reads `window_decorations`; macOS keeps its native
+                // frame and traffic lights.
+                titlebar: Some(TitlebarOptions {
+                    title: Some("EdgeTerm".into()),
+                    appears_transparent: !cfg!(target_os = "macos"),
+                    traffic_light_position: None,
+                }),
                 window_decorations: if cfg!(target_os = "macos") {
                     None
                 } else {

@@ -168,21 +168,21 @@ main.rs
 
 ### 4.1 根入口 `ui.rs`
 
-`impl Render for EdgeTermApp`（`ui.rs:2186`）每次渲染：
+`impl Render for EdgeTermApp`（`ui.rs:2194`）每次渲染：
 
-1. `reset_click_ids()`（28，避免 GPUI 点击 id 跨帧冲突）；若存在待展示崩溃报告则直接渲染崩溃页（`render_crash_screen`，2077）。
+1. `reset_click_ids()`（29，避免 GPUI 点击 id 跨帧冲突）；若存在待展示崩溃报告则直接渲染崩溃页（`render_crash_screen`，2085）。
 2. 关闭对话框时重置偏移/拖拽/闪烁状态；更新 `window_size` 与 `terminal_cell_w`。
 3. 构造根 `div`：全屏纵向 flex、应用背景色/前景色、面板字体与字体族、绑定焦点与 `canvas` 注册 `ElementInputHandler`（IME 入口）、全局 `on_key_down` → `on_key_down`（`state.rs:3551`）、`on_mouse_move`（分发给面板/标签拖拽、终端选择、对话框拖拽、Display 滑块、tmux 选择/resize、终端滚动条拖拽）、左/中/右键 `on_mouse_up` 结束相应拖拽、左键 `on_mouse_down` 关闭已打开的菜单/弹层。
-4. 依次叠加：背景图 → 菜单栏 `render_menu_bar`（865）→ 主体 `render_app_body`（1814）→ 菜单面板（若有 `open_menu`，含夹取后的子菜单）→ 标签拖拽幽灵 → toast → 右键菜单 → Sender more 弹层 → 面板停靠预览 → 查找覆盖层 → 模态对话框 → 剪贴板确认框。
+4. 依次叠加：背景图 → 菜单栏 `render_menu_bar`（866）→ 主体 `render_app_body`（1822）→ 菜单面板（若有 `open_menu`，含夹取后的子菜单）→ 标签拖拽幽灵 → toast → 右键菜单 → Sender more 弹层 → 面板停靠预览 → 查找覆盖层 → 模态对话框 → 剪贴板确认框。
 
 其它在 `ui.rs` 实现的部分：
 
-- 通用控件：`ClickExt`（42 起）、`ui_button`/`accent_button`/`small_button`/`dot`/`muted`（72-125）、`TipView`（127）、右键菜单项构造（161 起）。
-- 菜单模型：`menu_entries(menu)`（350）按菜单构建条目（含禁用条件、勾选、子菜单），`render_menu_list`(708)、`render_menu_panel`(836)、`render_menu_bar`(865)。下拉面板带 `max_h`/`overflow_hidden` 防止超出窗口；顶层菜单在根节点按锚点与窗口宽度夹取 `left`，子菜单由根节点统一计算：按条目估算高度与行偏移（`menu_entries_height` 2055 / `menu_submenu_offset`），纵向限制在菜单栏下方到窗口底部之间，右侧空间不足时翻转到主菜单左侧，仍不足则夹取到窗口内。
-- 会话树右键菜单、Session 面板行渲染 `render_session_group_row`(1129)/`render_session_profile_row`(1211)。
-- 背景绘制 `render_background_image`(1696)/`render_tiled_background`(1715)。
-- 主体框架：`render_workspace_frame`(1767)、`render_dock_with_size`(1784，按传入 `dock` 取左右各自的宽度)、`render_app_body`(1814)。
-- 上下文菜单渲染 `render_context_menu_panel`(1851)/`render_context_menu`(1992)，高度与子菜单偏移估算 `context_menu_height`(2041)/`context_submenu_offset`(2069) 会按实际条目计算并适配窗口。
+- 通用控件：`ClickExt`（43 起）、`ui_button`/`accent_button`/`small_button`/`dot`/`muted`（73-126）、`TipView`（128）、右键菜单项构造（162 起）。
+- 菜单模型：`menu_entries(menu)`（351）按菜单构建条目（含禁用条件、勾选、子菜单），`render_menu_list`(709)、`render_menu_panel`(837)、`render_menu_bar`(866)。下拉面板带 `max_h`/`overflow_hidden` 防止超出窗口；顶层菜单在根节点按锚点与窗口宽度夹取 `left`，子菜单由根节点统一计算：按条目估算高度与行偏移（`menu_entries_height` 2063 / `menu_submenu_offset` 2070），纵向限制在菜单栏下方到窗口底部之间，右侧空间不足时翻转到主菜单左侧，仍不足则夹取到窗口内。菜单栏空白段与窗口按钮在 Windows 上通过 `WindowControlArea`（Drag/Min/Max/Close）交给系统处理拖动、双击最大化、贴靠与关闭，其余平台仍由 `start_window_move`/`zoom_window` 处理。
+- 会话树右键菜单、Session 面板行渲染 `render_session_group_row`(1136)/`render_session_profile_row`(1218)。
+- 背景绘制 `render_background_image`(1703)/`render_tiled_background`(1722)。
+- 主体框架：`render_workspace_frame`(1775)、`render_dock_with_size`(1792，按传入 `dock` 取左右各自的宽度)、`render_app_body`(1822)。
+- 上下文菜单渲染 `render_context_menu_panel`(1859)/`render_context_menu`(2000)，高度与子菜单偏移估算 `context_menu_height`(2049)/`context_submenu_offset`(2077) 会按实际条目计算并适配窗口。
 
 ### 4.2 停靠面板 `ui_dock.rs`
 
@@ -363,7 +363,7 @@ main.rs
 ### 10.6 输入法与崩溃报告
 
 - `ime.rs`：`clear_ime_preedit`(18)、`ime_target`(26)/`ime_field_target`(40) 决定当前焦点是否接受 IME、`ime_commit_text`(54)；`impl EntityInputHandler for EdgeTermApp`（81）实现 `text_for_range`、`selected_text_range`、`marked_text_range`、`unmark_text`、`paste`、`replace_text_in_range`、`replace_and_mark_text_in_range`、`bounds_for_range`、`character_index_for_point`、`accepts_text_input`。终端、对话框字段、Sender 三字段、查找、会话过滤、Filer 路径和 Display 内联编辑都经由该入口接收组合/提交文本。
-- `crash_report.rs`：`REPORT_FILE = "crash-report.txt"`（8）；`PENDING_CRASH` 缓存待渲染的崩溃文本；`describe_crash`(24) 生成含时间/平台/版本/消息/位置/回溯的报告；`report_path`(54)/`write_report`(61)；`RECENT_ERRORS` 环形记录 `record_error`(75)/`recent_errors`(84)；`install_panic_hook`(93) 在 panic 时写报告并保留给崩溃页（`ui.rs:2077` 的 `render_crash_screen` 渲染，`main.rs:53` 安装）。
+- `crash_report.rs`：`REPORT_FILE = "crash-report.txt"`（8）；`PENDING_CRASH` 缓存待渲染的崩溃文本；`describe_crash`(24) 生成含时间/平台/版本/消息/位置/回溯的报告；`report_path`(54)/`write_report`(61)；`RECENT_ERRORS` 环形记录 `record_error`(75)/`recent_errors`(84)；`install_panic_hook`(93) 在 panic 时写报告并保留给崩溃页（`ui.rs:2085` 的 `render_crash_screen` 渲染，`main.rs:58` 安装）。
 
 ### 10.7 更新 `updater.rs`
 
@@ -399,5 +399,5 @@ main.rs
 6. **tmux 用 `tmux -CC` 控制模式**：每个 tmux 窗格有自己的 `TerminalView`、选区与流解析器；恢复流程依赖 `MODE_FORMAT` 的 20 项 `display-message` 值与 `apply_restore`，模式覆盖不完整时会出现显示差异，修改需同步更新 `TmuxRestoreModes` 与测试。
 7. **文件安全边界在 core，UI 负责交互**：`BrowserState`/`TransferUi` 只保存展示与进度；真正的路径授权校验（`LocalScope`、`TransferAccess`、`checked_absolute`）在 `AppService` 与 core 内执行。UI 侧拖入/拖出依赖 `drop_local_paths`、`RemoteDragStaging` 与 core 的 `drag_staging_path`。
 8. **错误本地化的两级机制**：后台任务/通道会把 `AppError` 退化为字符串，因此所有展示前都经 `localize_diagnostic_text`（`tr_args` 的 `error` 参数、`toast`、`handle_core_event` 的 state message 等）；新增 core 错误码时需同时补 `ErrorCode` 模板与 `zh-CN.json` 词条。
-9. **平台差异**：非 macOS 自绘窗口按钮（`main.rs:88-93`）；macOS 保留系统红绿灯；`right_click`/`copy_on_select` 默认值分平台（`settings.rs`）；系统语言检测分平台实现（`i18n.rs:423`）；更新安装支持 Linux/Windows 包管理器与 AppImage。
+9. **平台差异**：非 macOS 设置 `TitlebarOptions::appears_transparent = true` 隐藏系统标题栏并自绘窗口按钮（`main.rs:92-105`；Windows 的控制区命中由 `ui.rs` 的 `WindowControlArea` 提供）；macOS 保留系统红绿灯；Windows 发布构建以 GUI 子系统启动（`main.rs:4`）；`right_click`/`copy_on_select` 默认值分平台（`settings.rs`）；系统语言检测分平台实现（`i18n.rs:423`）；更新安装支持 Linux/Windows 包管理器与 AppImage。
 10. **文档范围说明**：本文按当前工作树结构与行号编写，未运行 GUI 做交互验证；界面级细节（视觉像素、动画时长手感、平台原生窗口行为）仍需在图形环境中实测。
