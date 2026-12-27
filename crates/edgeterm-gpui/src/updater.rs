@@ -383,7 +383,7 @@ fn install_appimage(lang: &str, path: &std::path::Path) -> Result<InstallOutcome
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "EdgeTerm.AppImage".into())
         ));
-        if let Err(error) = copy_staged(lang, path, &staged) {
+        if copy_staged(lang, path, &staged).is_err() {
             let _ = std::fs::remove_file(&staged);
             return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
         }
