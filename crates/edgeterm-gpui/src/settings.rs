@@ -71,9 +71,6 @@ fn default_background_fit() -> String {
 fn default_line_height() -> f32 {
     1.25
 }
-fn default_language() -> String {
-    crate::i18n::detect_system_language().to_string()
-}
 fn default_backspace() -> String {
     "delete".into()
 }
@@ -164,8 +161,10 @@ pub struct Settings {
     pub panel_font_family: Option<String>,
     #[serde(default = "default_line_height")]
     pub line_height: f32,
-    #[serde(default = "default_language")]
-    pub ui_language: String,
+    /// Only set after the user picks a language; when `None` the UI follows
+    /// the system language detected at startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_language: Option<String>,
     /// Optional custom directory containing i18n config and locale files.
     #[serde(default)]
     pub i18n_dir: Option<String>,
@@ -252,7 +251,7 @@ impl Default for Settings {
             panel_font_size: default_panel_font_size(),
             panel_font_family: None,
             line_height: default_line_height(),
-            ui_language: default_language(),
+            ui_language: None,
             i18n_dir: None,
             cursor_blink: true,
             cursor_style: default_cursor_style(),
@@ -418,6 +417,9 @@ impl Settings {
                 (false, false) => "off",
             };
             set(object, "gutterMode", serde_json::json!(gutter));
+            // Exports record the language in effect, like the baseline build,
+            // even though the settings file omits it while following the OS.
+            set(object, "uiLanguage", serde_json::json!(self.ui_language()));
         }
         value
     }
@@ -478,7 +480,13 @@ impl Settings {
         self.sender_repeat_every = self.sender_repeat_every.clamp(1, 86_400);
         self.sender_repeat_times = self.sender_repeat_times.min(100_000);
         self.panel_docks.normalize();
-        self.ui_language = crate::i18n::normalize_language(&self.ui_language).to_string();
+        if let Some(language) = self.ui_language.as_mut() {
+            if language.trim().is_empty() {
+                self.ui_language = None;
+            } else {
+                *language = crate::i18n::normalize_language(language).to_string();
+            }
+        }
         if self
             .i18n_dir
             .as_deref()
@@ -537,11 +545,14 @@ impl Settings {
     }
 
     pub fn ui_language(&self) -> &str {
-        &self.ui_language
+        match &self.ui_language {
+            Some(language) => language.as_str(),
+            None => crate::i18n::normalize_language(crate::i18n::detect_system_language()),
+        }
     }
 
     pub fn is_zh(&self) -> bool {
-        self.ui_language == "zh-CN"
+        self.ui_language() == crate::i18n::BUILTIN_ZH_CN
     }
 
     pub fn panel_visible(&self, panel: PanelName) -> bool {

@@ -1674,7 +1674,7 @@ impl EdgeTermApp {
     }
 
     pub fn lang(&self) -> &str {
-        &self.settings.ui_language
+        self.settings.ui_language()
     }
 
     pub fn tr<'a>(&self, key: &'a str) -> &'a str {

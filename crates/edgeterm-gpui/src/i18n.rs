@@ -421,8 +421,16 @@ pub fn normalize_language(language: &str) -> &'static str {
     with_registry(|registry| registry.resolve_code(language)).unwrap_or(BUILTIN_EN)
 }
 
-/// Detects the system language from the usual POSIX locale environment.
+/// Detects the system language. GPUI itself has no locale API, so this asks
+/// the OS where it can: Windows' user locale and macOS' `AppleLocale` (a GUI
+/// app launched from Explorer/Finder has no `LANG` environment variable),
+/// falling back to the POSIX locale environment on Unix and in tests.
 pub fn detect_system_language() -> &'static str {
+    if let Some(locale) = platform_locale()
+        && let Some(language) = classify_locale(&locale)
+    {
+        return language;
+    }
     detect_from_values([
         std::env::var("LC_ALL").ok(),
         std::env::var("LC_MESSAGES").ok(),
@@ -430,18 +438,76 @@ pub fn detect_system_language() -> &'static str {
     ])
 }
 
+fn classify_locale(value: &str) -> Option<&'static str> {
+    let lower = value.trim().to_lowercase();
+    if lower.is_empty() || lower == "c" || lower == "posix" {
+        return None;
+    }
+    if lower.starts_with("zh") {
+        Some(BUILTIN_ZH_CN)
+    } else {
+        Some(BUILTIN_EN)
+    }
+}
+
 fn detect_from_values(values: [Option<String>; 3]) -> &'static str {
     for value in values.into_iter().flatten() {
-        let lower = value.trim().to_lowercase();
-        if lower.is_empty() || lower == "c" || lower == "posix" {
-            continue;
+        if let Some(language) = classify_locale(&value) {
+            return language;
         }
-        if lower.starts_with("zh") {
-            return BUILTIN_ZH_CN;
-        }
-        return BUILTIN_EN;
     }
     BUILTIN_EN
+}
+
+#[cfg(windows)]
+fn platform_locale() -> Option<String> {
+    // GetUserDefaultLocaleName lives in kernel32 and returns a BCP-47-ish
+    // locale name such as "zh-CN" or "en-US". Declared directly instead of
+    // pulling a Windows bindings crate into the GUI binary.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultLocaleName(locale_name: *mut u16, cch_locale_name: i32) -> i32;
+    }
+    let mut buffer = [0u16; 85];
+    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length <= 0 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&buffer[..(length as usize - 1)]);
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn platform_locale() -> Option<String> {
+    // `defaults` reads the same per-user preference AppKit/Navigator use.
+    let read = |key: &str| -> Option<String> {
+        let output = std::process::Command::new("defaults")
+            .args(["read", key])
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(locale) = read("-g AppleLocale") {
+        return Some(locale);
+    }
+    // AppleLanguages is an array like ("zh-Hans-CN", "en-US"); take the first.
+    read("-g AppleLanguages").and_then(|values| {
+        values
+            .split(['"', '\''])
+            .map(str::trim)
+            .find(|part| part.len() >= 2 && part.contains(['-', '_']))
+            .map(str::to_string)
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn platform_locale() -> Option<String> {
+    None
 }
 
 /// Translates `key` for `language`; falls back through the configured chain
@@ -667,6 +733,16 @@ mod tests {
         assert_eq!(registry.resolve_code("unknown"), "en");
         assert_eq!(registry.lookup("unknown", "File"), Some("文件"));
         assert_eq!(registry.lookup("zh-CN", "missing-key"), None);
+    }
+
+    #[test]
+    fn classifies_platform_locale_names() {
+        assert_eq!(classify_locale("zh-CN"), Some(BUILTIN_ZH_CN));
+        assert_eq!(classify_locale("zh-Hans-CN"), Some(BUILTIN_ZH_CN));
+        assert_eq!(classify_locale("zh_TW.UTF-8"), Some(BUILTIN_ZH_CN));
+        assert_eq!(classify_locale("en-US"), Some(BUILTIN_EN));
+        assert_eq!(classify_locale("C"), None);
+        assert_eq!(classify_locale("POSIX"), None);
     }
 
     #[test]

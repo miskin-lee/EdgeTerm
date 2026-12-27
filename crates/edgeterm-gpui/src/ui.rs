@@ -661,7 +661,7 @@ impl EdgeTermApp {
                             radio_entry(
                                 language.label,
                                 MenuAction::Language(language.code),
-                                self.settings.ui_language == language.code,
+                                self.settings.ui_language() == language.code,
                             )
                         })
                         .collect(),

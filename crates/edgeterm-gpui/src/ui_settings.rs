@@ -166,7 +166,7 @@ impl EdgeTermApp {
                     .child(self.tr("UI Language")),
             );
         for language in crate::i18n::available_languages() {
-            let selected = self.settings.ui_language == language.code;
+            let selected = self.settings.ui_language() == language.code;
             let button = if selected {
                 accent_button(language.label, theme)
             } else {

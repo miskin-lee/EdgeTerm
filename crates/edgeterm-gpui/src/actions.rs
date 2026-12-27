@@ -1331,7 +1331,7 @@ impl EdgeTermApp {
     }
 
     pub fn set_language(&mut self, lang: &str, cx: &mut Context<Self>) {
-        self.settings.ui_language = crate::i18n::normalize_language(lang).to_string();
+        self.settings.ui_language = Some(crate::i18n::normalize_language(lang).to_string());
         self.sync_controller_languages();
         self.save_settings();
         cx.notify();
@@ -1340,8 +1340,9 @@ impl EdgeTermApp {
     pub fn reload_i18n(&mut self, cx: &mut Context<Self>) {
         let dir = self.settings.i18n_dir.clone();
         crate::i18n::reload(dir.as_deref().map(std::path::Path::new));
-        self.settings.ui_language =
-            crate::i18n::normalize_language(&self.settings.ui_language).to_string();
+        if let Some(language) = self.settings.ui_language.as_mut() {
+            *language = crate::i18n::normalize_language(language).to_string();
+        }
         self.sync_controller_languages();
         self.save_settings();
         self.toast(self.tr("Language list reloaded").to_string());
