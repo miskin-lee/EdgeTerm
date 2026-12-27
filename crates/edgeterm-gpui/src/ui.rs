@@ -1659,8 +1659,8 @@ impl EdgeTermApp {
                             .child(div().text_color(rgb(theme.panel_session)).child("▤"))
                             .child(self.tr("Session").to_string()),
                     )
-                    .child(power)
-                    .child(new_button),
+                    .child(new_button)
+                    .child(power),
             )
             .child(
                 div()
