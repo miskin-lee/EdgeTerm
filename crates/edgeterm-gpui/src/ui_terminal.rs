@@ -235,14 +235,12 @@ impl EdgeTermApp {
                             .flex_shrink_0()
                             .bg(rgb(theme.border))
                             .hover(move |style| style.bg(rgb(theme.accent)))
-                            .when(
-                                dir == Row,
-                                |d| d.w(px(SPLITTER_PX)).h_full().cursor_col_resize(),
-                            )
-                            .when(
-                                dir == Column,
-                                |d| d.h(px(SPLITTER_PX)).w_full().cursor_row_resize(),
-                            )
+                            .when(dir == Row, |d| {
+                                d.w(px(SPLITTER_PX)).h_full().cursor_col_resize()
+                            })
+                            .when(dir == Column, |d| {
+                                d.h(px(SPLITTER_PX)).w_full().cursor_row_resize()
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -366,8 +364,8 @@ impl EdgeTermApp {
             let drag_pane = pane_id.to_string();
             let tab_bounds = self.tab_bounds.clone();
             let bounds_key = tab_id.clone();
-            let completing = !selected
-                && session.command_activity == crate::state::CommandActivity::Complete;
+            let completing =
+                !selected && session.command_activity == crate::state::CommandActivity::Complete;
             // Over a backdrop the strip already carries the translucent terminal
             // tint; tabs only add a light overlay so the image stays visible.
             let tab_bg = if has_backdrop {
@@ -1131,7 +1129,9 @@ impl EdgeTermApp {
                     .clickable(cx.listener(|this, _, _, cx| this.tmux_detach(cx))),
             );
         // While disconnected the message above already carries the error.
-        if tmux.connected && let Some(error) = &tmux.error {
+        if tmux.connected
+            && let Some(error) = &tmux.error
+        {
             toolbar = toolbar.child(
                 div()
                     .flex_shrink_0()
@@ -2195,8 +2195,7 @@ impl EdgeTermApp {
     pub fn render_find_overlay(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let query = &self.find.query;
         let query_focused = self.focus_kind == FocusKind::Find;
-        let (before, preedit, after) =
-            self.field_parts(&query.value, query.cursor, query_focused);
+        let (before, preedit, after) = self.field_parts(&query.value, query.cursor, query_focused);
         let has_preedit = !preedit.is_empty();
         let error = self.find.error.as_deref();
         let status = if let Some(notice) = self.find.notice {

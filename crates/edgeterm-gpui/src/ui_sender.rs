@@ -782,5 +782,4 @@ impl EdgeTermApp {
             .child(list)
             .into_any_element()
     }
-
 }

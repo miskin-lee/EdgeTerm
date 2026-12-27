@@ -11,8 +11,8 @@ use gpui::{Context, KeyDownEvent};
 use edgeterm_core::model::{CommandScope, LineEnding, SavedCommand};
 
 use crate::state::{
-    ConnState, EdgeTermApp, FocusKind, InputAction, InputField, SENDER_COLOR_NAMES,
-    ScheduleState, line_ending_label, line_ending_suffix,
+    ConnState, EdgeTermApp, FocusKind, InputAction, InputField, SENDER_COLOR_NAMES, ScheduleState,
+    line_ending_label, line_ending_suffix,
 };
 use crate::terminal_prompt::is_input_prompt;
 
@@ -1288,7 +1288,6 @@ impl EdgeTermApp {
         self.context_menu = Some(ContextMenu { x, y, items });
         cx.notify();
     }
-
 }
 
 #[cfg(test)]

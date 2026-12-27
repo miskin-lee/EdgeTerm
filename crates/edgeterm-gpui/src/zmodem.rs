@@ -258,7 +258,6 @@ impl ZmodemController {
         self.write_wire(bytes).await
     }
 
-    
     async fn run_send(self, initial: Vec<u8>, rx: async_channel::Receiver<ZmodemInput>) {
         let mut sender = match Sender::new() {
             Ok(sender) => sender,
@@ -378,10 +377,7 @@ impl ZmodemController {
                         self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if send_canceled {
-                        self.report_text(
-                            "ZMODEM: send canceled",
-                            TransferNoticeKind::Success,
-                        );
+                        self.report_text("ZMODEM: send canceled", TransferNoticeKind::Success);
                     } else if !ended && !canceled {
                         let count = sent_count.to_string();
                         let key = if sent_count == 1 {
@@ -402,10 +398,7 @@ impl ZmodemController {
                         self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if canceled {
-                        self.report_text(
-                            "ZMODEM: transfer canceled",
-                            TransferNoticeKind::Success,
-                        );
+                        self.report_text("ZMODEM: transfer canceled", TransferNoticeKind::Success);
                     } else if !ended {
                         self.report_text(
                             "ZMODEM failed: the other side canceled the transfer",
@@ -457,7 +450,8 @@ impl ZmodemController {
                                                 });
                                             }
                                             Err(error) => {
-                                                problem = Some(self.language.localize_error(&error));
+                                                problem =
+                                                    Some(self.language.localize_error(&error));
                                                 break;
                                             }
                                         }
@@ -546,7 +540,6 @@ impl ZmodemController {
         let _ = self.flush_out(out).await;
     }
 
-    
     async fn run_receive(self, initial: Vec<u8>, rx: async_channel::Receiver<ZmodemInput>) {
         let mut receiver = match Receiver::new() {
             Ok(receiver) => receiver,
@@ -695,10 +688,7 @@ impl ZmodemController {
                                 let size = format_bytes(size);
                                 self.report_args(
                                     "ZMODEM received {name} ({size})",
-                                    &[
-                                        ("name", current_name.as_str()),
-                                        ("size", size.as_str()),
-                                    ],
+                                    &[("name", current_name.as_str()), ("size", size.as_str())],
                                     TransferNoticeKind::Active,
                                 );
                             }
@@ -716,10 +706,7 @@ impl ZmodemController {
                         failed = true;
                     }
                     if canceled {
-                        self.report_text(
-                            "ZMODEM: transfer canceled",
-                            TransferNoticeKind::Success,
-                        );
+                        self.report_text("ZMODEM: transfer canceled", TransferNoticeKind::Success);
                     } else if !failed && !ended {
                         if received_count > 0 {
                             let count = received_count.to_string();
@@ -747,10 +734,7 @@ impl ZmodemController {
                         self.report_error(&error, TransferNoticeKind::Error);
                     }
                     if canceled {
-                        self.report_text(
-                            "ZMODEM: transfer canceled",
-                            TransferNoticeKind::Success,
-                        );
+                        self.report_text("ZMODEM: transfer canceled", TransferNoticeKind::Success);
                     } else if !failed && !ended {
                         self.report_text(
                             "ZMODEM: receive session ended",

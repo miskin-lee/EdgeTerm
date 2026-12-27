@@ -85,7 +85,11 @@ impl RemoteEdits {
         let dir = std::env::temp_dir()
             .join("EdgeTerm")
             .join("remote-edit")
-            .join(format!("{}-{:x}", short_session(session_id), path_hash(remote)));
+            .join(format!(
+                "{}-{:x}",
+                short_session(session_id),
+                path_hash(remote)
+            ));
         std::fs::create_dir_all(&dir).map_err(|error| {
             crate::i18n::translate(
                 lang,
@@ -148,7 +152,8 @@ impl RemoteEdits {
                             watch.session_id.clone(),
                             watch.remote.clone(),
                             watch.local.clone(),
-                            watch.local
+                            watch
+                                .local
                                 .file_name()
                                 .map(|name| name.to_string_lossy().to_string())
                                 .unwrap_or_default(),
@@ -210,10 +215,7 @@ mod tests {
 
     #[test]
     fn local_path_stays_inside_the_session_folder() {
-        let edits = RemoteEdits::new(
-            AppService::new().0,
-            async_channel::unbounded().0,
-        );
+        let edits = RemoteEdits::new(AppService::new().0, async_channel::unbounded().0);
         let a = edits.local_path("en", "s1", "/etc/hosts", "hosts").unwrap();
         let b = edits.local_path("en", "s1", "/etc/hosts", "hosts").unwrap();
         assert_eq!(a, b);

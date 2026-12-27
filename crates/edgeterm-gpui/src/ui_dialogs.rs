@@ -583,10 +583,7 @@ impl EdgeTermApp {
                             .child(self.tr("Always allow programs to set the clipboard")),
                     ),
             );
-        let hint = self.tr_format(
-            "Enter {} · Esc {}",
-            &[self.tr("allow"), self.tr("deny")],
-        );
+        let hint = self.tr_format("Enter {} · Esc {}", &[self.tr("allow"), self.tr("deny")]);
         let buttons = div()
             .flex()
             .flex_row()
@@ -2529,10 +2526,7 @@ impl EdgeTermApp {
                 "Close Session".to_string(),
                 format!(
                     "{}\n{} · {}\n\n{}",
-                    self.tr_args(
-                        "Close “{name}”?",
-                        &[("name", session_title.as_str())],
-                    ),
+                    self.tr_args("Close “{name}”?", &[("name", session_title.as_str())],),
                     session.protocol_label(),
                     session.address(),
                     hint
@@ -2842,35 +2836,36 @@ impl EdgeTermApp {
             )))
             .into_any_element();
         let owned_id = id.to_string();
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_grow(1.0)
-                    .text_color(rgb(theme.fg_faint))
-                    .text_size(px(10.0))
-                    .child(self.tr_format(
-                        "Enter {} · Esc {}",
-                        &[self.tr("delete"), self.tr("cancel")],
-                    )),
-            )
-            .child(
-                ui_button(self.tr("Cancel"), theme).clickable(cx.listener(|this, _, _, cx| {
-                    this.cancel_dialog(cx);
-                })),
-            )
-            .child(
-                danger_button(self.tr("Delete"), theme).clickable(cx.listener(
-                    move |this, _, _, cx| {
-                        this.dialog = None;
-                        this.delete_profile_confirmed(&owned_id, cx);
+        let buttons =
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_grow(1.0)
+                        .text_color(rgb(theme.fg_faint))
+                        .text_size(px(10.0))
+                        .child(self.tr_format(
+                            "Enter {} · Esc {}",
+                            &[self.tr("delete"), self.tr("cancel")],
+                        )),
+                )
+                .child(ui_button(self.tr("Cancel"), theme).clickable(cx.listener(
+                    |this, _, _, cx| {
+                        this.cancel_dialog(cx);
                     },
-                )),
-            )
-            .into_any_element();
+                )))
+                .child(
+                    danger_button(self.tr("Delete"), theme).clickable(cx.listener(
+                        move |this, _, _, cx| {
+                            this.dialog = None;
+                            this.delete_profile_confirmed(&owned_id, cx);
+                        },
+                    )),
+                )
+                .into_any_element();
         self.dialog_panel(self.tr("Delete Session"), 440.0, theme, body, buttons)
     }
 
@@ -2939,11 +2934,7 @@ impl EdgeTermApp {
         let location = if groups.is_empty() {
             section.to_string()
         } else {
-            format!(
-                "{section}{}{}",
-                self.tr(" / "),
-                groups.join(self.tr(" / "))
-            )
+            format!("{section}{}{}", self.tr(" / "), groups.join(self.tr(" / ")))
         };
         let title = if is_rename {
             "Rename Group"

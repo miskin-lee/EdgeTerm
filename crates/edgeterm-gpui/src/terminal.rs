@@ -53,7 +53,11 @@ pub fn build_find_highlight(
                 .push((segment.start_col, segment.end_col, index));
         }
     }
-    FindHighlight { rows, active, scope }
+    FindHighlight {
+        rows,
+        active,
+        scope,
+    }
 }
 
 struct BufferSnapshot {
@@ -655,14 +659,13 @@ impl TerminalView {
         let end_row = end.0.min(last);
         let cols = self.cols;
         let mut out = String::new();
-        for (row, (chars, wrapped)) in rows
-            .iter()
-            .enumerate()
-            .take(end_row + 1)
-            .skip(start_row)
-        {
+        for (row, (chars, wrapped)) in rows.iter().enumerate().take(end_row + 1).skip(start_row) {
             let from = if row == start.0 { start.1 } else { 0 };
-            let to = if row == end.0 { end.1 } else { cols.saturating_sub(1) };
+            let to = if row == end.0 {
+                end.1
+            } else {
+                cols.saturating_sub(1)
+            };
             let mut line: String = chars
                 .iter()
                 .filter(|(_, col)| *col >= from && *col <= to)

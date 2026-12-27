@@ -88,7 +88,10 @@ impl TmuxRestoreModes {
 }
 
 pub enum TmuxUiEvent {
-    Output { pane: String, bytes: Vec<u8> },
+    Output {
+        pane: String,
+        bytes: Vec<u8>,
+    },
     Notify(String),
     Failure(String),
     Error(String),
@@ -479,9 +482,7 @@ impl TmuxSession {
                             window.layout = layout;
                         }
                     }
-                    (Err(error), _) | (_, Err(error)) => {
-                        self.error = Some(self.error_text(&error))
-                    }
+                    (Err(error), _) | (_, Err(error)) => self.error = Some(self.error_text(&error)),
                 }
             }
         } else if let Some(rest) = line.strip_prefix("%window-renamed ") {
@@ -781,7 +782,6 @@ impl TmuxSession {
                 .await;
         });
     }
-
 }
 
 /// Replays the captured screens and modes into a fresh pane view before live
@@ -915,9 +915,8 @@ mod tests {
     fn restore_replays_alt_screen_mouse_and_paste_modes() {
         let mut view = TerminalView::new(80, 24, None, 100);
         let mut stream = TmuxPaneStream::new();
-        let modes = TmuxRestoreModes::parse(&[
-            b"3,4,1,1,0,1,0,1,1,0,0,1,1,2,22,1,5,6,80,24".to_vec()
-        ]);
+        let modes =
+            TmuxRestoreModes::parse(&[b"3,4,1,1,0,1,0,1,1,0,0,1,1,2,22,1,5,6,80,24".to_vec()]);
         apply_restore(
             &mut view,
             &[b"alternate".to_vec()],

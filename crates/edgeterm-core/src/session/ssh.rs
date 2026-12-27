@@ -1335,12 +1335,14 @@ pub async fn connect_on(
     // name (`carries`); only a channel the server will not grant is framed
     // as the session limit it usually is.
     transport.carries(profile)?;
-    open_shell(transport, profile, cols, rows, cancel).await.map_err(|e| {
-        AppError::new(format!(
-            "the server refused another channel on this connection \
+    open_shell(transport, profile, cols, rows, cancel)
+        .await
+        .map_err(|e| {
+            AppError::new(format!(
+                "the server refused another channel on this connection \
              (sshd limits them with MaxSessions, 10 by default): {e}"
-        ))
-    })
+            ))
+        })
 }
 
 /// The terminal type a shell asks its PTY for.
@@ -3077,9 +3079,16 @@ mod tests {
 
         // A shell through the tunnel: what the shell prints comes back. The
         // marker is computed so the echoed command line cannot match it.
-        let mut conn = match connect(&target, std::slice::from_ref(&jump), &prompter, &cancel, 80, 24)
-            .await
-            .expect("connect through the jump host")
+        let mut conn = match connect(
+            &target,
+            std::slice::from_ref(&jump),
+            &prompter,
+            &cancel,
+            80,
+            24,
+        )
+        .await
+        .expect("connect through the jump host")
         {
             ConnectOutcome::Ready(conn) => conn,
             ConnectOutcome::HostKeyChanged(change) => panic!("{}", change.message),

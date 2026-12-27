@@ -248,10 +248,7 @@ pub fn localize_detail(language: &crate::i18n::LanguageContext, raw: &str) -> St
     }
 
     if let Some(error) = raw.strip_prefix("invalid chunk encoding: ") {
-        return language.translate(
-            "invalid chunk encoding: {error}",
-            &[("error", error)],
-        );
+        return language.translate("invalid chunk encoding: {error}", &[("error", error)]);
     }
     raw.to_string()
 }

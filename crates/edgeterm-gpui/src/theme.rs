@@ -244,5 +244,4 @@ impl Theme {
             rgb(color)
         }
     }
-
 }

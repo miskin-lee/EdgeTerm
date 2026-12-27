@@ -230,11 +230,7 @@ pub fn batch_collisions(
                 (false, false) => "A remote file named “{name}” already exists.",
             };
             return BatchCollisions {
-                blocked: Some(crate::i18n::translate(
-                    lang,
-                    key,
-                    &[("name", &taken.name)],
-                )),
+                blocked: Some(crate::i18n::translate(lang, key, &[("name", &taken.name)])),
                 existing: Vec::new(),
             };
         }

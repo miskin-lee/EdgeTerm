@@ -247,7 +247,9 @@ impl EdgeTermApp {
         } else if current.is_empty() {
             label_box = label_box.child(self.tr("System default").to_string());
         } else {
-            label_box = label_box.font_family(current.clone()).child(current.clone());
+            label_box = label_box
+                .font_family(current.clone())
+                .child(current.clone());
         }
         let mut picker = div().flex().flex_col().gap_1().w_full().child(
             div()
@@ -1090,11 +1092,7 @@ impl EdgeTermApp {
                             .truncate()
                             .child(format!(
                                 "{}@{}:{} · {}{}",
-                                entry.username,
-                                entry.host,
-                                entry.port,
-                                auth_label,
-                                existing_label
+                                entry.username, entry.host, entry.port, auth_label, existing_label
                             )),
                     ),
             );
@@ -1121,5 +1119,4 @@ impl EdgeTermApp {
             buttons,
         )
     }
-
 }

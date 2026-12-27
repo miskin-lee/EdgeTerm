@@ -110,10 +110,8 @@ impl EdgeTermApp {
                                     &summary.sender_commands.to_string(),
                                 ],
                             )),
-                            Ok(Err(error)) => app.toast(app.tr_args(
-                                "Export failed: {error}",
-                                &[("error", &error)],
-                            )),
+                            Ok(Err(error)) => app
+                                .toast(app.tr_args("Export failed: {error}", &[("error", &error)])),
                             Err(error) => app.toast(app.tr_args(
                                 "Export failed: {error}",
                                 &[("error", &error.to_string())],
@@ -148,10 +146,8 @@ impl EdgeTermApp {
                                 });
                                 app.focus_kind = FocusKind::Dialog;
                             }
-                            Ok(Err(error)) => app.toast(app.tr_args(
-                                "Import failed: {error}",
-                                &[("error", &error)],
-                            )),
+                            Ok(Err(error)) => app
+                                .toast(app.tr_args("Import failed: {error}", &[("error", &error)])),
                             Err(error) => app.toast(app.tr_args(
                                 "Import failed: {error}",
                                 &[("error", &error.to_string())],
@@ -181,10 +177,8 @@ impl EdgeTermApp {
                     let _ = this.update(cx, |app, cx| {
                         match result {
                             Ok(Ok(())) => app.toast("Settings exported"),
-                            Ok(Err(error)) => app.toast(app.tr_args(
-                                "Export failed: {error}",
-                                &[("error", &error)],
-                            )),
+                            Ok(Err(error)) => app
+                                .toast(app.tr_args("Export failed: {error}", &[("error", &error)])),
                             Err(error) => app.toast(app.tr_args(
                                 "Export failed: {error}",
                                 &[("error", &error.to_string())],
@@ -222,10 +216,8 @@ impl EdgeTermApp {
                                 }
                                 _ => app.toast(app.tr("That file carries no settings")),
                             },
-                            Ok(Err(error)) => app.toast(app.tr_args(
-                                "Import failed: {error}",
-                                &[("error", &error)],
-                            )),
+                            Ok(Err(error)) => app
+                                .toast(app.tr_args("Import failed: {error}", &[("error", &error)])),
                             Err(error) => app.toast(app.tr_args(
                                 "Import failed: {error}",
                                 &[("error", &error.to_string())],
@@ -269,10 +261,8 @@ impl EdgeTermApp {
                                     app.focus_kind = FocusKind::Dialog;
                                 }
                             }
-                            Ok(Err(error)) => app.toast(app.tr_args(
-                                "Import failed: {error}",
-                                &[("error", &error)],
-                            )),
+                            Ok(Err(error)) => app
+                                .toast(app.tr_args("Import failed: {error}", &[("error", &error)])),
                             Err(error) => app.toast(app.tr_args(
                                 "Import failed: {error}",
                                 &[("error", &error.to_string())],
@@ -1191,5 +1181,4 @@ impl EdgeTermApp {
         self.focus_kind = FocusKind::Dialog;
         cx.notify();
     }
-
 }

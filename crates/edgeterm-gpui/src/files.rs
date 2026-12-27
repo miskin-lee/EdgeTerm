@@ -208,8 +208,11 @@ impl EdgeTermApp {
         let service = self.service.clone();
         let path_for_task = path;
         // Directory listing stats and reads the disk; keep it off the UI thread.
-        let handle = crate::state::runtime()
-            .spawn_blocking(move || service.local_list(&path_for_task).map_err(|e| e.to_string()));
+        let handle = crate::state::runtime().spawn_blocking(move || {
+            service
+                .local_list(&path_for_task)
+                .map_err(|e| e.to_string())
+        });
         let side_for_update = side.clone();
         cx.spawn(async move |this, cx| {
             let result = handle.await;
@@ -726,11 +729,8 @@ impl EdgeTermApp {
                                 if let Some(app_name) = chosen_app.as_deref() {
                                     app.remember_open_with_app(app_name);
                                 }
-                                app.remote_edits.watch(
-                                    &session_id,
-                                    &remote_edit_path,
-                                    local_clone,
-                                );
+                                app.remote_edits
+                                    .watch(&session_id, &remote_edit_path, local_clone);
                                 let message = app.tr_args(
                                     "Editing {name} from {path} — saves upload back",
                                     &[("name", &name), ("path", &remote_edit_path)],
@@ -1003,43 +1003,40 @@ impl EdgeTermApp {
                     .await;
                 preloaded = Some(match listing {
                     Ok(Ok(listing)) => Ok((dir, listing.entries)),
-                    Ok(Err(error)) => {
-                        Err(i18n::localize_diagnostic_text(&language, &error.to_string()))
-                    }
+                    Ok(Err(error)) => Err(i18n::localize_diagnostic_text(
+                        &language,
+                        &error.to_string(),
+                    )),
                     Err(error) => Err(error.to_string()),
                 });
             }
             let _ = this.update(cx, |app, cx| {
                 match result {
-                    Ok(Ok(Some(_))) => {
-                        match preloaded {
-                            Some(Ok((dir, present))) => {
-                                let dest_side = match &remote {
-                                    SideRef::FilerRemote => SideRef::FilerLocal,
-                                    SideRef::SessionRemote(id) => {
-                                        SideRef::SessionLocal(id.clone())
-                                    }
-                                    _ => {
-                                        cx.notify();
-                                        return;
-                                    }
-                                };
-                                app.download_items_checked(
-                                    remote.clone(),
-                                    items,
-                                    dest_side,
-                                    Some(dir),
-                                    present,
-                                    cx,
-                                );
-                            }
-                            Some(Err(error)) => app.toast(app.tr_args(
-                                "Could not open folder picker: {error}",
-                                &[("error", &error)],
-                            )),
-                            None => {}
+                    Ok(Ok(Some(_))) => match preloaded {
+                        Some(Ok((dir, present))) => {
+                            let dest_side = match &remote {
+                                SideRef::FilerRemote => SideRef::FilerLocal,
+                                SideRef::SessionRemote(id) => SideRef::SessionLocal(id.clone()),
+                                _ => {
+                                    cx.notify();
+                                    return;
+                                }
+                            };
+                            app.download_items_checked(
+                                remote.clone(),
+                                items,
+                                dest_side,
+                                Some(dir),
+                                present,
+                                cx,
+                            );
                         }
-                    }
+                        Some(Err(error)) => app.toast(app.tr_args(
+                            "Could not open folder picker: {error}",
+                            &[("error", &error)],
+                        )),
+                        None => {}
+                    },
                     Ok(Err(error)) => app.toast(app.tr_args(
                         "Could not open folder picker: {error}",
                         &[("error", &error.to_string())],
@@ -1455,8 +1452,7 @@ impl EdgeTermApp {
                 if failed.is_empty() {
                     Ok(())
                 } else {
-                    Err(i18n::t(&lang, "Failed to delete {}")
-                        .replace("{}", &failed.join(", ")))
+                    Err(i18n::t(&lang, "Failed to delete {}").replace("{}", &failed.join(", ")))
                 }
             });
             let side_for_update = side.clone();
@@ -1500,8 +1496,7 @@ impl EdgeTermApp {
             if failed.is_empty() {
                 Ok(())
             } else {
-                Err(i18n::t(&lang, "Failed to delete {}")
-                    .replace("{}", &failed.join(", ")))
+                Err(i18n::t(&lang, "Failed to delete {}").replace("{}", &failed.join(", ")))
             }
         });
         let side_for_update = side.clone();

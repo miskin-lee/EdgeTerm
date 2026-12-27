@@ -180,7 +180,9 @@ pub fn download(
             )
         })?;
     loop {
-        let downloaded = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
+        let downloaded = std::fs::metadata(&target)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         on_progress(downloaded, total);
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
@@ -202,7 +204,9 @@ pub fn download(
             }
         }
     }
-    let downloaded = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
+    let downloaded = std::fs::metadata(&target)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
     on_progress(downloaded, Some(downloaded));
     Ok(target)
 }
@@ -214,7 +218,10 @@ fn content_length(url: &str) -> Option<u64> {
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines()
-        .filter_map(|line| line.strip_prefix("content-length:") .or_else(|| line.strip_prefix("Content-Length:")))
+        .filter_map(|line| {
+            line.strip_prefix("content-length:")
+                .or_else(|| line.strip_prefix("Content-Length:"))
+        })
         .filter_map(|value| value.trim().parse::<u64>().ok())
         .next_back()
 }
@@ -288,10 +295,7 @@ pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, Str
     }
 }
 
-fn replace_running_binary(
-    lang: &str,
-    path: &std::path::Path,
-) -> Result<InstallOutcome, String> {
+fn replace_running_binary(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
     let current = std::env::current_exe().map_err(|error| {
         crate::i18n::translate(
             lang,
@@ -315,7 +319,11 @@ fn replace_running_binary(
     Ok(InstallOutcome::Replaced)
 }
 
-fn copy_staged(lang: &str, source: &std::path::Path, staged: &std::path::Path) -> Result<(), String> {
+fn copy_staged(
+    lang: &str,
+    source: &std::path::Path,
+    staged: &std::path::Path,
+) -> Result<(), String> {
     std::fs::copy(source, staged).map_err(|error| {
         crate::i18n::translate(
             lang,
@@ -340,14 +348,12 @@ fn install_appimage(lang: &str, path: &std::path::Path) -> Result<InstallOutcome
             .filter(|value| !value.is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| {
-                std::env::current_exe()
-                    .ok()
-                    .filter(|current| {
-                        current
-                            .extension()
-                            .and_then(|extension| extension.to_str())
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
-                    })
+                std::env::current_exe().ok().filter(|current| {
+                    current
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("AppImage"))
+                })
             });
         let Some(target) = target else {
             return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
@@ -495,12 +501,8 @@ pub fn check_for_update(lang: &str, current: &str) -> UpdateState {
             }
         }
         Ok(output) => UpdateState::Error {
-            message: crate::i18n::translate(
-                lang,
-                "Update check failed (curl exited with {})",
-                &[],
-            )
-            .replacen("{}", &output.status.to_string(), 1),
+            message: crate::i18n::translate(lang, "Update check failed (curl exited with {})", &[])
+                .replacen("{}", &output.status.to_string(), 1),
         },
         Err(error) => UpdateState::Error {
             message: crate::i18n::translate(

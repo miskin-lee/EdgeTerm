@@ -1086,7 +1086,11 @@ impl XmodemController {
                 self.report(
                     self.tr_args(
                         "{label}: sent {name} ({size})",
-                        &[("label", label), ("name", &info.name), ("size", size.as_str())],
+                        &[
+                            ("label", label),
+                            ("name", &info.name),
+                            ("size", size.as_str()),
+                        ],
                     ),
                     TransferNoticeKind::Success,
                 );

@@ -7,8 +7,8 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, px, rgb};
 use edgeterm_core::model::{FileEntry, SessionKind};
 
 use crate::state::{
-    BrowserState, ContextAction, ContextItem, ContextMenu, EdgeTermApp, FileItem,
-    FocusKind, SessionUi, SideRef, SortKey,
+    BrowserState, ContextAction, ContextItem, ContextMenu, EdgeTermApp, FileItem, FocusKind,
+    SessionUi, SideRef, SortKey,
 };
 use crate::theme::Theme;
 use crate::transfer::format_bytes;
@@ -393,10 +393,7 @@ impl EdgeTermApp {
                 details.push(format_bytes(entry.size));
             }
             if let Some(mode) = entry.permissions {
-                details.push(self.tr_args(
-                    "Mode {mode}",
-                    &[("mode", &format!("{mode:04o}"))],
-                ));
+                details.push(self.tr_args("Mode {mode}", &[("mode", &format!("{mode:04o}"))]));
             }
             if let Some(owner) = &entry.owner {
                 match &entry.group {
@@ -937,21 +934,15 @@ impl EdgeTermApp {
                     theme.fg_dim,
                 ),
                 crate::state::ConnState::Error => (
-                    session
-                        .message
-                        .clone()
-                        .unwrap_or_else(|| {
-                            self.tr_args("{protocol} unavailable", &[("protocol", &protocol)])
-                        }),
+                    session.message.clone().unwrap_or_else(|| {
+                        self.tr_args("{protocol} unavailable", &[("protocol", &protocol)])
+                    }),
                     theme.red,
                 ),
                 _ => (
-                    session
-                        .message
-                        .clone()
-                        .unwrap_or_else(|| {
-                            self.tr_args("{protocol} disconnected", &[("protocol", &protocol)])
-                        }),
+                    session.message.clone().unwrap_or_else(|| {
+                        self.tr_args("{protocol} disconnected", &[("protocol", &protocol)])
+                    }),
                     theme.fg_dim,
                 ),
             };

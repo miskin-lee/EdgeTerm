@@ -5,11 +5,9 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use crate::panel_dock::{DockSlot, MIN_PANEL_PX, PanelName};
 use crate::layout::{MIN_PANE_PX, SPLITTER_PX};
-use crate::settings::{
-    BOTTOM_MIN, BOTTOM_MIN_SENDER, SENDER_COMPACT_H, SIDEBAR_MIN,
-};
+use crate::panel_dock::{DockSlot, MIN_PANEL_PX, PanelName};
+use crate::settings::{BOTTOM_MIN, BOTTOM_MIN_SENDER, SENDER_COMPACT_H, SIDEBAR_MIN};
 use crate::state::{
     ContextAction, ContextItem, ContextMenu, DockDrag, EdgeTermApp, MENU_H, PanelDropTarget,
     SplitDir, TabDrag, TabDropTarget, TabDropZone,
@@ -381,7 +379,11 @@ impl EdgeTermApp {
             })
         };
         let mut before = None;
-        let mut edge = if side { rect.1 + rect.3 } else { rect.0 + rect.2 };
+        let mut edge = if side {
+            rect.1 + rect.3
+        } else {
+            rect.0 + rect.2
+        };
         if !slots.is_empty() {
             let count = panels.len().max(1) as f32;
             let extent = if side { rect.3 } else { rect.2 };
@@ -887,10 +889,7 @@ impl EdgeTermApp {
         let mut items = Vec::new();
         for dock in DockSlot::ALL {
             items.push(ContextItem {
-                label: self.tr_args(
-                    "Dock {dock}",
-                    &[("dock", self.tr(dock.label()))],
-                ),
+                label: self.tr_args("Dock {dock}", &[("dock", self.tr(dock.label()))]),
                 shortcut: None,
                 disabled: false,
                 action: ContextAction::PanelDock(panel, dock),
@@ -902,10 +901,7 @@ impl EdgeTermApp {
             });
         }
         items.push(ContextItem {
-            label: self.tr_args(
-                "Hide {panel}",
-                &[("panel", self.tr(panel.label()))],
-            ),
+            label: self.tr_args("Hide {panel}", &[("panel", self.tr(panel.label()))]),
             shortcut: None,
             disabled: false,
             action: ContextAction::PanelHide(panel),

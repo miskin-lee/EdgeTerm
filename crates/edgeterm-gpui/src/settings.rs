@@ -1,7 +1,7 @@
 //! GPUI-specific settings persisted beside the core data files.
 
 use std::path::PathBuf;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{OnceLock, mpsc};
 
 use serde::{Deserialize, Serialize};
 
@@ -388,7 +388,11 @@ impl Settings {
                 "closeConfirmDefault",
                 serde_json::json!(self.confirm_close),
             );
-            set(object, "recordDefault", serde_json::json!(self.default_record));
+            set(
+                object,
+                "recordDefault",
+                serde_json::json!(self.default_record),
+            );
             set(
                 object,
                 "terminalBackgroundImage",

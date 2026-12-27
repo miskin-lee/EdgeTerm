@@ -2,9 +2,7 @@
 
 use gpui::{Context, KeyDownEvent, Window};
 
-use edgeterm_core::model::{
-    AuthKind, AuthPrompt, SessionGroup, SessionKind, SessionProfile,
-};
+use edgeterm_core::model::{AuthKind, AuthPrompt, SessionGroup, SessionKind, SessionProfile};
 
 use crate::state::{
     COMMON_BAUD_RATES, Dialog, EdgeTermApp, FocusKind, FormState, SessionDialogState,
@@ -1665,7 +1663,6 @@ impl EdgeTermApp {
         }
         cx.notify();
     }
-
 }
 
 #[cfg(test)]

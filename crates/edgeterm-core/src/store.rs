@@ -1420,7 +1420,10 @@ fn config_path() -> PathBuf {
 
 /// One store file write handed to the `Writer` thread.
 enum WriteJob {
-    Write { path: PathBuf, contents: String },
+    Write {
+        path: PathBuf,
+        contents: String,
+    },
     /// Barrier used on quit so pending writes land before the process exits.
     Flush(Sender<()>),
 }

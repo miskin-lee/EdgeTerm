@@ -46,7 +46,6 @@ pub fn apply() {
         return;
     }
 
-    
     let mut changes = Vec::new();
     #[cfg(target_os = "linux")]
     {

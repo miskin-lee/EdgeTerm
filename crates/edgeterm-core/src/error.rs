@@ -237,7 +237,9 @@ impl ErrorCode {
             Self::EmptyImportData => {
                 "the file contains no sessions: use Import Settings for a settings file"
             }
-            Self::HostKeyDecisionStale => "this host key change is no longer waiting for a decision",
+            Self::HostKeyDecisionStale => {
+                "this host key change is no longer waiting for a decision"
+            }
             Self::UnsupportedImageFormat => "unsupported image format",
             Self::NotAFile => "not a file",
             Self::ImageTooLarge => "image is larger than 8 MB",
@@ -250,7 +252,9 @@ impl ErrorCode {
             Self::NotEdgeTermDataFile => "not an EdgeTerm data file",
             Self::RefuseDeleteFilesystemRoot => "refusing to delete a filesystem root",
             Self::CopyProgressTooLarge => "folder is too large to report copy progress",
-            Self::AuthPromptStale => "this authentication prompt is no longer waiting for an answer",
+            Self::AuthPromptStale => {
+                "this authentication prompt is no longer waiting for an answer"
+            }
             Self::CannotAskVerification => "cannot ask for the server's verification response",
             Self::VerificationWaitTimeout => {
                 "timed out waiting for the answer to the server's authentication prompt"
@@ -281,11 +285,15 @@ impl ErrorCode {
             Self::SshChannelWriteTimeout => "timed out writing to the SSH channel",
             Self::SftpChannelRejected => "the server did not accept an sftp channel",
             Self::SftpSubsystemMissing => "the server does not offer the sftp subsystem",
-            Self::RemoteProgressTooLarge => "remote folder is too large to report transfer progress",
+            Self::RemoteProgressTooLarge => {
+                "remote folder is too large to report transfer progress"
+            }
             Self::TelnetMissingHost => "telnet session is missing a host",
             Self::LocalProgressTooLarge => "local folder is too large to report transfer progress",
             Self::TransferCancelled => "transfer cancelled",
-            Self::TransferAccessDenied => "a transfer may only use a path chosen in the file dialog",
+            Self::TransferAccessDenied => {
+                "a transfer may only use a path chosen in the file dialog"
+            }
             Self::TransferMustBeFileOrFolder => {
                 "a transfer may only use a file or folder chosen in the file dialog"
             }
@@ -504,12 +512,8 @@ impl ErrorCode {
             }
             Self::TelnetConnectTimeout => "connecting to {host}:{port} timed out",
             Self::TelnetConnectFailed => "cannot connect to {host}:{port}: {error}",
-            Self::UnsafeRemoteLocalName => {
-                "remote item has an unsafe local filename: {name}"
-            }
-            Self::RefuseDownloadSymlink => {
-                "refusing to download through local symlink: {path}"
-            }
+            Self::UnsafeRemoteLocalName => "remote item has an unsafe local filename: {name}",
+            Self::RefuseDownloadSymlink => "refusing to download through local symlink: {path}",
             Self::LocalPathNotFolder => "local path is not a folder: {path}",
             Self::RefuseReplaceLocalSymlink => "refusing to replace local symlink: {path}",
             Self::LocalPathNotRegularFile => "local path is not a regular file: {path}",
@@ -720,9 +724,7 @@ fn static_code(message: &str) -> Option<ErrorCode> {
         "serial session is missing a port name" => ErrorCode::SerialMissingPort,
         "cannot locate ~/.ssh/known_hosts: no home directory" => ErrorCode::KnownHostsNoHome,
         "that session is connected to a different server" => ErrorCode::SessionDifferentServer,
-        "the connection this session would share has gone down" => {
-            ErrorCode::SharedConnectionDown
-        }
+        "the connection this session would share has gone down" => ErrorCode::SharedConnectionDown,
         "connection attempt cancelled" => ErrorCode::ConnectionAttemptCancelled,
         "the SSH server stopped responding" => ErrorCode::SshServerStoppedResponding,
         "session is missing a host" => ErrorCode::SshMissingHost,
@@ -738,9 +740,7 @@ fn static_code(message: &str) -> Option<ErrorCode> {
             ErrorCode::RemoteProgressTooLarge
         }
         "telnet session is missing a host" => ErrorCode::TelnetMissingHost,
-        "local folder is too large to report transfer progress" => {
-            ErrorCode::LocalProgressTooLarge
-        }
+        "local folder is too large to report transfer progress" => ErrorCode::LocalProgressTooLarge,
         "transfer cancelled" => ErrorCode::TransferCancelled,
         "a transfer may only use a path chosen in the file dialog" => {
             ErrorCode::TransferAccessDenied
@@ -900,17 +900,16 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
         {
             return Some(found);
         }
-        let no_connection =
-            "the server did not set SSH_CONNECTION, so the shell cannot be located";
+        let no_connection = "the server did not set SSH_CONNECTION, so the shell cannot be located";
         if reason.starts_with(no_connection)
             && let Some(found) = with_detail(ErrorCode::CwdNoSshConnection, no_connection)
         {
             return Some(found);
         }
-        let uninspectable = "the foreground process cannot be inspected (running as another user via sudo / su?)";
+        let uninspectable =
+            "the foreground process cannot be inspected (running as another user via sudo / su?)";
         if reason.starts_with(uninspectable)
-            && let Some(found) =
-                with_detail(ErrorCode::CwdForegroundUninspectable, uninspectable)
+            && let Some(found) = with_detail(ErrorCode::CwdForegroundUninspectable, uninspectable)
         {
             return Some(found);
         }
@@ -920,7 +919,8 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
         {
             return Some(found);
         }
-        if let Some(status_and_detail) = reason.strip_prefix("the directory query exited with status ")
+        if let Some(status_and_detail) =
+            reason.strip_prefix("the directory query exited with status ")
         {
             let digits = status_and_detail
                 .find(|ch: char| !ch.is_ascii_digit())
@@ -969,7 +969,10 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(rest) = message.strip_prefix("cannot return to ")
         && let Some((original, error)) = rest.split_once(" on the server: ")
     {
-        return Some((ErrorCode::FtpReturnOriginalFailed, values(&[original, error])));
+        return Some((
+            ErrorCode::FtpReturnOriginalFailed,
+            values(&[original, error]),
+        ));
     }
     if let Some(rest) = message.strip_prefix("cannot create remote folder ")
         && let Some((path, error)) = rest.split_once(": ")
@@ -984,8 +987,7 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     }
     if let Some(rest) = message.strip_prefix("cannot replace ")
         && let Some((remote, rest)) = rest.split_once(": ")
-        && let Some((error, rest)) =
-            rest.split_once("; restoring the previous file also failed: ")
+        && let Some((error, rest)) = rest.split_once("; restoring the previous file also failed: ")
         && let Some((restore, backup)) = rest.split_once("; the old file remains at ")
     {
         return Some((
@@ -996,7 +998,10 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(rest) = message.strip_prefix("cannot commit the uploaded file to ")
         && let Some((remote, error)) = rest.split_once(": ")
     {
-        return Some((ErrorCode::CommitUploadedFileFailed, values(&[remote, error])));
+        return Some((
+            ErrorCode::CommitUploadedFileFailed,
+            values(&[remote, error]),
+        ));
     }
 
     // Session layer.
@@ -1030,25 +1035,22 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     {
         return Some((ErrorCode::SessionClosedBeforeBinary, values(&[id])));
     }
-    if let Some(kind) = message
-        .strip_suffix(" sessions have no remote filesystem")
-    {
+    if let Some(kind) = message.strip_suffix(" sessions have no remote filesystem") {
         return Some((ErrorCode::NoRemoteFilesystem, values(&[kind])));
     }
-    if let Some(kind) = message
-        .strip_suffix(" sessions have no shell working directory")
-    {
+    if let Some(kind) = message.strip_suffix(" sessions have no shell working directory") {
         return Some((ErrorCode::NoShellCwd, values(&[kind])));
     }
-    if let Some(kind) = message
-        .strip_suffix(" session does not accept binary terminal data")
-    {
+    if let Some(kind) = message.strip_suffix(" session does not accept binary terminal data") {
         return Some((ErrorCode::NoBinaryTerminalData, values(&[kind])));
     }
     if let Some(rest) = message.strip_prefix("cannot create the recording folder ")
         && let Some((path, error)) = rest.split_once(": ")
     {
-        return Some((ErrorCode::CreateRecordingFolderFailed, values(&[path, error])));
+        return Some((
+            ErrorCode::CreateRecordingFolderFailed,
+            values(&[path, error]),
+        ));
     }
     if let Some(error) = message.strip_prefix("cannot start the recording thread: ") {
         return Some((ErrorCode::StartRecordingThreadFailed, values(&[error])));
@@ -1081,8 +1083,7 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(error) = message.strip_prefix("cannot encode host key: ") {
         return Some((ErrorCode::CannotEncodeHostKey, values(&[error])));
     }
-    if let Some(rest) = message
-        .strip_suffix("; the device stopped responding mid-negotiation")
+    if let Some(rest) = message.strip_suffix("; the device stopped responding mid-negotiation")
         && let Some((address, tail)) =
             rest.split_once(" did not complete the SSH handshake within ")
     {
@@ -1100,7 +1101,10 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
         && let Some((via, rest)) = rest.split_once(" cannot reach ")
         && let Some((address, error)) = rest.split_once(": ")
     {
-        return Some((ErrorCode::JumpHostUnreachable, values(&[via, address, error])));
+        return Some((
+            ErrorCode::JumpHostUnreachable,
+            values(&[via, address, error]),
+        ));
     }
     if let Some(via) = message
         .strip_prefix("jump host ")
@@ -1117,16 +1121,12 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
                 values(&[address, via, detail]),
             ));
         }
-        return Some((
-            ErrorCode::HostKeyCheckFailed,
-            values(&[before, detail]),
-        ));
+        return Some((ErrorCode::HostKeyCheckFailed, values(&[before, detail])));
     }
     if let Some(rest) = message.strip_prefix("cannot reach the ssh agent: ") {
         return Some((ErrorCode::AgentUnreachable, values(&[rest])));
     }
-    if let Some(rest) =
-        message.strip_prefix("cannot reach a Windows SSH agent (OpenSSH: ")
+    if let Some(rest) = message.strip_prefix("cannot reach a Windows SSH agent (OpenSSH: ")
         && let Some(rest) = rest.strip_suffix(')')
         && let Some((named_pipe, pageant)) = rest.split_once("; Pageant: ")
     {
@@ -1139,7 +1139,10 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
         && let Some((before, reason)) = rest.split_once(": ")
     {
         if let Some((address, via)) = before.split_once(" via ") {
-            return Some((ErrorCode::SshUnreachableVia, values(&[address, via, reason])));
+            return Some((
+                ErrorCode::SshUnreachableVia,
+                values(&[address, via, reason]),
+            ));
         }
         return Some((ErrorCode::SshUnreachable, values(&[before, reason])));
     }
@@ -1180,9 +1183,8 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     }
     if let Some(rest) = message.strip_prefix("the ")
         && let Some((method, rest)) = rest.split_once(" was accepted for ")
-        && let Some((username, remaining)) = rest.split_once(
-            ", but the server requires another authentication factor and offers only: ",
-        )
+        && let Some((username, remaining)) = rest
+            .split_once(", but the server requires another authentication factor and offers only: ")
     {
         return Some((
             ErrorCode::AnotherAuthFactorRequired,
@@ -1192,14 +1194,15 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(username) = message.strip_prefix("no identity in the ssh agent was accepted for ") {
         return Some((ErrorCode::AgentIdentityRejected, values(&[username])));
     }
-    if let Some(rest) = message
-        .strip_prefix("authentication failed for ")
+    if let Some(rest) = message.strip_prefix("authentication failed for ")
         && let Some(rest) = rest.strip_suffix(')')
         && let Some((username, method)) = rest.split_once(" (")
     {
         return Some((ErrorCode::AuthenticationFailed, values(&[username, method])));
     }
-    if let Some(username) = message.strip_prefix("the server rejected the verification response for ") {
+    if let Some(username) =
+        message.strip_prefix("the server rejected the verification response for ")
+    {
         return Some((ErrorCode::VerificationResponseRejected, values(&[username])));
     }
     if let Some(rest) = message.strip_prefix("the server asked ")
@@ -1245,11 +1248,13 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(path) = message.strip_prefix("remote path is not a folder: ") {
         return Some((ErrorCode::RemotePathNotFolder, values(&[path])));
     }
-    if let Some(rest) = message
-        .strip_prefix("remote commit task stopped; inspect ")
+    if let Some(rest) = message.strip_prefix("remote commit task stopped; inspect ")
         && let Some((backup, remote)) = rest.split_once(" before retrying ")
     {
-        return Some((ErrorCode::RemoteCommitTaskStopped, values(&[backup, remote])));
+        return Some((
+            ErrorCode::RemoteCommitTaskStopped,
+            values(&[backup, remote]),
+        ));
     }
     if let Some(rest) = message.strip_prefix("cannot read ")
         && let Some((path, error)) = rest.split_once(": ")
@@ -1306,7 +1311,9 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(name) = message.strip_prefix("local file name cannot be sent to the server: ") {
         return Some((ErrorCode::LocalNameNotSendable, values(&[name])));
     }
-    if let Some(error) = message.strip_prefix("a transfer may only use a path chosen in the file dialog: ") {
+    if let Some(error) =
+        message.strip_prefix("a transfer may only use a path chosen in the file dialog: ")
+    {
         return Some((ErrorCode::TransferAccessDetail, values(&[error])));
     }
     if let Some(path) = message.strip_prefix("not a regular file: ") {
@@ -1315,8 +1322,7 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(path) = message.strip_prefix("file has no usable name: ") {
         return Some((ErrorCode::FileNoUsableName, values(&[path])));
     }
-    if let Some(rest) = message
-        .strip_prefix("ZMODEM read length must be between 1 and ")
+    if let Some(rest) = message.strip_prefix("ZMODEM read length must be between 1 and ")
         && let Some(size) = rest.strip_suffix(" bytes")
     {
         return Some((ErrorCode::ZmodemReadLengthInvalid, values(&[size])));
@@ -1324,8 +1330,7 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(path) = message.strip_prefix("refusing to write through the link at ") {
         return Some((ErrorCode::RefuseWriteThroughLink, values(&[path])));
     }
-    if let Some(rest) = message
-        .strip_prefix("ZMODEM write chunk exceeds ")
+    if let Some(rest) = message.strip_prefix("ZMODEM write chunk exceeds ")
         && let Some(size) = rest.strip_suffix(" bytes")
     {
         return Some((ErrorCode::ZmodemWriteChunkTooLarge, values(&[size])));
@@ -1360,16 +1365,13 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     }
     if let Some(address) = message
         .strip_prefix("the host certificate for ")
-        .and_then(|rest| {
-            rest.strip_suffix(" has critical options EdgeTerm does not enforce")
-        })
+        .and_then(|rest| rest.strip_suffix(" has critical options EdgeTerm does not enforce"))
     {
         return Some((ErrorCode::HostCertCriticalOptions, values(&[address])));
     }
     if let Some((path, rest)) = message.split_once(" has a certificate-authority entry for ")
-        && let Some((address, _)) = rest.split_once(
-            ", but the presented certificate was not valid for this host",
-        )
+        && let Some((address, _)) =
+            rest.split_once(", but the presented certificate was not valid for this host")
     {
         return Some((
             ErrorCode::HostCertAuthorityMismatch,
@@ -1423,8 +1425,8 @@ fn dynamic_code(message: &str) -> Option<(ErrorCode, Vec<String>)> {
     if let Some(limit) = message.strip_prefix("saved command limit is ") {
         return Some((ErrorCode::SavedCommandLimit, values(&[limit])));
     }
-    if let Some(rest) = message
-        .strip_prefix("this data file was written by a newer EdgeTerm (format ")
+    if let Some(rest) =
+        message.strip_prefix("this data file was written by a newer EdgeTerm (format ")
         && let Some(rest) = rest.strip_suffix(')')
         && let Some((found, supported)) = rest.split_once(" > ")
     {

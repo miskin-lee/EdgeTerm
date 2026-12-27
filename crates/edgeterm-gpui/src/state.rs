@@ -16,13 +16,13 @@ use parking_lot::Mutex;
 use edgeterm_core::app::AppService;
 pub use edgeterm_core::app::runtime;
 use edgeterm_core::host::CoreEvent;
-use edgeterm_core::store::WindowGeometry;
 use edgeterm_core::model::{
     AuthKind, AuthPrompt, CommandScope, DirListing, FileEntry, HostKeyChange, LineEnding,
     OpenSessionOutcome, SavedCommand, SessionGroup, SessionInfo, SessionKind, SessionProfile,
     Theme as CoreTheme,
 };
 use edgeterm_core::ssh_config::SshConfigPreview;
+use edgeterm_core::store::WindowGeometry;
 
 use crate::ai_tools::is_ai_session_command;
 use crate::find::FindOptions;
@@ -51,8 +51,8 @@ pub const TAB_STRIP_H: f32 = 29.0;
 pub const MIN_WORKSPACE_W: f32 = 240.0;
 pub const MIN_WORKSPACE_H: f32 = 160.0;
 
-pub use crate::layout::{LayoutNode, SplitDir, SplitSide};
 use crate::layout::SPLITTER_PX;
+pub use crate::layout::{LayoutNode, SplitDir, SplitSide};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {
@@ -175,8 +175,8 @@ impl SessionUi {
                     CommandActivity::Complete
                 };
             }
-            self.completed_at = (self.command_activity == CommandActivity::Complete)
-                .then(std::time::Instant::now);
+            self.completed_at =
+                (self.command_activity == CommandActivity::Complete).then(std::time::Instant::now);
             return;
         }
         if ai {
@@ -190,8 +190,8 @@ impl SessionUi {
         } else {
             CommandActivity::Complete
         };
-        self.completed_at = (self.command_activity == CommandActivity::Complete)
-            .then(std::time::Instant::now);
+        self.completed_at =
+            (self.command_activity == CommandActivity::Complete).then(std::time::Instant::now);
     }
 
     pub fn clear_activity(&mut self) {
@@ -417,7 +417,6 @@ impl FormState {
             .as_ref()
             .is_some_and(|key| self.values.contains_key(key))
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1693,11 +1692,7 @@ impl EdgeTermApp {
         cursor: usize,
         focused: bool,
     ) -> (String, String, String) {
-        split_field_parts(
-            value,
-            cursor,
-            focused.then_some(self.ime_marked.as_str()),
-        )
+        split_field_parts(value, cursor, focused.then_some(self.ime_marked.as_str()))
     }
 
     /// Inserts committed input-method text into whichever non-terminal text
@@ -1757,8 +1752,7 @@ impl EdgeTermApp {
                 true
             }
             FocusKind::SessionFilter => {
-                self.session_filter
-                    .insert(&text.replace(['\r', '\n'], " "));
+                self.session_filter.insert(&text.replace(['\r', '\n'], " "));
                 true
             }
             FocusKind::FilerPath(_) => {
@@ -2947,9 +2941,7 @@ impl EdgeTermApp {
     pub fn terminal_font(&self) -> gpui::Font {
         let mut font = font(self.terminal_font_family());
         if !self.symbol_fonts.is_empty() {
-            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(
-                self.symbol_fonts.clone(),
-            ));
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(self.symbol_fonts.clone()));
         }
         font
     }
@@ -2994,14 +2986,10 @@ impl EdgeTermApp {
             .and_then(|id| self.sessions.get(id));
         // Prefer the painted grid bounds: they already include tab strips,
         // borders, splitters and the effective (window-clamped) dock widths.
-        let measured = session.and_then(|session| {
-            self.terminal_bounds.lock().get(&session.id).copied()
-        });
+        let measured =
+            session.and_then(|session| self.terminal_bounds.lock().get(&session.id).copied());
         let (avail_w, avail_h) = match measured {
-            Some(bounds) => (
-                f32::from(bounds.size.width),
-                f32::from(bounds.size.height),
-            ),
+            Some(bounds) => (f32::from(bounds.size.width), f32::from(bounds.size.height)),
             None => {
                 let (ws_w, ws_h) = self.workspace_pixels();
                 let (pane_w, pane_h) = self
@@ -3024,7 +3012,11 @@ impl EdgeTermApp {
             .and_then(|session| session.term.as_ref())
             .map(|term| self.gutter_width() > 0.0 && !term.screen().alternate_screen())
             .unwrap_or(self.gutter_width() > 0.0);
-        let gutter = if gutter_shown { self.gutter_width() } else { 0.0 };
+        let gutter = if gutter_shown {
+            self.gutter_width()
+        } else {
+            0.0
+        };
         // The gutter column is drawn in front of the text grid, so reserve it
         // when deciding how many columns fit; otherwise the rightmost columns
         // spill past the pane edge and mouse mapping drifts.
@@ -3132,9 +3124,8 @@ impl EdgeTermApp {
             }
             CoreEvent::State { id, state, message } => {
                 let lang = self.lang().to_string();
-                let message = message.map(|message| {
-                    crate::i18n::localize_diagnostic_text(&lang, &message)
-                });
+                let message =
+                    message.map(|message| crate::i18n::localize_diagnostic_text(&lang, &message));
                 let closed_line = format!(
                     "\r\n{} {}\r\n",
                     crate::i18n::t(&lang, "[session closed]"),
@@ -3143,7 +3134,11 @@ impl EdgeTermApp {
                 let error_line = message.as_ref().map(|message| {
                     format!(
                         "\r\n{}\r\n",
-                        crate::i18n::translate(&lang, "[error: {msg}]", &[("msg", message.as_str())])
+                        crate::i18n::translate(
+                            &lang,
+                            "[error: {msg}]",
+                            &[("msg", message.as_str())]
+                        )
                     )
                 });
                 let mut failure_message = None;
@@ -3223,9 +3218,9 @@ impl EdgeTermApp {
             };
         }
         let language = self.lang();
-        self.service.write_session(session_id, text).map_err(|error| {
-            crate::i18n::localize_diagnostic_text(language, &error.to_string())
-        })
+        self.service
+            .write_session(session_id, text)
+            .map_err(|error| crate::i18n::localize_diagnostic_text(language, &error.to_string()))
     }
 
     pub fn feed_session_output(
@@ -3559,10 +3554,7 @@ impl EdgeTermApp {
 
         // An input method owns Enter and Escape while it is composing, in
         // text fields as well as the terminal.
-        if !self.ime_marked.is_empty()
-            && !mods.modified()
-            && (key == "enter" || key == "escape")
-        {
+        if !self.ime_marked.is_empty() && !mods.modified() && (key == "enter" || key == "escape") {
             if key == "escape" {
                 self.clear_ime_preedit(cx);
             }
@@ -4148,8 +4140,7 @@ impl EdgeTermApp {
             -1
         };
         self.find.active = highlight_index;
-        self.find.highlight =
-            build_find_highlight(&self.find.matches, highlight_index, scope);
+        self.find.highlight = build_find_highlight(&self.find.matches, highlight_index, scope);
 
         if target >= 0 {
             let matched = extra
@@ -4315,8 +4306,7 @@ impl EdgeTermApp {
             -1
         };
         self.find.active = highlight_index;
-        self.find.highlight =
-            build_find_highlight(&self.find.matches, highlight_index, scope);
+        self.find.highlight = build_find_highlight(&self.find.matches, highlight_index, scope);
 
         if target >= 0 {
             let matched = extra
@@ -5531,7 +5521,10 @@ impl EdgeTermApp {
         let reported = session.reported_cwd.clone();
         // The tmux active pane knows its own current path; prefer it over both
         // OSC reports and the backend lookup, like the reference does.
-        if let Some(tmux) = session.tmux.as_ref().filter(|tmux| tmux.visible && tmux.connected)
+        if let Some(tmux) = session
+            .tmux
+            .as_ref()
+            .filter(|tmux| tmux.visible && tmux.connected)
             && let Some(pane) = tmux.active_pane.as_deref()
             && let Some(rx) = tmux.request_pane_cwd(pane)
         {
@@ -6232,12 +6225,7 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn begin_terminal_scrollbar(
-        &mut self,
-        session_id: &str,
-        y: f32,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn begin_terminal_scrollbar(&mut self, session_id: &str, y: f32, cx: &mut Context<Self>) {
         self.terminal_scrollbar_drag = Some(session_id.to_string());
         self.drag_terminal_scrollbar(y, cx);
         cx.notify();
@@ -6284,12 +6272,7 @@ impl EdgeTermApp {
         self.terminal_scrollbar_drag = None;
     }
 
-    pub fn tmux_pane_scrolled(
-        &mut self,
-        pane_id: &str,
-        delta_lines: i32,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn tmux_pane_scrolled(&mut self, pane_id: &str, delta_lines: i32, cx: &mut Context<Self>) {
         let Some(session_id) = self.active_session_id() else {
             return;
         };
@@ -6310,10 +6293,7 @@ impl EdgeTermApp {
             return false;
         };
         if let Some(tmux) = session.tmux.as_ref().filter(|tmux| tmux.visible)
-            && let Some(pane) = tmux
-                .active_pane
-                .as_ref()
-                .and_then(|id| tmux.panes.get(id))
+            && let Some(pane) = tmux.active_pane.as_ref().and_then(|id| tmux.panes.get(id))
         {
             return pane.selection.is_some();
         }
@@ -7185,7 +7165,11 @@ pub fn group_delete_consequence(lang: &str, sessions: usize, scoped_commands: us
         contents.push(if sessions == 1 {
             t(lang, "1 session").to_string()
         } else {
-            crate::i18n::translate(lang, "{count} sessions", &[("count", &sessions.to_string())])
+            crate::i18n::translate(
+                lang,
+                "{count} sessions",
+                &[("count", &sessions.to_string())],
+            )
         });
     }
     if scoped_commands > 0 {
