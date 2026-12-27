@@ -5,6 +5,24 @@ use std::cmp::Ordering;
 pub const RELEASES_URL: &str = "https://github.com/o-i-i-o/EdgeTerm/releases/latest";
 const LATEST_API: &str = "https://api.github.com/repos/o-i-i-o/EdgeTerm/releases/latest";
 
+/// Builds a command for the external tools the updater runs. The release
+/// binary is a GUI app with no console on Windows, so a console helper such as
+/// `curl` would otherwise get a fresh console window that flashes while it
+/// runs; `CREATE_NO_WINDOW` suppresses it.
+#[cfg(target_os = "windows")]
+fn helper_command(program: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+#[cfg(not(target_os = "windows"))]
+fn helper_command(program: &str) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
     pub version: String,
@@ -167,7 +185,7 @@ pub fn download(
     })?;
     let target = dir.join(name);
     let total = content_length(url);
-    let mut child = std::process::Command::new("curl")
+    let mut child = helper_command("curl")
         .args(["-fsSL", "--max-time", "600", "-o"])
         .arg(&target)
         .arg(url)
@@ -212,7 +230,7 @@ pub fn download(
 }
 
 fn content_length(url: &str) -> Option<u64> {
-    let output = std::process::Command::new("curl")
+    let output = helper_command("curl")
         .args(["-fsSLI", "--max-time", "20", url])
         .output()
         .ok()?;
@@ -416,7 +434,7 @@ fn install_deb(path: &std::path::Path) -> Result<InstallOutcome, String> {
 fn install_msi(path: &std::path::Path) -> Result<InstallOutcome, String> {
     #[cfg(target_os = "windows")]
     {
-        match std::process::Command::new("msiexec")
+        match helper_command("msiexec")
             .arg("/i")
             .arg(path)
             .arg("/passive")
@@ -468,7 +486,7 @@ pub fn relaunch(lang: &str) -> Result<(), String> {
 /// Blocking check, run on the background executor. Fetches the latest release
 /// with the system `curl` so the build needs no HTTP client.
 pub fn check_for_update(lang: &str, current: &str) -> UpdateState {
-    let output = std::process::Command::new("curl")
+    let output = helper_command("curl")
         .args([
             "-fsSL",
             "--max-time",

@@ -367,8 +367,8 @@ main.rs
 
 ### 10.7 更新 `updater.rs`
 
-- `RELEASES_URL`/`LATEST_API`（GitHub Releases）；`ReleaseInfo { version, url, body, download }`；`UpdateState`（Idle/Checking/UpToDate/Available/Downloading{downloaded,total}/Installing/Error）；`compare_versions`(44，分段数值比较，预发布低于正式版)；`parse_release`(76)/`pick_asset`(108，按平台挑资产)。
-- `download`(154)：`curl` 流式下载并轮询进度；`InstallOutcome`、`UpdateFormat`（按扩展名 + AppImage 魔数识别）；`install(lang, …)`(281) 分派：裸 ELF/PE 替换自身、`copy_staged`、AppImage 替换 `$APPIMAGE`/自身（`install_appimage` 336）、`.deb`（`pkexec dpkg -i` → `sudo -n` → `dpkg -i`，`install_deb` 381）、`.msi`（`msiexec /i … /passive /norestart` 接受 3010，`install_msi` 410）；`relaunch`(434)、`check_for_update`(464)。
+- `RELEASES_URL`/`LATEST_API`（GitHub Releases）；`ReleaseInfo { version, url, body, download }`；`UpdateState`（Idle/Checking/UpToDate/Available/Downloading{downloaded,total}/Installing/Error）；`compare_versions`(62，分段数值比较，预发布低于正式版)；`parse_release`(94)/`pick_asset`(126，按平台挑资产)。`helper_command`(13，Windows 下为 `curl`/`msiexec` 加上 `CREATE_NO_WINDOW`，避免无控制台的 GUI 进程在启动检查更新或下载更新时弹出控制台窗口)。
+- `download`(172)：`curl` 流式下载并轮询进度；`InstallOutcome`、`UpdateFormat`（按扩展名 + AppImage 魔数识别）；`install(lang, …)`(306) 分派：裸 ELF/PE 替换自身、`copy_staged`、AppImage 替换 `$APPIMAGE`/自身（`install_appimage` 362）、`.deb`（`pkexec dpkg -i` → `sudo -n` → `dpkg -i`，`install_deb` 405）、`.msi`（`msiexec /i … /passive /norestart` 接受 3010，`install_msi` 434）；`relaunch`(458)、`check_for_update`(488)。
 
 ### 10.8 国际化 `i18n.rs`
 
