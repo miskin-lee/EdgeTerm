@@ -5,6 +5,7 @@ use std::path::Path;
 
 use gpui::{Context, MouseButton, MouseDownEvent};
 
+use edgeterm_core::app::AppService;
 use edgeterm_core::model::{DirListing, FileEntry};
 use edgeterm_core::transfer_access::TransferKind;
 
@@ -196,15 +197,70 @@ impl EdgeTermApp {
         } else {
             path
         };
-        let result = self.service.local_list(&path);
-        if let Some(browser) = self.browser_mut(&side) {
-            browser.loading = false;
-            match result {
-                Ok(listing) => browser.set_listing(listing),
-                Err(error) => browser.error = Some(error.to_string()),
-            }
-        }
+        let token = if let Some(browser) = self.browser_mut(&side) {
+            browser.loading = true;
+            browser.error = None;
+            browser.load_token = browser.load_token.wrapping_add(1);
+            browser.load_token
+        } else {
+            return;
+        };
+        let service = self.service.clone();
+        let path_for_task = path;
+        // Directory listing stats and reads the disk; keep it off the UI thread.
+        let handle = crate::state::runtime()
+            .spawn_blocking(move || service.local_list(&path_for_task).map_err(|e| e.to_string()));
+        let side_for_update = side.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |app, cx| {
+                let join_message = match &result {
+                    Err(error) => Some(app.tr_args(
+                        "file task failed: {error}",
+                        &[("error", &error.to_string())],
+                    )),
+                    _ => None,
+                };
+                if let Some(browser) = app.browser_mut(&side_for_update)
+                    && browser.load_token == token
+                {
+                    browser.loading = false;
+                    match result {
+                        Ok(Ok(listing)) => browser.set_listing(listing),
+                        Ok(Err(error)) => browser.error = Some(error),
+                        Err(_) => browser.error = join_message,
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// Runs a local filesystem mutation off the UI thread, then refreshes the
+    /// side and reports failures as a toast.
+    fn run_local_side_op<F>(&mut self, side: SideRef, cx: &mut Context<Self>, task: F)
+    where
+        F: FnOnce(&AppService) -> Result<(), String> + Send + 'static,
+    {
+        let service = self.service.clone();
+        let handle = crate::state::runtime().spawn_blocking(move || task(service.as_ref()));
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(())) => app.refresh_side(side.clone(), cx),
+                    Ok(Err(error)) => app.toast(error),
+                    Err(error) => app.toast(app.tr_args(
+                        "file task failed: {error}",
+                        &[("error", &error.to_string())],
+                    )),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn load_remote_browser(
@@ -472,6 +528,7 @@ impl EdgeTermApp {
         }
         let destination = self.side_path(&side);
         let service = self.service.clone();
+        let lang = self.lang().to_string();
         let transfer_id = self.begin_transfer(
             None,
             crate::state::TransferKindUi::Copy,
@@ -479,7 +536,7 @@ impl EdgeTermApp {
         );
         let transfer_for_task = transfer_id.clone();
         let dest_for_task = destination.clone();
-        let handle = crate::state::runtime().spawn(async move {
+        let handle = crate::state::runtime().spawn_blocking(move || {
             let mut copied = 0u32;
             let mut skipped = 0u32;
             for path in paths {
@@ -492,19 +549,26 @@ impl EdgeTermApp {
                         copied += summary.files;
                         skipped += summary.skipped;
                     }
-                    Err(_) => skipped += 1,
+                    Err(error) => {
+                        let detail = i18n::localize_diagnostic_text(&lang, &error.to_string());
+                        return Err(i18n::translate(
+                            &lang,
+                            "Copy failed: {message}",
+                            &[("message", &detail)],
+                        ));
+                    }
                 }
             }
             Ok::<(u32, u32), String>((copied, skipped))
         });
         let side_for_update = side.clone();
-        let lang = self.lang().to_string();
+        let lang_for_update = self.lang().to_string();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .await
                 .map_err(|error| {
                     i18n::translate(
-                        &lang,
+                        &lang_for_update,
                         "copy task failed: {error}",
                         &[("error", &error.to_string())],
                     )
@@ -965,6 +1029,8 @@ impl EdgeTermApp {
             self.toast("No remote session");
             return;
         }
+        let service = self.service.clone();
+        let language = self.lang().to_string();
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -973,29 +1039,55 @@ impl EdgeTermApp {
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
+            // Read the chosen folder off the UI thread before checking for
+            // name collisions.
+            let mut preloaded: Option<Result<(String, Vec<FileEntry>), String>> = None;
+            if let Ok(Ok(Some(paths))) = &result
+                && let Some(dir) = paths.first()
+            {
+                let dir = dir.to_string_lossy().into_owned();
+                let list_dir = dir.clone();
+                let service = service.clone();
+                let listing = crate::state::runtime()
+                    .spawn_blocking(move || service.local_list(&list_dir))
+                    .await;
+                preloaded = Some(match listing {
+                    Ok(Ok(listing)) => Ok((dir, listing.entries)),
+                    Ok(Err(error)) => {
+                        Err(i18n::localize_diagnostic_text(&language, &error.to_string()))
+                    }
+                    Err(error) => Err(error.to_string()),
+                });
+            }
             let _ = this.update(cx, |app, cx| {
                 match result {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(dir) = paths.into_iter().next() {
-                            let dir = dir.to_string_lossy().into_owned();
-                            let dest_side = match &remote {
-                                SideRef::FilerRemote => SideRef::FilerLocal,
-                                SideRef::SessionRemote(id) => SideRef::SessionLocal(id.clone()),
-                                _ => return,
-                            };
-                            let present = app
-                                .service
-                                .local_list(&dir)
-                                .map(|listing| listing.entries)
-                                .unwrap_or_default();
-                            app.download_items_checked(
-                                remote.clone(),
-                                items,
-                                dest_side,
-                                Some(dir),
-                                present,
-                                cx,
-                            );
+                    Ok(Ok(Some(_))) => {
+                        match preloaded {
+                            Some(Ok((dir, present))) => {
+                                let dest_side = match &remote {
+                                    SideRef::FilerRemote => SideRef::FilerLocal,
+                                    SideRef::SessionRemote(id) => {
+                                        SideRef::SessionLocal(id.clone())
+                                    }
+                                    _ => {
+                                        cx.notify();
+                                        return;
+                                    }
+                                };
+                                app.download_items_checked(
+                                    remote.clone(),
+                                    items,
+                                    dest_side,
+                                    Some(dir),
+                                    present,
+                                    cx,
+                                );
+                            }
+                            Some(Err(error)) => app.toast(app.tr_args(
+                                "Could not open folder picker: {error}",
+                                &[("error", &error)],
+                            )),
+                            None => {}
                         }
                     }
                     Ok(Err(error)) => app.toast(app.tr_args(
@@ -1439,7 +1531,7 @@ impl EdgeTermApp {
             );
             let transfer_for_task = transfer_id.clone();
             let items = entries.clone();
-            let handle = crate::state::runtime().spawn(async move {
+            let handle = crate::state::runtime().spawn_blocking(move || {
                 // One failure must not strand the rest of the batch, so the
                 // failures are collected and reported together.
                 let mut failed: Vec<String> = Vec::new();
@@ -1573,10 +1665,12 @@ impl EdgeTermApp {
                     })
                     .detach();
                 } else {
-                    self.service
-                        .local_mkdir(&target)
-                        .map_err(|e| e.to_string())?;
-                    self.refresh_side(side.clone(), cx);
+                    let target_for_task = target;
+                    self.run_local_side_op(side.clone(), cx, move |service| {
+                        service
+                            .local_mkdir(&target_for_task)
+                            .map_err(|e| e.to_string())
+                    });
                 }
                 Ok(())
             }
@@ -1617,10 +1711,12 @@ impl EdgeTermApp {
                     })
                     .detach();
                 } else {
-                    self.service
-                        .local_create_file(&target)
-                        .map_err(|e| e.to_string())?;
-                    self.refresh_side(side.clone(), cx);
+                    let target_for_task = target;
+                    self.run_local_side_op(side.clone(), cx, move |service| {
+                        service
+                            .local_create_file(&target_for_task)
+                            .map_err(|e| e.to_string())
+                    });
                 }
                 Ok(())
             }
@@ -1670,10 +1766,13 @@ impl EdgeTermApp {
                     })
                     .detach();
                 } else {
-                    self.service
-                        .local_rename(from, &target)
-                        .map_err(|e| e.to_string())?;
-                    self.refresh_side(side.clone(), cx);
+                    let from_for_task = from.clone();
+                    let target_for_task = target;
+                    self.run_local_side_op(side.clone(), cx, move |service| {
+                        service
+                            .local_rename(&from_for_task, &target_for_task)
+                            .map_err(|e| e.to_string())
+                    });
                 }
                 Ok(())
             }

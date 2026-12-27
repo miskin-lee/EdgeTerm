@@ -40,10 +40,11 @@ fn login_flag(argv: &[String], macos: bool) -> Option<&'static str> {
 
 /// Spawns a login shell on a local pseudo-terminal.
 ///
-/// Two threads per session: one parked on the pty reader, one draining the
-/// command queue. The pty crate is blocking, so neither belongs on the async
+/// Worker threads per session: one parked on the pty reader, one coalescing
+/// its output pump (a short debounce after the last chunk), and one draining
+/// the command queue. The pty crate is blocking, so none belong on the async
 /// runtime. `recorder` is the session's recording, when the profile asked
-/// for one; the reader thread feeds it and closes it when the shell exits.
+/// for one; the pump thread feeds it and closes it when the shell exits.
 pub fn spawn(
     events: Arc<dyn EventSink>,
     id: String,
@@ -123,30 +124,60 @@ pub fn spawn(
     // own; only the latter is reported back (see `emit_state`).
     let close_requested = Arc::new(AtomicBool::new(false));
 
-    let reader_events = events.clone();
-    let reader_id = id.clone();
-    let reader_close_requested = close_requested.clone();
+    // The reader feeds chunks to a pump thread instead of flushing per read:
+    // a blocking read cannot tell "more is coming" from "idle", so the pump
+    // waits a short debounce after the last chunk and coalesces bursts into
+    // one output event (`OUTPUT_FLUSH_DELAY`).
+    let (chunks, received) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    let pump_events = events.clone();
+    let pump_id = id.clone();
+    let pump_close_requested = close_requested.clone();
+    std::thread::Builder::new()
+        .name(format!("edgeterm-pty-pump-{id}"))
+        .spawn(move || {
+            let mut pump = OutputPump::new(pump_events.clone(), pump_id.clone(), recorder);
+            let mut disconnected = false;
+            while let Ok(chunk) = received.recv() {
+                pump.push(&chunk);
+                // Wait for more chunks for a short debounce; only then flush.
+                loop {
+                    match received.recv_timeout(super::OUTPUT_FLUSH_DELAY) {
+                        Ok(chunk) => pump.push(&chunk),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            pump.flush();
+                            break;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
+                    }
+                }
+                if disconnected {
+                    break;
+                }
+            }
+            pump.flush();
+            if !pump_close_requested.load(Ordering::SeqCst) {
+                emit_state(pump_events.as_ref(), &pump_id, "closed", None);
+            }
+        })
+        .map_err(err)?;
     std::thread::Builder::new()
         .name(format!("edgeterm-pty-read-{id}"))
         .spawn(move || {
-            let mut pump = OutputPump::new(reader_events.clone(), reader_id.clone(), recorder);
             let mut buf = vec![0u8; 32 * 1024];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        pump.push(&buf[..n]);
-                        // The next read blocks until more output arrives, so
-                        // anything still buffered has to go out now.
-                        pump.flush();
+                        if chunks.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
-            }
-            pump.flush();
-            if !reader_close_requested.load(Ordering::SeqCst) {
-                emit_state(reader_events.as_ref(), &reader_id, "closed", None);
             }
         })
         .map_err(err)?;

@@ -130,7 +130,9 @@ impl EdgeTermApp {
                 sizes[index] += delta;
                 sizes[index + 1] -= delta;
                 if self.layout.set_split_sizes(&path, &sizes) {
-                    self.refresh_terminal_sizes(cx);
+                    // PTY/tmux resizes are expensive and must not run on every
+                    // mouse move; the layout repaints live and the terminal
+                    // grids catch up once when the drag ends.
                     cx.notify();
                 }
             }
@@ -180,7 +182,6 @@ impl EdgeTermApp {
                     }
                 }
                 if changed {
-                    self.refresh_terminal_sizes(cx);
                     cx.notify();
                 }
             }
@@ -245,6 +246,7 @@ impl EdgeTermApp {
         match drag {
             DockDrag::PanelSize { .. } => {
                 let _ = self.settings.save();
+                self.refresh_terminal_sizes(cx);
             }
             DockDrag::PanelMove {
                 panel,

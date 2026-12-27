@@ -959,6 +959,9 @@ pub struct BrowserState {
     pub anchor: Option<String>,
     pub error: Option<String>,
     pub loading: bool,
+    /// Bumped for every load so a slow listing that finishes after a newer
+    /// navigation cannot overwrite the newer result.
+    pub load_token: u64,
     pub sort_key: SortKey,
     pub ascending: bool,
 }
@@ -972,6 +975,7 @@ impl Default for BrowserState {
             anchor: None,
             error: None,
             loading: false,
+            load_token: 0,
             sort_key: SortKey::Name,
             ascending: true,
         }
@@ -1814,9 +1818,22 @@ impl EdgeTermApp {
 
     fn start_event_pump(&self, rx: Receiver<CoreEvent>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            const MAX_BATCH: usize = 256;
             while let Ok(event) = rx.recv().await {
+                // Apply everything that is already queued in one UI update so a
+                // burst of output does not cause one update/repaint per event.
+                let mut batch = Vec::with_capacity(64);
+                batch.push(event);
+                while batch.len() < MAX_BATCH {
+                    match rx.try_recv() {
+                        Ok(event) => batch.push(event),
+                        Err(_) => break,
+                    }
+                }
                 let ok = this.update(cx, |app, cx| {
-                    app.handle_core_event(event, cx);
+                    for event in batch {
+                        app.handle_core_event(event, cx);
+                    }
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -1874,6 +1891,15 @@ impl EdgeTermApp {
         .detach();
     }
 
+    fn has_cursor_to_blink(&self) -> bool {
+        self.panes.values().any(|pane| {
+            pane.active_tab
+                .as_deref()
+                .and_then(|id| self.sessions.get(id))
+                .is_some_and(|session| session.term.is_some())
+        })
+    }
+
     fn start_cursor_blink(&self, cx: &mut Context<Self>) {
         if !self.settings.cursor_blink {
             return;
@@ -1884,9 +1910,16 @@ impl EdgeTermApp {
                     .timer(Duration::from_millis(530))
                     .await;
                 let ok = this.update(cx, |app, cx| {
-                    if app.settings.cursor_blink {
+                    if !app.settings.cursor_blink {
+                        return;
+                    }
+                    // Do not repaint an empty window just to toggle a cursor
+                    // that is not on screen.
+                    if app.has_cursor_to_blink() {
                         app.cursor_visible = !app.cursor_visible;
                         cx.notify();
+                    } else if !app.cursor_visible {
+                        app.cursor_visible = true;
                     }
                 });
                 if ok.is_err() {
@@ -3084,20 +3117,26 @@ impl EdgeTermApp {
                 );
             }
         }
-        cx.notify();
     }
 
     /// Feeds ordinary session output to the terminal screen model.
     /// Routes input to the active tmux pane when control mode owns the
     /// session, otherwise to the raw session transport.
-    pub fn write_session_input(&mut self, session_id: &str, text: &str) -> bool {
+    pub fn write_session_input(&mut self, session_id: &str, text: &str) -> Result<(), String> {
         if let Some(session) = self.sessions.get_mut(session_id)
             && let Some(tmux) = session.tmux.as_mut()
             && tmux.visible
         {
-            return tmux.write(text);
+            return if tmux.write(text) {
+                Ok(())
+            } else {
+                Err(self.tr("Target sessions are busy").to_string())
+            };
         }
-        self.service.write_session(session_id, text).is_ok()
+        let language = self.lang();
+        self.service.write_session(session_id, text).map_err(|error| {
+            crate::i18n::localize_diagnostic_text(language, &error.to_string())
+        })
     }
 
     pub fn feed_session_output(
@@ -4589,8 +4628,10 @@ impl EdgeTermApp {
             session.suggestions.clear();
             session.suggestion_index = -1;
         }
-        if !data.is_empty() {
-            self.write_session_input(session_id, &data);
+        if !data.is_empty()
+            && let Err(error) = self.write_session_input(session_id, &data)
+        {
+            self.toast(error);
         }
         cx.notify();
     }
@@ -4860,7 +4901,9 @@ impl EdgeTermApp {
         if input_changed {
             self.refresh_suggestions(&session_id);
         }
-        self.write_session_input(&session_id, &text);
+        if let Err(error) = self.write_session_input(&session_id, &text) {
+            self.toast(error);
+        }
     }
 
     // --- shortcuts / menu actions -------------------------------------------
@@ -5194,6 +5237,10 @@ impl EdgeTermApp {
             let _ = self.service.close_session(id, true);
         }
         self.sessions.clear();
+        // Store and settings writes are queued on background writer threads;
+        // wait for them before the process exits.
+        self.service.store.flush();
+        crate::settings::Settings::flush();
         cx.quit();
     }
 
@@ -5331,7 +5378,9 @@ impl EdgeTermApp {
         if let Some(term) = session.term.as_mut() {
             term.scroll_to_bottom();
         }
-        self.write_session_input(&session_id, &payload);
+        if let Err(error) = self.write_session_input(&session_id, &payload) {
+            self.toast(error);
+        }
         self.focus_kind = FocusKind::Terminal;
         cx.notify();
     }
@@ -5887,7 +5936,9 @@ impl EdgeTermApp {
                 text
             }
         };
-        self.write_session_input(session_id, &payload);
+        if let Err(error) = self.write_session_input(session_id, &payload) {
+            self.toast(error);
+        }
     }
 
     pub fn terminal_mouse_down(

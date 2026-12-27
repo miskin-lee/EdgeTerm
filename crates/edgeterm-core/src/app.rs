@@ -39,6 +39,23 @@ use crate::transfer_io;
 
 const MAX_APP_DATA_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BACKGROUND_BYTES: u64 = 8 * 1024 * 1024;
+/// How many UI events may wait before producers feel backpressure. Large
+/// enough to absorb a burst of output, small enough to bound memory.
+const EVENT_QUEUE_CAPACITY: usize = 2048;
+
+/// Starts a helper process without waiting for it to exit. Opening a path or
+/// URL used to call `.status()`, which blocked the UI thread until the
+/// launcher (and on some systems the opened application) finished. A reaper
+/// thread collects the child so it cannot linger as a zombie.
+fn spawn_detached(command: &mut std::process::Command) -> Result<()> {
+    let mut child = command.spawn().map_err(err)?;
+    let _ = std::thread::Builder::new()
+        .name("edgeterm-open".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
 
 /// Process-wide tokio runtime shared by SSH, SFTP, FTP, Telnet and the
 /// blocking file operations that need `spawn_blocking`. GPUI has its own
@@ -71,7 +88,7 @@ pub struct AppService {
 impl AppService {
     /// Builds the service. Returns the matching event receiver the UI drains.
     pub fn new() -> (Arc<Self>, Receiver<CoreEvent>) {
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::bounded(EVENT_QUEUE_CAPACITY);
         let service = Arc::new(Self {
             sessions: Default::default(),
             store: Store::load(),
@@ -541,65 +558,75 @@ impl AppService {
     }
 
     pub fn open_local_path(&self, path: &str) -> Result<()> {
-        let status = if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(path).status()
+        let mut command = if cfg!(target_os = "macos") {
+            let mut command = std::process::Command::new("open");
+            command.arg(path);
+            command
         } else if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", path])
-                .status()
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "start", "", path]);
+            command
         } else {
-            std::process::Command::new("xdg-open").arg(path).status()
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(path);
+            command
         };
-        status.map(|_| ()).map_err(err)
+        spawn_detached(&mut command)
     }
 
     /// Opens the system "Open with…" chooser for a local file.
     pub fn open_with_dialog(&self, path: &str) -> Result<()> {
         if cfg!(windows) {
-            return std::process::Command::new("rundll32.exe")
-                .args(["shell32.dll,OpenAs_RunDLL", path])
-                .spawn()
-                .map(|_| ())
-                .map_err(err);
+            let mut command = std::process::Command::new("rundll32.exe");
+            command.args(["shell32.dll,OpenAs_RunDLL", path]);
+            return spawn_detached(&mut command);
         }
-        let status = if cfg!(target_os = "macos") {
-            std::process::Command::new("open")
-                .args(["-R", path])
-                .status()
+        let mut command = if cfg!(target_os = "macos") {
+            let mut command = std::process::Command::new("open");
+            command.args(["-R", path]);
+            command
         } else {
-            std::process::Command::new("xdg-open").arg(path).status()
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(path);
+            command
         };
-        status.map(|_| ()).map_err(err)
+        spawn_detached(&mut command)
     }
 
     /// Opens a URL with the system's default handler.
     pub fn open_url(&self, url: &str) -> Result<()> {
-        let status = if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(url).status()
+        let mut command = if cfg!(target_os = "macos") {
+            let mut command = std::process::Command::new("open");
+            command.arg(url);
+            command
         } else if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", url])
-                .status()
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "start", "", url]);
+            command
         } else {
-            std::process::Command::new("xdg-open").arg(url).status()
+            let mut command = std::process::Command::new("xdg-open");
+            command.arg(url);
+            command
         };
-        status.map(|_| ()).map_err(err)
+        spawn_detached(&mut command)
     }
 
     /// Opens a local file with a specific application name or path.
     pub fn open_local_with_app(&self, path: &str, app: &str) -> Result<()> {
-        let status = if cfg!(target_os = "macos") {
-            std::process::Command::new("open")
-                .args(["-a", app, path])
-                .status()
+        let mut command = if cfg!(target_os = "macos") {
+            let mut command = std::process::Command::new("open");
+            command.args(["-a", app, path]);
+            command
         } else if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", app, path])
-                .status()
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "start", "", app, path]);
+            command
         } else {
-            std::process::Command::new(app).arg(path).status()
+            let mut command = std::process::Command::new(app);
+            command.arg(path);
+            command
         };
-        status.map(|_| ()).map_err(err)
+        spawn_detached(&mut command)
     }
 
     pub fn local_rename(&self, from: &str, to: &str) -> Result<()> {
@@ -629,8 +656,10 @@ impl AppService {
         transfer: Option<String>,
     ) -> Result<LocalCopySummary> {
         self.local_scope.require_dir(destination)?;
+        let active = self.transfers.begin(transfer.clone());
+        let cancel = active.flag();
         let progress = self.progress(transfer);
-        crate::fs_local::copy_into(source, destination, progress.as_ref())
+        crate::fs_local::copy_into(source, destination, progress.as_ref(), &cancel)
     }
 
     // --- remote filesystem (SFTP/FTP) ---------------------------------------

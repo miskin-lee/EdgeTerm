@@ -1040,10 +1040,23 @@ impl TerminalView {
         let top_abs = scrollback_len.saturating_sub(screen.scrollback());
         let (find_match_color, find_active_color, find_scope_color) = find_colors(theme);
         let mut rows = Vec::with_capacity(self.rows as usize);
+        // Scratch buffers reused across rows so a repaint does not allocate a
+        // fresh marks/scope/semantic set for every line of every frame.
+        let cols = self.cols as usize;
+        let mut marks: Vec<u8> = vec![0; cols];
+        let mut scope_cols: Vec<bool> = vec![false; cols];
+        let mut row_text = String::with_capacity(cols * 2);
+        let mut byte_to_col: Vec<usize> = Vec::with_capacity(cols * 2 + 1);
+        let mut fg_sem: Vec<Option<(u32, bool)>> = vec![None; cols];
+        let mut bg_sem: Vec<Option<u32>> = vec![None; cols];
         for row in 0..self.rows {
             let abs_row = top_abs + row as usize;
-            let mut marks: Vec<u8> = vec![0; self.cols as usize];
-            let mut scope_cols: Vec<bool> = vec![false; self.cols as usize];
+            marks.fill(0);
+            scope_cols.fill(false);
+            row_text.clear();
+            byte_to_col.clear();
+            fg_sem.fill(None);
+            bg_sem.fill(None);
             if let Some(highlight) = find {
                 if let Some(segments) = highlight.rows.get(&abs_row) {
                     for (start_col, end_col, match_index) in segments {
@@ -1080,8 +1093,6 @@ impl TerminalView {
             }
             // Semantic coloring reads the row's text, then maps byte ranges
             // back onto columns (wide glyphs and combining marks included).
-            let mut row_text = String::new();
-            let mut byte_to_col: Vec<usize> = Vec::new();
             for col in 0..self.cols {
                 let Some(cell) = screen.cell(row, col) else {
                     continue;
@@ -1102,11 +1113,9 @@ impl TerminalView {
                     }
                 }
             }
-            byte_to_col.push(self.cols as usize);
+            byte_to_col.push(cols);
             let trimmed_len = row_text.trim_end().len();
             row_text.truncate(trimmed_len);
-            let mut fg_sem: Vec<Option<(u32, bool)>> = vec![None; self.cols as usize];
-            let mut bg_sem: Vec<Option<u32>> = vec![None; self.cols as usize];
             let mut band_color: Option<u32> = None;
             if !row_text.is_empty() {
                 let semantic_text = if row == cursor_row {
@@ -1150,10 +1159,7 @@ impl TerminalView {
                     continue;
                 }
                 let cell_cols = if cell.is_wide() { 2 } else { 1 };
-                let mut text = cell.contents().to_string();
-                if text.is_empty() {
-                    text.push(' ');
-                }
+                let contents = cell.contents();
                 let semantic_paintable = cell.fgcolor() == vt100::Color::Default
                     && cell.bgcolor() == vt100::Color::Default
                     && !cell.inverse()
@@ -1230,7 +1236,11 @@ impl TerminalView {
                             && last.underline == underline
                             && last.cursor == cursor_here
                         {
-                            last.text.push_str(&text);
+                            if contents.is_empty() {
+                                last.text.push(' ');
+                            } else {
+                                last.text.push_str(contents);
+                            }
                             last.cols += cell_cols;
                             true
                         } else {
@@ -1241,6 +1251,11 @@ impl TerminalView {
                     }
                 };
                 if !style {
+                    let text = if contents.is_empty() {
+                        " ".to_string()
+                    } else {
+                        contents.to_string()
+                    };
                     runs.push(Run {
                         text,
                         cols: cell_cols,

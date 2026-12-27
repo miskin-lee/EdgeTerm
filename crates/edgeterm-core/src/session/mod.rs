@@ -22,6 +22,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use self::recording::Recorder;
 pub use self::transfer::CancelFlag;
+/// How long a read loop may let output sit in its `OutputPump` before
+/// flushing. Bursts that arrive within this window become one `output` event
+/// instead of one event per read, which keeps both the bounded event queue and
+/// the UI's per-frame cost down. The delay is below one display frame.
+pub(super) const OUTPUT_FLUSH_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
+
 use crate::error::{AppError, Result};
 use crate::model::{AuthPrompt, DirListing, FileEntry, SessionInfo, SessionKind, SessionProfile};
 

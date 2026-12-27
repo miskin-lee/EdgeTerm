@@ -1545,32 +1545,53 @@ impl EdgeTermApp {
             Dialog::SshConfig { preview, selected } => {
                 self.dialog = None;
                 let aliases: Vec<String> = selected.into_iter().collect();
-                match self.service.import_ssh_config(&preview.path, aliases, None) {
-                    Ok(summary) => {
-                        self.refresh_profiles();
-                        let mut body = self.tr_args(
-                            "{added} added, {updated} updated, {jumps} jump host(s) created.",
-                            &[
-                                ("added", &summary.added.to_string()),
-                                ("updated", &summary.updated.to_string()),
-                                ("jumps", &summary.jump_hosts.to_string()),
-                            ],
-                        );
-                        if !summary.warnings.is_empty() {
-                            let warnings: Vec<String> = summary
-                                .warnings
-                                .iter()
-                                .map(|warning| localize_ssh_warning(self.lang(), warning))
-                                .collect();
-                            body.push_str("\n\n");
-                            body.push_str(&warnings.join("\n"));
+                let path = preview.path.clone();
+                let service = self.service.clone();
+                // Parsing the config and rewriting the store is disk work; keep
+                // it off the UI thread.
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .import_ssh_config(&path, aliases, None)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(summary)) => {
+                                app.refresh_profiles();
+                                let mut body = app.tr_args(
+                                    "{added} added, {updated} updated, {jumps} jump host(s) created.",
+                                    &[
+                                        ("added", &summary.added.to_string()),
+                                        ("updated", &summary.updated.to_string()),
+                                        ("jumps", &summary.jump_hosts.to_string()),
+                                    ],
+                                );
+                                if !summary.warnings.is_empty() {
+                                    let warnings: Vec<String> = summary
+                                        .warnings
+                                        .iter()
+                                        .map(|warning| localize_ssh_warning(app.lang(), warning))
+                                        .collect();
+                                    body.push_str("\n\n");
+                                    body.push_str(&warnings.join("\n"));
+                                }
+                                app.open_message("SSH config imported", body, cx);
+                            }
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
                         }
-                        self.open_message("SSH config imported", body, cx);
-                    }
-                    Err(error) => self.toast(
-                        self.tr_args("Import failed: {error}", &[("error", &error.to_string())]),
-                    ),
-                }
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             Dialog::ConfirmClearHistory => {
                 self.dialog = None;

@@ -1858,6 +1858,8 @@ impl EdgeTermApp {
     ) -> Div {
         let mut panel = div()
             .min_w(px(200.0))
+            .max_h(px((self.window_size.1 - 16.0).max(120.0)))
+            .overflow_hidden()
             .py_1()
             .rounded_sm()
             .bg(rgb(theme.menu_bg))
@@ -1990,8 +1992,19 @@ impl EdgeTermApp {
 
     fn render_context_menu(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.context_menu.as_ref()?;
-        let menu_left = menu.x.min((self.window_size.0 - 220.0).max(4.0)).max(4.0);
-        let menu_top = menu.y.min((self.window_size.1 - 60.0).max(4.0)).max(4.0);
+        // Estimate from the actual rows instead of a fixed 60/140px: menus can
+        // have ten-plus entries and must stay inside the window.
+        const CONTEXT_MENU_WIDTH: f32 = 202.0;
+        const CONTEXT_SUBMENU_WIDTH: f32 = 202.0;
+        let menu_height = context_menu_height(&menu.items);
+        let menu_left = menu
+            .x
+            .min((self.window_size.0 - CONTEXT_MENU_WIDTH).max(4.0))
+            .max(4.0);
+        let menu_top = menu
+            .y
+            .min((self.window_size.1 - menu_height).max(4.0))
+            .max(4.0);
         let panel = self.render_context_menu_panel(&menu.items, theme, false, cx);
         let mut wrapper = div()
             .id(next_click_id())
@@ -2008,13 +2021,17 @@ impl EdgeTermApp {
             && let Some(item) = menu.items.get(index)
         {
             let submenu = self.render_context_menu_panel(&item.children, theme, true, cx);
+            let submenu_height = context_menu_height(&item.children);
             let offset = context_submenu_offset(&menu.items, index);
-            let max_top = (self.window_size.1 - menu_top - 140.0).max(0.0);
+            let max_top = (self.window_size.1 - menu_top - submenu_height).max(0.0);
             let top = offset.min(max_top).max(0.0);
-            let left = if menu_left + 420.0 > self.window_size.0 {
-                -204.0
+            let open_left = menu_left + CONTEXT_MENU_WIDTH + CONTEXT_SUBMENU_WIDTH
+                > self.window_size.0
+                && menu_left - CONTEXT_SUBMENU_WIDTH >= 4.0;
+            let left = if open_left {
+                -CONTEXT_SUBMENU_WIDTH
             } else {
-                202.0
+                CONTEXT_MENU_WIDTH
             };
             wrapper = wrapper.child(submenu.absolute().left(px(left)).top(px(top)));
         }
@@ -2022,9 +2039,16 @@ impl EdgeTermApp {
     }
 }
 
+fn context_menu_height(items: &[ContextItem]) -> f32 {
+    // Panel top padding (4px) plus each row: rows are py_1 + a 12px text line,
+    // separators are a 1px rule with my_1.
+    8.0 + items
+        .iter()
+        .map(|item| if item.separator { 9.0 } else { 24.0 })
+        .sum::<f32>()
+}
+
 fn context_submenu_offset(items: &[ContextItem], index: usize) -> f32 {
-    // Panel top padding (4px) plus each preceding row: rows are py_1 + a
-    // 12px text line, separators are a 1px rule with my_1.
     4.0 + items[..index]
         .iter()
         .map(|item| if item.separator { 9.0 } else { 24.0 })

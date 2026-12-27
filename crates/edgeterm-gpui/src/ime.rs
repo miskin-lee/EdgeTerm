@@ -70,7 +70,9 @@ impl EdgeTermApp {
         }
         if !text.is_empty() {
             self.refresh_suggestions(&session_id);
-            self.write_session_input(&session_id, text);
+            if let Err(error) = self.write_session_input(&session_id, text) {
+                self.toast(error);
+            }
         }
         cx.notify();
     }

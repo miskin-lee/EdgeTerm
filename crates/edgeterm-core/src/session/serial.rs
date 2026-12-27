@@ -105,9 +105,11 @@ pub fn spawn(
         .name(format!("edgeterm-serial-{id}"))
         .spawn(move || {
             let mut pump = OutputPump::new(events.clone(), id.clone(), recorder);
-            let close_requested = run_owner_loop(port, rx, |bytes| {
-                pump.push(bytes);
-                pump.flush();
+            let close_requested = run_owner_loop(port, rx, |activity| match activity {
+                PortActivity::Output(bytes) => pump.push(bytes),
+                // The port is idle (read timed out): flush whatever the burst
+                // left in the pump so it reaches the UI as one event.
+                PortActivity::Idle => pump.flush(),
             });
             pump.flush();
             // A close the frontend asked for is not reported back; see
@@ -126,10 +128,16 @@ pub fn spawn(
 /// Returns `true` when the loop ended because a close was requested (a Close
 /// command, or the command channel going away with the session manager) and
 /// `false` when the port itself failed.
-fn run_owner_loop<P, F>(mut port: P, mut rx: Receiver<SessionCommand>, mut on_output: F) -> bool
+/// What the port owner loop observed on one iteration.
+enum PortActivity<'a> {
+    Output(&'a [u8]),
+    Idle,
+}
+
+fn run_owner_loop<P, F>(mut port: P, mut rx: Receiver<SessionCommand>, mut on_activity: F) -> bool
 where
     P: Read + Write,
-    F: FnMut(&[u8]),
+    F: FnMut(PortActivity<'_>),
 {
     let mut buf = vec![0u8; 8192];
     loop {
@@ -158,11 +166,15 @@ where
         }
 
         match port.read(&mut buf) {
-            Ok(0) => std::thread::sleep(Duration::from_millis(10)),
-            Ok(n) => on_output(&buf[..n]),
+            Ok(0) => {
+                std::thread::sleep(Duration::from_millis(10));
+                on_activity(PortActivity::Idle);
+            }
+            Ok(n) => on_activity(PortActivity::Output(&buf[..n])),
             Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                 // A read timeout is the idle case and also bounds how long a
                 // queued close command has to wait before it can be handled.
+                on_activity(PortActivity::Idle);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return false,

@@ -1,5 +1,5 @@
 use std::fs::{DirEntry, FileType, Metadata};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -454,6 +454,7 @@ pub fn copy_into(
     source: &str,
     destination: &str,
     progress: &dyn ProgressSink,
+    cancel: &CancelFlag,
 ) -> Result<LocalCopySummary> {
     let source = PathBuf::from(source);
     let destination = PathBuf::from(destination);
@@ -479,14 +480,15 @@ pub fn copy_into(
 
     // Progress goes through the same sink the session transfers use, so this
     // local copy does not need its own copy of the reporter plumbing.
-    run_copy(plan_copy(&source, &target)?, progress)
+    let plan = plan_copy(&source, &target, cancel)?;
+    run_copy(plan, progress, cancel)
 }
 
 /// Walks `source` and maps every regular file and sub-folder onto `target`.
 /// Symlinked files are copied as the file they point at; symlinked
 /// directories are skipped, so a link back to an ancestor can never turn the
 /// walk into an endless loop. Sockets, FIFOs and devices have nothing to copy.
-fn plan_copy(source: &Path, target: &Path) -> Result<CopyPlan> {
+fn plan_copy(source: &Path, target: &Path, cancel: &CancelFlag) -> Result<CopyPlan> {
     // Follows the link, so dropping a symlink copies what it points at.
     let root = std::fs::metadata(source)?;
     if root.is_file() {
@@ -514,10 +516,12 @@ fn plan_copy(source: &Path, target: &Path) -> Result<CopyPlan> {
     };
     let mut pending = vec![(source.to_path_buf(), target.to_path_buf())];
     while let Some((dir, target_dir)) = pending.pop() {
+        cancel.check()?;
         let mut children: Vec<_> = std::fs::read_dir(&dir)?.collect::<io::Result<_>>()?;
         children.sort_by_key(|child| child.file_name());
 
         for child in children {
+            cancel.check()?;
             let target_child = target_dir.join(child.file_name());
             // `DirEntry::metadata` does not follow links; `fs::metadata` does.
             let link = child.metadata()?;
@@ -554,24 +558,26 @@ fn plan_copy(source: &Path, target: &Path) -> Result<CopyPlan> {
     Ok(plan)
 }
 
-fn run_copy(plan: CopyPlan, progress: &dyn ProgressSink) -> Result<LocalCopySummary> {
+fn run_copy(
+    plan: CopyPlan,
+    progress: &dyn ProgressSink,
+    cancel: &CancelFlag,
+) -> Result<LocalCopySummary> {
     let mut reporter = ProgressReporter::begin(progress, plan.total);
     for directory in &plan.directories {
+        cancel.check()?;
         ensure_local_directory(directory)?;
     }
 
     let mut summary = LocalCopySummary::default();
     let mut copied = 0u64;
     for job in &plan.files {
+        cancel.check()?;
         if same_path(&job.source, &job.target) {
             summary.skipped += 1;
         } else {
             validate_local_file_target(&job.target)?;
-            // `fs::copy` streams through the OS (a clone on APFS, a reflink
-            // on Btrfs) and carries the permission bits over, so nothing here
-            // holds a file in memory. Progress is per file, which is as fine
-            // as a local copy needs.
-            std::fs::copy(&job.source, &job.target)?;
+            copy_file_cancellable(&job.source, &job.target, cancel)?;
             summary.files += 1;
         }
         copied += job.size;
@@ -579,6 +585,38 @@ fn run_copy(plan: CopyPlan, progress: &dyn ProgressSink) -> Result<LocalCopySumm
     }
     reporter.finish(copied);
     Ok(summary)
+}
+
+/// Copies one regular file in chunks so a cancel request stops large files
+/// promptly too, and removes the partially written target on failure or
+/// cancellation. Permission bits are carried over like `fs::copy` does.
+fn copy_file_cancellable(source: &Path, target: &Path, cancel: &CancelFlag) -> Result<()> {
+    let mut input = std::fs::File::open(source)?;
+    let permissions = input.metadata()?.permissions();
+    let mut output = std::fs::File::create(target)?;
+    let result = (|| -> Result<()> {
+        let mut buffer = vec![0u8; 256 * 1024];
+        loop {
+            cancel.check()?;
+            let read = input.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buffer[..read])?;
+        }
+        Ok(())
+    })();
+    drop(output);
+    match result {
+        Ok(()) => {
+            std::fs::set_permissions(target, permissions)?;
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(target);
+            Err(error)
+        }
+    }
 }
 
 /// Whether two paths name the same existing file. A target that does not

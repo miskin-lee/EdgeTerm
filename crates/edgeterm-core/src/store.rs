@@ -814,6 +814,13 @@ impl Store {
 
     // --- persistence ----------------------------------------------------------
 
+    /// Waits until every queued store write has reached disk. Writes are
+    /// asynchronous so saving never blocks the UI thread; call this when
+    /// shutting down.
+    pub fn flush(&self) {
+        self.writer.flush();
+    }
+
     fn persist(&self) -> Result<()> {
         ensure_recovery_writes_allowed(&self.path, &self.recovery_warnings)?;
         let parent = self
@@ -1412,21 +1419,21 @@ fn config_path() -> PathBuf {
 }
 
 /// One store file write handed to the `Writer` thread.
-struct WriteJob {
-    path: PathBuf,
-    contents: String,
-    /// Where the outcome goes: the caller waits on it, so a failed write still
-    /// reaches the caller as an error.
-    done: Sender<Result<()>>,
+enum WriteJob {
+    Write { path: PathBuf, contents: String },
+    /// Barrier used on quit so pending writes land before the process exits.
+    Flush(Sender<()>),
 }
 
 /// The single thread every store file is written on. Each write ends with a
 /// flush (`write_owner_only`), and a store file is rewritten whole: doing that
 /// inline would hold the caller's thread — often the UI event loop's — for as
 /// long as the disk takes. Queueing the writes also keeps the files in the
-/// order they were saved.
+/// order they were saved, and lets the caller return as soon as the snapshot
+/// is queued.
 struct Writer {
-    jobs: Sender<WriteJob>,
+    jobs: Option<Sender<WriteJob>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Writer {
@@ -1434,34 +1441,72 @@ impl Writer {
         let (jobs, queue) = mpsc::channel::<WriteJob>();
         // If the thread cannot be started the queue is dropped with it, and
         // `write` falls back to writing on the calling thread.
-        let _ = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("edgeterm-store".into())
             .spawn(move || {
                 while let Ok(job) = queue.recv() {
-                    // A caller that has gone away (a closed window, a cancelled
-                    // command) leaves nobody to report to.
-                    let _ = job.done.send(write_owner_only(&job.path, &job.contents));
+                    match job {
+                        WriteJob::Write { path, contents } => {
+                            if let Err(error) = write_owner_only(&path, &contents) {
+                                crate::log_error!(
+                                    "EdgeTerm: could not write {}: {error}",
+                                    path.display()
+                                );
+                            }
+                        }
+                        WriteJob::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                    }
                 }
-            });
-        Self { jobs }
+            })
+            .ok();
+        Self {
+            jobs: Some(jobs),
+            thread,
+        }
     }
 
-    /// Writes `contents` to `path` and waits for the writer thread to finish
-    /// with it. Serialization stays with the caller: it is cheap, and the
-    /// snapshot has to be taken under the store's locks anyway.
+    /// Queues `contents` for `path`. Serialization stays with the caller: it
+    /// is cheap, and the snapshot has to be taken under the store's locks
+    /// anyway.
     fn write(&self, path: &Path, contents: String) -> Result<()> {
-        let (done, written) = mpsc::channel();
-        let job = WriteJob {
+        let Some(jobs) = &self.jobs else {
+            return write_owner_only(path, &contents);
+        };
+        match jobs.send(WriteJob::Write {
             path: path.to_path_buf(),
             contents,
-            done,
-        };
-        match self.jobs.send(job) {
-            Ok(()) => written
-                .recv()
-                .unwrap_or_else(|_| Err(AppError::new("the store writer stopped"))),
+        }) {
+            Ok(()) => Ok(()),
             // No writer thread to hand it to: write here rather than lose it.
-            Err(mpsc::SendError(job)) => write_owner_only(&job.path, &job.contents),
+            Err(mpsc::SendError(WriteJob::Write { path, contents })) => {
+                write_owner_only(&path, &contents)
+            }
+            Err(mpsc::SendError(WriteJob::Flush(_))) => {
+                Err(AppError::new("the store writer stopped"))
+            }
+        }
+    }
+
+    fn flush(&self) {
+        let Some(jobs) = &self.jobs else {
+            return;
+        };
+        let (done, wait) = mpsc::channel();
+        if jobs.send(WriteJob::Flush(done)).is_ok() {
+            let _ = wait.recv();
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        // Close the queue first so the writer drains what is left and exits,
+        // then wait for it: a save made just before shutdown must reach disk.
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }

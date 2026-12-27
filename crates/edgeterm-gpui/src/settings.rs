@@ -1,14 +1,60 @@
 //! GPUI-specific settings persisted beside the core data files.
 
 use std::path::PathBuf;
+use std::sync::{mpsc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use edgeterm_core::error::AppError;
 use edgeterm_core::store;
 
 use crate::panel_dock::{DockSlot, PanelDocks, PanelName};
 use crate::shortcuts::ShortcutTable;
 use crate::theme::ThemeMode;
+
+enum SettingsJob {
+    Save(PathBuf, String),
+    Flush(mpsc::Sender<()>),
+}
+
+/// Single ordered writer for the GPUI settings file. One thread keeps rapid
+/// saves in order; the caller only pays for serialization.
+fn settings_writer() -> &'static mpsc::Sender<SettingsJob> {
+    static WRITER: OnceLock<mpsc::Sender<SettingsJob>> = OnceLock::new();
+    WRITER.get_or_init(|| {
+        let (sender, queue) = mpsc::channel::<SettingsJob>();
+        let _ = std::thread::Builder::new()
+            .name("edgeterm-settings".into())
+            .spawn(move || {
+                while let Ok(job) = queue.recv() {
+                    match job {
+                        SettingsJob::Save(path, text) => {
+                            if let Err(error) = write_settings_file(&path, &text) {
+                                edgeterm_core::logging::record(
+                                    "WARN",
+                                    format_args!(
+                                        "could not save GPUI settings to {}: {error}",
+                                        path.display()
+                                    ),
+                                );
+                            }
+                        }
+                        SettingsJob::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            });
+        sender
+    })
+}
+
+fn write_settings_file(path: &std::path::Path, text: &str) -> edgeterm_core::error::Result<()> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    store::write_owner_only(path, text)
+}
 
 fn default_true() -> bool {
     true
@@ -464,13 +510,30 @@ impl Settings {
         }
     }
 
+    /// Queues a settings write on the single settings writer thread. Saving
+    /// rewrites and fsyncs the whole file, which must not happen on the UI
+    /// thread; serialization stays here because it needs no disk. Call
+    /// [`Settings::flush`] before the process exits.
     pub fn save(&self) -> edgeterm_core::error::Result<()> {
         let path = Self::path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         let text = serde_json::to_string_pretty(self)?;
-        store::write_owner_only(&path, &text)
+        match settings_writer().send(SettingsJob::Save(path, text)) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(SettingsJob::Save(path, text))) => {
+                write_settings_file(&path, &text)
+            }
+            Err(mpsc::SendError(SettingsJob::Flush(_))) => {
+                Err(AppError::new("the settings writer stopped"))
+            }
+        }
+    }
+
+    /// Waits until every queued settings write has reached disk.
+    pub fn flush() {
+        let (done, wait) = mpsc::channel();
+        if settings_writer().send(SettingsJob::Flush(done)).is_ok() {
+            let _ = wait.recv();
+        }
     }
 
     pub fn ui_language(&self) -> &str {

@@ -112,6 +112,13 @@ fn main() {
                         }
                     })
                     .unwrap_or(false);
+                if !blocked {
+                    // Flush queued background writes before the process exits.
+                    let _ = weak.update(cx, |app, _| {
+                        app.service.store.flush();
+                        crate::settings::Settings::flush();
+                    });
+                }
                 !blocked
             });
             entity

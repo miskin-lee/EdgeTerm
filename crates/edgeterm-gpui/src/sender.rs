@@ -191,13 +191,13 @@ impl EdgeTermApp {
         if ai && ending != LineEnding::None {
             self.note_ai_activity(session_id, cx);
         }
-        if !self.write_session_input(session_id, unit) {
+        if let Err(error) = self.write_session_input(session_id, unit) {
             if tracked.is_some()
                 && let Some(session) = self.sessions.get_mut(session_id)
             {
                 session.clear_activity();
             }
-            return Err("Session is not connected".into());
+            return Err(error);
         }
         Ok(tracked)
     }

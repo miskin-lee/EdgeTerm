@@ -1995,19 +1995,14 @@ pub fn spawn(
         let mut exit_status: Option<u32> = None;
         while let Some(message) = pending.pop_front() {
             match message {
-                ChannelMsg::Data { data } => {
-                    pump.push(&data);
-                    pump.flush();
-                }
-                ChannelMsg::ExtendedData { data, .. } => {
-                    pump.push(&data);
-                    pump.flush();
-                }
+                ChannelMsg::Data { data } => pump.push(&data),
+                ChannelMsg::ExtendedData { data, .. } => pump.push(&data),
                 ChannelMsg::ExitStatus { exit_status: code } => exit_status = Some(code),
                 ChannelMsg::Eof | ChannelMsg::Close => {}
                 _ => {}
             }
         }
+        pump.flush();
         // Shared with the tasks that serve Filer requests: opening the sftp
         // subsystem can take seconds, or never answer at all on old firmware,
         // and must not hold up the shell channel.
@@ -2018,20 +2013,39 @@ pub fn spawn(
         let mut background = tokio::task::JoinSet::new();
         // Set when the frontend asked for the close; see `emit_state`.
         let mut close_requested = false;
+        // Output is buffered until this deadline so a burst of channel messages
+        // reaches the UI as one event; see `OUTPUT_FLUSH_DELAY`.
+        let mut flush_deadline: Option<tokio::time::Instant> = None;
 
         emit_state(events.as_ref(), &id, "connected", None);
 
         loop {
+            let flush_wait = flush_deadline;
             tokio::select! {
+                _ = async move {
+                    match flush_wait {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if flush_deadline.is_some() => {
+                    flush_deadline = None;
+                    pump.flush();
+                }
                 msg = reader.wait() => {
                     match msg {
                         Some(ChannelMsg::Data { data }) => {
                             pump.push(&data);
-                            pump.flush();
+                            if flush_deadline.is_none() {
+                                flush_deadline =
+                                    Some(tokio::time::Instant::now() + super::OUTPUT_FLUSH_DELAY);
+                            }
                         }
                         Some(ChannelMsg::ExtendedData { data, .. }) => {
                             pump.push(&data);
-                            pump.flush();
+                            if flush_deadline.is_none() {
+                                flush_deadline =
+                                    Some(tokio::time::Instant::now() + super::OUTPUT_FLUSH_DELAY);
+                            }
                         }
                         Some(ChannelMsg::ExitStatus { exit_status: code }) => exit_status = Some(code),
                         Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,

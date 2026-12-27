@@ -700,6 +700,9 @@ pub fn spawn(
         let mut buf = vec![0u8; 16 * 1024];
         // Set when the frontend asked for the close; see `emit_state`.
         let mut close_requested = false;
+        // Output is buffered until this deadline so a burst of socket reads
+        // reaches the UI as one event; see `OUTPUT_FLUSH_DELAY`.
+        let mut flush_deadline: Option<tokio::time::Instant> = None;
 
         emit_state(events.as_ref(), &id, "connected", None);
 
@@ -712,7 +715,17 @@ pub fn spawn(
         }
 
         loop {
+            let flush_wait = flush_deadline;
             tokio::select! {
+                _ = async move {
+                    match flush_wait {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if flush_deadline.is_some() => {
+                    flush_deadline = None;
+                    pump.flush();
+                }
                 read = reader.read(&mut buf) => {
                     let n = match read {
                         Ok(0) | Err(_) => break,
@@ -747,7 +760,10 @@ pub fn spawn(
                             break;
                         }
                     }
-                    pump.flush();
+                    if flush_deadline.is_none() {
+                        flush_deadline =
+                            Some(tokio::time::Instant::now() + super::OUTPUT_FLUSH_DELAY);
+                    }
                 }
                 cmd = rx.recv() => {
                     match cmd {
@@ -755,7 +771,10 @@ pub fn spawn(
                             let typed = telnet.typed(&data);
                             if !typed.echo.is_empty() {
                                 pump.push(&typed.echo);
-                                pump.flush();
+                                if flush_deadline.is_none() {
+                                    flush_deadline =
+                                        Some(tokio::time::Instant::now() + super::OUTPUT_FLUSH_DELAY);
+                                }
                             }
                             if !typed.send.is_empty()
                                 && writer.write_all(&typed.send).await.is_err()

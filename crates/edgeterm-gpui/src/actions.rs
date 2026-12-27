@@ -93,18 +93,37 @@ impl EdgeTermApp {
                     return Err(self.tr("Choose a file to write").into());
                 }
                 let stamp = chrono::Utc::now().to_rfc3339();
-                let summary = self
-                    .service
-                    .export_session_data(&path, &stamp)
-                    .map_err(|e| e.to_string())?;
-                self.toast(self.tr_format(
-                    "Exported {} session(s), {} group(s), {} sender command(s)",
-                    &[
-                        &summary.profiles.to_string(),
-                        &summary.groups.to_string(),
-                        &summary.sender_commands.to_string(),
-                    ],
-                ));
+                let service = self.service.clone();
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .export_session_data(&path, &stamp)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(summary)) => app.toast(app.tr_format(
+                                "Exported {} session(s), {} group(s), {} sender command(s)",
+                                &[
+                                    &summary.profiles.to_string(),
+                                    &summary.groups.to_string(),
+                                    &summary.sender_commands.to_string(),
+                                ],
+                            )),
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Export failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Export failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 Ok(())
             }
             InputAction::ImportSessionsPath => {
@@ -112,15 +131,37 @@ impl EdgeTermApp {
                 if path.is_empty() {
                     return Err(self.tr("Choose a file to read").into());
                 }
-                let data = self
-                    .service
-                    .read_app_data(&path)
-                    .map_err(|e| e.to_string())?;
-                self.dialog = Some(Dialog::ImportSessions {
-                    data,
-                    path: path.clone(),
+                let service = self.service.clone();
+                let path_for_task = path.clone();
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .read_app_data(&path_for_task)
+                        .map_err(|error| error.to_string())
                 });
-                self.focus_kind = FocusKind::Dialog;
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(data)) => {
+                                app.dialog = Some(Dialog::ImportSessions {
+                                    data,
+                                    path: path.clone(),
+                                });
+                                app.focus_kind = FocusKind::Dialog;
+                            }
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 Ok(())
             }
             InputAction::ExportSettingsPath => {
@@ -129,10 +170,31 @@ impl EdgeTermApp {
                     return Err(self.tr("Choose a file to write").into());
                 }
                 let stamp = chrono::Utc::now().to_rfc3339();
-                self.service
-                    .export_settings_data(&path, self.settings_json(), &stamp)
-                    .map_err(|e| e.to_string())?;
-                self.toast("Settings exported");
+                let settings = self.settings_json();
+                let service = self.service.clone();
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .export_settings_data(&path, settings, &stamp)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(())) => app.toast("Settings exported"),
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Export failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Export failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 Ok(())
             }
             InputAction::ImportSettingsPath => {
@@ -140,18 +202,40 @@ impl EdgeTermApp {
                 if path.is_empty() {
                     return Err(self.tr("Choose a file to read").into());
                 }
-                let data = self
-                    .service
-                    .read_app_data(&path)
-                    .map_err(|e| e.to_string())?;
-                let Some(value) = data.settings else {
-                    return Err(self.tr("That file carries no settings").into());
-                };
-                if value.as_object().is_none_or(|object| object.is_empty()) {
-                    return Err(self.tr("That file carries no settings").into());
-                }
-                self.dialog = Some(Dialog::ConfirmImportSettings { value });
-                self.focus_kind = FocusKind::Dialog;
+                let service = self.service.clone();
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .read_app_data(&path)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(data)) => match data.settings {
+                                Some(value)
+                                    if value
+                                        .as_object()
+                                        .is_some_and(|object| !object.is_empty()) =>
+                                {
+                                    app.dialog = Some(Dialog::ConfirmImportSettings { value });
+                                    app.focus_kind = FocusKind::Dialog;
+                                }
+                                _ => app.toast(app.tr("That file carries no settings")),
+                            },
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 Ok(())
             }
             InputAction::ImportSshConfigPath => {
@@ -162,20 +246,43 @@ impl EdgeTermApp {
                 if !Path::new(&path).exists() {
                     return Err(self.tr("That file does not exist").into());
                 }
-                let preview = self
-                    .service
-                    .read_ssh_config(&path)
-                    .map_err(|e| e.to_string())?;
-                if preview.entries.is_empty() {
-                    return Err(self.tr("No hosts were found in that file").into());
-                }
-                let selected = preview
-                    .entries
-                    .iter()
-                    .map(|entry| entry.alias.clone())
-                    .collect();
-                self.dialog = Some(Dialog::SshConfig { preview, selected });
-                self.focus_kind = FocusKind::Dialog;
+                let service = self.service.clone();
+                let path_for_task = path.clone();
+                let handle = crate::state::runtime().spawn_blocking(move || {
+                    service
+                        .read_ssh_config(&path_for_task)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = handle.await;
+                    let _ = this.update(cx, |app, cx| {
+                        match result {
+                            Ok(Ok(preview)) => {
+                                if preview.entries.is_empty() {
+                                    app.toast(app.tr("No hosts were found in that file"));
+                                } else {
+                                    let selected = preview
+                                        .entries
+                                        .iter()
+                                        .map(|entry| entry.alias.clone())
+                                        .collect();
+                                    app.dialog = Some(Dialog::SshConfig { preview, selected });
+                                    app.focus_kind = FocusKind::Dialog;
+                                }
+                            }
+                            Ok(Err(error)) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error)],
+                            )),
+                            Err(error) => app.toast(app.tr_args(
+                                "Import failed: {error}",
+                                &[("error", &error.to_string())],
+                            )),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 Ok(())
             }
             InputAction::FilerPath(_)

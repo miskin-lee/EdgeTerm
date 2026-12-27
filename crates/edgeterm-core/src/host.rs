@@ -5,7 +5,7 @@
 //! [`session::ProgressSink`]. The pure-Rust GPUI build sends plain values over
 //! a channel that the window's event loop drains and applies to its state.
 
-use async_channel::Sender;
+use async_channel::{Sender, TrySendError};
 
 use crate::model::AuthPrompt;
 use crate::session::{EventSink, ProgressSink, TransferProgress};
@@ -42,7 +42,17 @@ impl ChannelHost {
     }
 
     fn send(&self, event: CoreEvent) -> bool {
-        !self.tx.is_closed() && self.tx.try_send(event).is_ok()
+        if self.tx.is_closed() {
+            return false;
+        }
+        match self.tx.try_send(event) {
+            Ok(()) => true,
+            // The UI is behind: wait for room instead of growing memory without
+            // bound or dropping output on the floor. This is the backpressure
+            // the session read loops and transfer progress rely on.
+            Err(TrySendError::Full(event)) => self.tx.send_blocking(event).is_ok(),
+            Err(TrySendError::Closed(_)) => false,
+        }
     }
 }
 
