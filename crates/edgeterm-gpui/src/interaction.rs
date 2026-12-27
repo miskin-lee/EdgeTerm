@@ -455,7 +455,7 @@ impl EdgeTermApp {
         (fit_w, view_w, content_w)
     }
 
-    /// 返回当前横向滚动偏移，以及左/右是否仍有被隐藏的标签。
+    /// Returns the current horizontal scroll offset and whether tabs are hidden on the left/right.
     pub fn tab_strip_scroll_state(&self, pane_id: &str) -> (f32, bool, bool) {
         let (fit_w, view_w, content_w) = self.tab_strip_widths(pane_id);
         let overflowing = content_w > fit_w + 0.5;
@@ -495,7 +495,7 @@ impl EdgeTermApp {
         self.set_tab_scroll(pane_id, current + delta, cx);
     }
 
-    /// 左右滚动按钮：一次把一个被裁切的标签完整带入视野。
+    /// Left/right scroll buttons: brings one clipped tab fully into view at a time.
     pub fn scroll_tab_strip_by_tab(
         &mut self,
         pane_id: &str,
@@ -565,13 +565,13 @@ impl EdgeTermApp {
         }
     }
 
-    /// 让指定标签滚入视野，切换/新建/关闭标签后调用。
+    /// Scrolls the given tab into view; called after switching, creating, or closing tabs.
     pub fn reveal_tab(&mut self, pane_id: &str, tab_id: &str, cx: &mut Context<Self>) {
         if self.tab_view_bounds.lock().get(pane_id).is_none() {
             return;
         }
         if self.tab_bounds.lock().get(tab_id).is_none() {
-            // 新建标签的边界要到下一帧布局后才可读取。
+            // A newly created tab's bounds are only available after the next layout frame.
             let pane = pane_id.to_string();
             let tab = tab_id.to_string();
             cx.spawn(async move |this, cx| {
@@ -600,7 +600,7 @@ impl EdgeTermApp {
             .unwrap_or(0.0)
             .clamp(0.0, max);
         let Some(rect) = self.tab_bounds.lock().get(tab_id).copied() else {
-            // 仍未测得边界时滚到末尾，新标签通常追加在末尾。
+            // Still unmeasured: scroll to the end, where new tabs are usually appended.
             self.set_tab_scroll(pane_id, max, cx);
             return;
         };
@@ -884,7 +884,10 @@ impl EdgeTermApp {
         let mut items = Vec::new();
         for dock in DockSlot::ALL {
             items.push(ContextItem {
-                label: format!("Dock {}", dock.label()),
+                label: self.tr_args(
+                    "Dock {dock}",
+                    &[("dock", self.tr(dock.label()))],
+                ),
                 shortcut: None,
                 disabled: false,
                 action: ContextAction::PanelDock(panel, dock),
@@ -896,7 +899,10 @@ impl EdgeTermApp {
             });
         }
         items.push(ContextItem {
-            label: format!("Hide {}", panel.label()),
+            label: self.tr_args(
+                "Hide {panel}",
+                &[("panel", self.tr(panel.label()))],
+            ),
             shortcut: None,
             disabled: false,
             action: ContextAction::PanelHide(panel),

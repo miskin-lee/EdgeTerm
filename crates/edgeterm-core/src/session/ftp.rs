@@ -1000,7 +1000,7 @@ mod tests {
         assert_eq!(utf8.decode(text.as_bytes()), text);
         assert_eq!(utf8.encode(text).unwrap(), text.as_bytes());
 
-        // GBK bytes for “资料/测试.txt”; the first invalid UTF-8 latch GBK.
+        // GBK bytes for the Chinese path above; the first invalid UTF-8 latches GBK.
         let gbk = FtpEncoding::default();
         assert_eq!(
             gbk.decode(b"\xd7\xca\xc1\xcf/\xb2\xe2\xca\xd4.txt"),

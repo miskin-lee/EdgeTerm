@@ -1399,11 +1399,14 @@ impl EdgeTermApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut body = div().flex().flex_col().gap_1().text_size(px(12.0));
-        body = body.child(muted(format!("File: {}", preview.path), theme));
         body = body.child(muted(
-            format!(
-                "{} host(s) found — untick any you do not want.",
-                preview.entries.len()
+            self.tr_args("File: {path}", &[("path", &preview.path)]),
+            theme,
+        ));
+        body = body.child(muted(
+            self.tr_args(
+                "{count} host(s) found — untick any you do not want.",
+                &[("count", &preview.entries.len().to_string())],
             ),
             theme,
         ));
@@ -1411,6 +1414,15 @@ impl EdgeTermApp {
             let alias = entry.alias.clone();
             let checked = selected.contains(&entry.alias);
             let existing = entry.existing_name.clone();
+            let auth_label = self.tr(match entry.auth {
+                edgeterm_core::model::AuthKind::Password => "Password",
+                edgeterm_core::model::AuthKind::PublicKey => "Private key",
+                edgeterm_core::model::AuthKind::Agent => "SSH agent",
+            });
+            let existing_label = existing
+                .as_deref()
+                .map(|name| self.tr_args(" · updates {name}", &[("name", name)]))
+                .unwrap_or_default();
             body = body.child(
                 div()
                     .flex()
@@ -1464,14 +1476,8 @@ impl EdgeTermApp {
                                 entry.username,
                                 entry.host,
                                 entry.port,
-                                match entry.auth {
-                                    edgeterm_core::model::AuthKind::Password => "password",
-                                    edgeterm_core::model::AuthKind::PublicKey => "key",
-                                    edgeterm_core::model::AuthKind::Agent => "agent",
-                                },
-                                existing
-                                    .map(|name| format!(" · updates {name}"))
-                                    .unwrap_or_default()
+                                auth_label,
+                                existing_label
                             )),
                     ),
             );

@@ -238,17 +238,15 @@ fn tab_digit_modifiers(ctrl: bool, alt: bool, shift: bool, meta: bool) -> bool {
 
 /// Why `binding` cannot be given to a command, or `None` when it can.
 /// Ported from `chordProblem` in `src/shortcuts.ts`.
-pub fn chord_problem(binding: &KeyChord) -> Option<String> {
+pub fn chord_problem(lang: &str, binding: &KeyChord) -> Option<String> {
     let bare_shift = binding.shift && is_shift_only_key(&binding.code);
     if !binding.ctrl && !binding.alt && !binding.meta && !bare_shift {
-        return Some(
-            if cfg!(target_os = "macos") {
-                "Hold ⌘, ⌥ or ⌃ as well, or the key would be typed into the terminal."
-            } else {
-                "Hold Ctrl or Alt as well, or the key would be typed into the terminal."
-            }
-            .to_string(),
-        );
+        let key = if cfg!(target_os = "macos") {
+            "Hold ⌘, ⌥ or ⌃ as well, or the key would be typed into the terminal."
+        } else {
+            "Hold Ctrl or Alt as well, or the key would be typed into the terminal."
+        };
+        return Some(crate::i18n::t(lang, key).to_string());
     }
     #[cfg(target_os = "macos")]
     {
@@ -265,7 +263,13 @@ pub fn chord_problem(binding: &KeyChord) -> Option<String> {
             (KeyChord::new("KeyM", false, false, false, true), "Minimize"),
         ];
         if let Some((_, owner)) = reserved.iter().find(|(chord, _)| chord == binding) {
-            return Some(format!("{} is already {owner}.", binding.label()));
+            let chord_label = binding.label();
+            let owner_label = crate::i18n::t(lang, *owner);
+            return Some(crate::i18n::translate(
+                lang,
+                "{chord} is already {owner}.",
+                &[("chord", chord_label.as_str()), ("owner", owner_label)],
+            ));
         }
     }
     if let Some(digit) = binding
@@ -274,7 +278,12 @@ pub fn chord_problem(binding: &KeyChord) -> Option<String> {
         .filter(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && *d != "0")
         && tab_digit_modifiers(binding.ctrl, binding.alt, binding.shift, binding.meta)
     {
-        return Some(format!("{} switches to tab {digit}.", binding.label()));
+        let chord_label = binding.label();
+        return Some(crate::i18n::translate(
+            lang,
+            "{chord} switches to tab {digit}.",
+            &[("chord", chord_label.as_str()), ("digit", digit)],
+        ));
     }
     None
 }
@@ -750,20 +759,20 @@ mod tests {
     #[test]
     fn validation_matches_upstream_rules() {
         let bare = KeyChord::new("KeyA", false, false, false, false);
-        assert!(chord_problem(&bare).is_some());
+        assert!(chord_problem("en", &bare).is_some());
 
         // Shift alone is enough for navigation keys.
         let shift_insert = KeyChord::new("Insert", false, false, true, false);
-        assert!(chord_problem(&shift_insert).is_none());
+        assert!(chord_problem("en", &shift_insert).is_none());
         let shift_letter = KeyChord::new("KeyA", false, false, true, false);
-        assert!(chord_problem(&shift_letter).is_some());
+        assert!(chord_problem("en", &shift_letter).is_some());
 
         #[cfg(not(target_os = "macos"))]
         {
             let alt_digit = KeyChord::new("Digit3", false, true, false, false);
-            assert!(chord_problem(&alt_digit).unwrap().contains("tab 3"));
+            assert!(chord_problem("en", &alt_digit).unwrap().contains("tab 3"));
             let ctrl_alt_digit = KeyChord::new("Digit3", true, true, false, false);
-            assert!(chord_problem(&ctrl_alt_digit).is_none());
+            assert!(chord_problem("en", &ctrl_alt_digit).is_none());
         }
     }
 

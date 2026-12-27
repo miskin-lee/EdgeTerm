@@ -32,7 +32,7 @@ struct SenderSequenceResult {
     error: Option<String>,
 }
 
-/// 把命令文本按行拆成发送单元，每行附带选定行尾；保留空行。
+/// Splits command text into per-line send units, each with the selected line ending; blank lines are kept.
 pub fn sender_units(text: &str, ending: LineEnding) -> Vec<String> {
     if text.is_empty() {
         return Vec::new();
@@ -1134,9 +1134,9 @@ impl EdgeTermApp {
         } else {
             schedule.times.saturating_sub(schedule.sent).to_string()
         };
-        Some(format!(
+        Some(self.tr_format(
             "Repeating every {}s — {} left",
-            schedule.every, remaining
+            &[&schedule.every.to_string(), &remaining],
         ))
     }
 

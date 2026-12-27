@@ -1065,18 +1065,18 @@ pub struct FindUi {
     pub applied: String,
     pub options: FindOptions,
     pub in_selection: bool,
-    /// Find in Selection 未能启用的原因（目前只有 "No selection"）。
+    /// Why Find in Selection could not be enabled (currently only "No selection").
     pub notice: Option<&'static str>,
-    /// 正则语法错误原文，用于状态显示与输入框提示。
+    /// Raw regex syntax error, shown in the status and input hint.
     pub error: Option<String>,
     pub matches: Vec<FindMatch>,
     pub active: i32,
     pub match_count: usize,
     pub highlight: FindHighlight,
     pub scope: Option<FindScope>,
-    /// 用户上一次真实选区（Find in Selection 在选中匹配后仍能取回它）。
+    /// The user's last real selection (Find in Selection can still retrieve it after selecting a match).
     pub replaced: Option<FindScope>,
-    /// 查找引擎最近一次设置的选区（绝对坐标），用来判断选区是否被用户改动。
+    /// The selection (absolute coordinates) last set by the find engine, used to detect user changes.
     pub last_find_selection: Option<FindScope>,
     pub select_query: bool,
     pub refresh_pending: bool,
@@ -1992,11 +1992,11 @@ impl EdgeTermApp {
                         app.session_failed(&session_id, error.to_string(), cx);
                     }
                     Err(join_err) => {
-                        app.session_failed(
-                            &session_id,
-                            format!("connection task failed: {join_err}"),
-                            cx,
+                        let message = app.tr_args(
+                            "connection task failed: {join_err}",
+                            &[("join_err", &join_err.to_string())],
                         );
+                        app.session_failed(&session_id, message, cx);
                     }
                 }
                 cx.notify();
@@ -2006,22 +2006,28 @@ impl EdgeTermApp {
     }
 
     pub fn session_failed(&mut self, session_id: &str, message: String, cx: &mut Context<Self>) {
+        let failed_line = self.tr_args(
+            "[connection failed: {message}]",
+            &[("message", message.as_str())],
+        );
+        let cancelled_message = t(self.lang(), "Connection cancelled").to_string();
+        let cancelled_line = format!("\r\n{}\r\n", self.tr("[connection cancelled]"));
         if let Some(session) = self.sessions.get_mut(session_id) {
             if message.to_ascii_lowercase().contains("cancel") {
                 // Cancelled auth / connect: show as closed unless it was
                 // explicitly removed by the user.
                 if session.state == ConnState::Connecting {
                     session.state = ConnState::Closed;
-                    session.message = Some("Connection cancelled".into());
+                    session.message = Some(cancelled_message.clone());
                     if let Some(term) = session.term.as_mut() {
-                        term.process(b"\r\n[connection cancelled]\r\n");
+                        term.process(cancelled_line.as_bytes());
                     }
                 }
             } else {
                 session.state = ConnState::Error;
                 session.message = Some(message.clone());
                 if let Some(term) = session.term.as_mut() {
-                    term.process(format!("\r\n[connection failed: {message}]\r\n").as_bytes());
+                    term.process(format!("\r\n{failed_line}\r\n").as_bytes());
                 }
             }
         }
@@ -2165,15 +2171,21 @@ impl EdgeTermApp {
 
     pub fn disconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let _ = self.service.close_session(session_id, false);
+        let disconnected_message = t(self.lang(), "Disconnected").to_string();
+        let closed_line = format!(
+            "\r\n{} {}\r\n",
+            self.tr("[session closed]"),
+            self.tr("Press Enter to reconnect.")
+        );
         if let Some(session) = self.sessions.get_mut(session_id)
             && session.state == ConnState::Connected
         {
             session.state = ConnState::Closed;
-            session.message = Some("Disconnected".into());
+            session.message = Some(disconnected_message);
             session.xmodem.session_ended();
             session.zmodem.session_ended();
             if let Some(term) = session.term.as_mut() {
-                term.process(b"\r\n[session closed] Press Enter to reconnect.\r\n");
+                term.process(closed_line.as_bytes());
             }
         }
         let file = self
@@ -2646,7 +2658,7 @@ impl EdgeTermApp {
             }
         }
         cx.notify();
-        // 标签条宽度在首帧布局后才可测量，下一帧再刷新一次以显示溢出控件。
+        // The tab strip width is measurable only after the first layout frame; refresh again next frame to show overflow controls.
         Self::schedule_tab_strip_refresh(cx);
     }
 
@@ -2686,6 +2698,19 @@ impl EdgeTermApp {
                 }
             }
             CoreEvent::State { id, state, message } => {
+                let lang = self.lang().to_string();
+                let message = message.map(|message| crate::i18n::t(&lang, &message).to_string());
+                let closed_line = format!(
+                    "\r\n{} {}\r\n",
+                    crate::i18n::t(&lang, "[session closed]"),
+                    crate::i18n::t(&lang, "Press Enter to reconnect.")
+                );
+                let error_line = message.as_ref().map(|message| {
+                    format!(
+                        "\r\n{}\r\n",
+                        crate::i18n::translate(&lang, "[error: {msg}]", &[("msg", message.as_str())])
+                    )
+                });
                 let mut failure_message = None;
                 if let Some(session) = self.sessions.get_mut(&id) {
                     match state.as_str() {
@@ -2705,7 +2730,7 @@ impl EdgeTermApp {
                                 tmux.disconnect();
                             }
                             if let Some(term) = session.term.as_mut() {
-                                term.process(b"\r\n[session closed] Press Enter to reconnect.\r\n");
+                                term.process(closed_line.as_bytes());
                             }
                         }
                         "error" => {
@@ -2719,9 +2744,9 @@ impl EdgeTermApp {
                                 tmux.disconnect();
                             }
                             if let Some(term) = session.term.as_mut()
-                                && let Some(msg) = &session.message
+                                && let Some(line) = &error_line
                             {
-                                term.process(format!("\r\n[error: {msg}]\r\n").as_bytes());
+                                term.process(line.as_bytes());
                             }
                         }
                         _ => {}
@@ -3455,7 +3480,7 @@ impl EdgeTermApp {
             .unwrap_or_default()
     }
 
-    /// 当前终端选区映射到绝对缓冲区坐标（结束列排他）。
+    /// Maps the current terminal selection to absolute buffer coordinates (end column exclusive).
     fn find_selection_abs(&mut self) -> Option<FindScope> {
         let session_id = self.active_session_id()?;
         if let Some(pane) = self.tmux_active_pane_mut(&session_id)
@@ -3536,7 +3561,6 @@ impl EdgeTermApp {
         .detach();
     }
 
-    /// 按当前查询与选项重新查找，并按方向与增量语义定位当前匹配。
     /// The pane the tmux workspace is showing, when it owns the area.
     fn tmux_active_pane_mut(&mut self, session_id: &str) -> Option<&mut crate::tmux::TmuxPane> {
         let tmux = self.sessions.get_mut(session_id)?.tmux.as_mut()?;
@@ -3547,6 +3571,7 @@ impl EdgeTermApp {
         tmux.panes.get_mut(&pane_id)
     }
 
+    /// Re-runs find with the current query and options, then selects the active match according to direction and incremental semantics.
     pub fn run_find(&mut self, forward: bool, incremental: bool, cx: &mut Context<Self>) {
         let Some(session_id) = self.active_session_id() else {
             return;
@@ -6497,9 +6522,9 @@ pub fn local_shell_profile() -> SessionProfile {
 }
 
 /// One-line connection target used for row tooltips and the delete prompt.
-pub fn profile_target(profile: &SessionProfile, jump_host: Option<&str>) -> String {
+pub fn profile_target(lang: &str, profile: &SessionProfile, jump_host: Option<&str>) -> String {
     let via = jump_host
-        .map(|name| format!(" via {name}"))
+        .map(|name| crate::i18n::translate(lang, " via {name}", &[("name", name)]))
         .unwrap_or_default();
     match profile.kind {
         SessionKind::Ssh | SessionKind::Sftp => format!(
@@ -6532,7 +6557,7 @@ pub fn profile_target(profile: &SessionProfile, jump_host: Option<&str>) -> Stri
         SessionKind::Local => profile
             .shell
             .clone()
-            .unwrap_or_else(|| "default shell".into()),
+            .unwrap_or_else(|| t(lang, "default shell").to_string()),
     }
 }
 
@@ -6595,28 +6620,34 @@ pub fn delete_group_counts(
 }
 
 /// The consequence sentence of the Delete Group confirmation.
-pub fn group_delete_consequence(sessions: usize, scoped_commands: usize) -> String {
+pub fn group_delete_consequence(lang: &str, sessions: usize, scoped_commands: usize) -> String {
     let mut contents = Vec::new();
     if sessions > 0 {
         contents.push(if sessions == 1 {
-            "1 session".to_string()
+            t(lang, "1 session").to_string()
         } else {
-            format!("{sessions} sessions")
+            crate::i18n::translate(lang, "{count} sessions", &[("count", &sessions.to_string())])
         });
     }
     if scoped_commands > 0 {
         contents.push(if scoped_commands == 1 {
-            "1 saved Sender command".to_string()
+            t(lang, "1 saved Sender command").to_string()
         } else {
-            format!("{scoped_commands} saved Sender commands")
+            crate::i18n::translate(
+                lang,
+                "{count} saved Sender commands",
+                &[("count", &scoped_commands.to_string())],
+            )
         });
     }
     if contents.is_empty() {
-        "It contains no sessions.".to_string()
+        t(lang, "It contains no sessions.").to_string()
     } else {
-        format!(
-            "Its subgroups, {} will be deleted with it. This cannot be undone.",
-            contents.join(" and ")
+        let joined = contents.join(t(lang, " and "));
+        crate::i18n::translate(
+            lang,
+            "Its subgroups, {contents} will be deleted with it. This cannot be undone.",
+            &[("contents", joined.as_str())],
         )
     }
 }
@@ -7071,13 +7102,16 @@ mod tests {
         );
         assert_eq!(scoped_commands_for_profile(&commands, "p1"), 1);
         assert_eq!(scoped_commands_for_profile(&commands, "missing"), 0);
-        assert_eq!(group_delete_consequence(0, 0), "It contains no sessions.");
         assert_eq!(
-            group_delete_consequence(2, 1),
+            group_delete_consequence("en", 0, 0),
+            "It contains no sessions."
+        );
+        assert_eq!(
+            group_delete_consequence("en", 2, 1),
             "Its subgroups, 2 sessions and 1 saved Sender command will be deleted with it. This cannot be undone."
         );
         assert_eq!(
-            group_delete_consequence(1, 0),
+            group_delete_consequence("en", 1, 0),
             "Its subgroups, 1 session will be deleted with it. This cannot be undone."
         );
     }

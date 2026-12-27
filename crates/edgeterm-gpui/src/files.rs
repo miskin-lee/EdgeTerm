@@ -11,6 +11,7 @@ use edgeterm_core::transfer_access::TransferKind;
 use crate::file_selection::{
     batch_collisions, batch_item_name, click_mode, replace_prompt, select_entry, select_for_menu,
 };
+use crate::i18n;
 use crate::state::{
     BrowserState, Dialog, EdgeTermApp, FileItem, FileWorkspace, FocusKind, InputAction,
     InputDialog, InputField, SideRef, SortKey, TransferUi, join_path, join_remote, local_parent,
@@ -497,10 +498,17 @@ impl EdgeTermApp {
             Ok::<(u32, u32), String>((copied, skipped))
         });
         let side_for_update = side.clone();
+        let lang = self.lang().to_string();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .await
-                .map_err(|error| format!("copy task failed: {error}"))
+                .map_err(|error| {
+                    i18n::translate(
+                        &lang,
+                        "copy task failed: {error}",
+                        &[("error", &error.to_string())],
+                    )
+                })
                 .and_then(|inner| inner);
             let _ = this.update(cx, |app, cx| {
                 match result {
@@ -877,7 +885,7 @@ impl EdgeTermApp {
             return;
         }
         if !collisions.existing.is_empty() {
-            let (message, ok_label) = replace_prompt(&collisions.existing, true);
+            let (message, ok_label) = replace_prompt(self.lang(), &collisions.existing, true);
             self.dialog = Some(Dialog::ConfirmReplaceBatch {
                 local: dest_side,
                 remote,
@@ -921,7 +929,7 @@ impl EdgeTermApp {
             if items.len() == 1 {
                 batch_item_name(&items[0].name, 0, 1)
             } else {
-                format!("{} items", items.len())
+                self.tr_args("{count} items", &[("count", &items.len().to_string())])
             },
         );
         let service = self.service.clone();
@@ -1039,7 +1047,7 @@ impl EdgeTermApp {
             return;
         }
         if !collisions.existing.is_empty() {
-            let (message, ok_label) = replace_prompt(&collisions.existing, false);
+            let (message, ok_label) = replace_prompt(self.lang(), &collisions.existing, false);
             self.dialog = Some(Dialog::ConfirmReplaceBatch {
                 local,
                 remote,
@@ -1074,7 +1082,7 @@ impl EdgeTermApp {
             if items.len() == 1 {
                 batch_item_name(&items[0].name, 0, 1)
             } else {
-                format!("{} items", items.len())
+                self.tr_args("{count} items", &[("count", &items.len().to_string())])
             },
         );
         let service = self.service.clone();
@@ -1267,10 +1275,11 @@ impl EdgeTermApp {
         let Some(remote_session) = self.remote_session_for(&side) else {
             // Local deletion.
             let service = self.service.clone();
+            let lang = self.lang().to_string();
             let transfer_id = self.begin_transfer(
                 None,
                 crate::state::TransferKindUi::Delete,
-                format!("{} items", entries.len()),
+                self.tr_args("{count} items", &[("count", &entries.len().to_string())]),
             );
             let transfer_for_task = transfer_id.clone();
             let items = entries.clone();
@@ -1291,7 +1300,8 @@ impl EdgeTermApp {
                 if failed.is_empty() {
                     Ok(())
                 } else {
-                    Err(format!("Failed to delete {}", failed.join(", ")))
+                    Err(i18n::t(&lang, "Failed to delete {}")
+                        .replace("{}", &failed.join(", ")))
                 }
             });
             let side_for_update = side.clone();
@@ -1307,10 +1317,11 @@ impl EdgeTermApp {
             return;
         };
         let service = self.service.clone();
+        let lang = self.lang().to_string();
         let transfer_id = self.begin_transfer(
             Some(remote_session.clone()),
             crate::state::TransferKindUi::Delete,
-            format!("{} items", entries.len()),
+            self.tr_args("{count} items", &[("count", &entries.len().to_string())]),
         );
         let transfer_for_task = transfer_id.clone();
         let items = entries.clone();
@@ -1333,7 +1344,8 @@ impl EdgeTermApp {
             if failed.is_empty() {
                 Ok(())
             } else {
-                Err(format!("Failed to delete {}", failed.join(", ")))
+                Err(i18n::t(&lang, "Failed to delete {}")
+                    .replace("{}", &failed.join(", ")))
             }
         });
         let side_for_update = side.clone();

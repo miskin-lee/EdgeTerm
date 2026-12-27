@@ -67,13 +67,16 @@ impl EdgeTermApp {
             Some(entry) => {
                 let target = if entry.is_dir { "Open" } else { "Download" };
                 items.push(plain(
-                    format!("{target} {}", entry.name),
+                    self.tr_args(
+                        &format!("{target} {{name}}"),
+                        &[("name", &entry.name)],
+                    ),
                     ContextAction::FileOpen(side.clone(), entry.clone()),
                     busy,
                 ));
                 if !entry.is_dir {
                     items.push(plain(
-                        format!("Download {}", entry.name),
+                        self.tr_args("Download {name}", &[("name", &entry.name)]),
                         ContextAction::FileDownload(side.clone()),
                         busy,
                     ));
@@ -145,12 +148,18 @@ impl EdgeTermApp {
                 ));
                 if remote {
                     items.push(plain(
-                        format!("Download {} Items…", selected.len().max(1)),
+                        self.tr_args(
+                            "Download {count} Items…",
+                            &[("count", &selected.len().max(1).to_string())],
+                        ),
                         ContextAction::FileDownload(side.clone()),
                         busy,
                     ));
                     items.push(plain(
-                        format!("Delete {} Items…", selected.len().max(1)),
+                        self.tr_args(
+                            "Delete {count} Items…",
+                            &[("count", &selected.len().max(1).to_string())],
+                        ),
                         ContextAction::FileDelete(side.clone()),
                         busy,
                     ));
@@ -387,7 +396,10 @@ impl EdgeTermApp {
                 details.push(format_bytes(entry.size));
             }
             if let Some(mode) = entry.permissions {
-                details.push(format!("Mode {mode:04o}"));
+                details.push(self.tr_args(
+                    "Mode {mode}",
+                    &[("mode", &format!("{mode:04o}"))],
+                ));
             }
             if let Some(owner) = &entry.owner {
                 match &entry.group {
@@ -747,7 +759,7 @@ impl EdgeTermApp {
                     div()
                         .text_color(rgb(theme.red))
                         .truncate()
-                        .child(message.clone()),
+                        .child(self.tr(message)),
                 );
             }
         } else {
@@ -919,14 +931,18 @@ impl EdgeTermApp {
                     session
                         .message
                         .clone()
-                        .unwrap_or_else(|| format!("{protocol} unavailable")),
+                        .unwrap_or_else(|| {
+                            self.tr_args("{protocol} unavailable", &[("protocol", &protocol)])
+                        }),
                     theme.red,
                 ),
                 _ => (
                     session
                         .message
                         .clone()
-                        .unwrap_or_else(|| format!("{protocol} disconnected")),
+                        .unwrap_or_else(|| {
+                            self.tr_args("{protocol} disconnected", &[("protocol", &protocol)])
+                        }),
                     theme.fg_dim,
                 ),
             };
@@ -1001,8 +1017,9 @@ impl EdgeTermApp {
                     .border_color(rgb(theme.yellow))
                     .text_color(rgb(theme.fg))
                     .text_size(px(11.0))
-                    .child(format!(
-                        "{protocol} browsing is not available for this session"
+                    .child(self.tr_args(
+                        "{protocol} browsing is not available for this session",
+                        &[("protocol", &protocol)],
                     )),
             );
         }

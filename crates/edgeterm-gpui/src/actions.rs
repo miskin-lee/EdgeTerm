@@ -751,8 +751,9 @@ impl EdgeTermApp {
             cx.notify();
         }
         let current = env!("CARGO_PKG_VERSION").to_string();
+        let lang = self.lang().to_string();
         let handle = crate::state::runtime()
-            .spawn_blocking(move || crate::updater::check_for_update(&current));
+            .spawn_blocking(move || crate::updater::check_for_update(&lang, &current));
         cx.spawn(async move |this, cx| {
             let state = handle
                 .await
@@ -799,20 +800,22 @@ impl EdgeTermApp {
         }
         let (tx, rx) = async_channel::unbounded::<Step>();
         let thread_tx = tx.clone();
+        let lang = self.lang().to_string();
         std::thread::spawn(move || {
             let progress_tx = thread_tx.clone();
-            let downloaded = crate::updater::download(&url, &|downloaded, total| {
+            let downloaded = crate::updater::download(&lang, &url, &|downloaded, total| {
                 let _ = progress_tx.try_send(Step::Progress(downloaded, total));
             });
             let result = match downloaded {
                 Ok(path) => {
                     let _ = thread_tx.try_send(Step::Installing);
-                    crate::updater::install(&path)
+                    crate::updater::install(&lang, &path)
                 }
                 Err(error) => Err(error),
             };
             let _ = thread_tx.try_send(Step::Done(result));
         });
+        let relaunch_lang = self.lang().to_string();
         cx.spawn(async move |this, cx| {
             while let Ok(step) = rx.recv().await {
                 let mut relaunch = false;
@@ -847,7 +850,7 @@ impl EdgeTermApp {
                     cx.notify();
                 });
                 if relaunch {
-                    let _ = crate::updater::relaunch();
+                    let _ = crate::updater::relaunch(&relaunch_lang);
                     break;
                 }
                 if done {
@@ -877,7 +880,7 @@ impl EdgeTermApp {
         let Some(id) = recording.clone() else {
             return;
         };
-        if let Some(problem) = chord_problem(&chord) {
+        if let Some(problem) = chord_problem(self.lang(), &chord) {
             if let Some(Dialog::Shortcuts { message, .. }) = self.dialog.as_mut() {
                 *message = Some(problem);
             }
@@ -995,7 +998,7 @@ impl EdgeTermApp {
                 .find(|p| !p.id.is_empty() && p.id == jump_id)
                 .map(|p| p.name.clone())
         });
-        let target = crate::state::profile_target(&profile, jump_name.as_deref());
+        let target = crate::state::profile_target(self.lang(), &profile, jump_name.as_deref());
         self.dialog = Some(Dialog::ConfirmDeleteProfile {
             id: id.to_string(),
             name: profile.name.clone(),
@@ -1147,7 +1150,7 @@ impl EdgeTermApp {
     }
 
     pub fn scope_text(&self, scope: &edgeterm_core::model::CommandScope) -> String {
-        scope_label(scope)
+        scope_label(self.lang(), scope)
     }
 
     // --- settings -----------------------------------------------------------

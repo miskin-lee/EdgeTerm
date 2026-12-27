@@ -1,4 +1,4 @@
-// GPUI 移植中保留了与参考实现对齐的辅助 API，部分尚未接入当前界面。
+// The GPUI port keeps helper APIs aligned with the reference implementation; some are not wired into the current UI yet.
 #![allow(dead_code)]
 
 mod actions;

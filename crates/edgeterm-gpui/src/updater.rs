@@ -151,10 +151,20 @@ fn pick_asset(release: &serde_json::Value) -> Option<String> {
 }
 
 /// Downloads `url` to a temporary file, reporting progress as it grows.
-pub fn download(url: &str, on_progress: &dyn Fn(u64, Option<u64>)) -> Result<std::path::PathBuf, String> {
+pub fn download(
+    lang: &str,
+    url: &str,
+    on_progress: &dyn Fn(u64, Option<u64>),
+) -> Result<std::path::PathBuf, String> {
     let name = url.rsplit('/').next().unwrap_or("edgeterm-update");
     let dir = std::env::temp_dir().join("EdgeTerm").join("updates");
-    std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create {dir:?}: {error}"))?;
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot create {dir}: {error}",
+            &[("dir", &format!("{dir:?}")), ("error", &error.to_string())],
+        )
+    })?;
     let target = dir.join(name);
     let total = content_length(url);
     let mut child = std::process::Command::new("curl")
@@ -162,7 +172,13 @@ pub fn download(url: &str, on_progress: &dyn Fn(u64, Option<u64>)) -> Result<std
         .arg(&target)
         .arg(url)
         .spawn()
-        .map_err(|error| format!("Cannot start the download: {error}"))?;
+        .map_err(|error| {
+            crate::i18n::translate(
+                lang,
+                "Cannot start the download: {error}",
+                &[("error", &error.to_string())],
+            )
+        })?;
     loop {
         let downloaded = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
         on_progress(downloaded, total);
@@ -170,10 +186,20 @@ pub fn download(url: &str, on_progress: &dyn Fn(u64, Option<u64>)) -> Result<std
             Ok(Some(status)) if status.success() => break,
             Ok(Some(status)) => {
                 let _ = std::fs::remove_file(&target);
-                return Err(format!("Download failed (curl exited with {status})"));
+                return Err(crate::i18n::translate(
+                    lang,
+                    "Download failed (curl exited with {status})",
+                    &[("status", &status.to_string())],
+                ));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(120)),
-            Err(error) => return Err(format!("Download failed: {error}")),
+            Err(error) => {
+                return Err(crate::i18n::translate(
+                    lang,
+                    "Download failed: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
         }
     }
     let downloaded = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
@@ -203,7 +229,7 @@ pub enum InstallOutcome {
 
 /// Installs a downloaded update: a plain executable replaces this binary,
 /// anything else is left for the platform installer.
-pub fn install(path: &std::path::Path) -> Result<InstallOutcome, String> {
+pub fn install(lang: &str, path: &std::path::Path) -> Result<InstallOutcome, String> {
     let mut head = [0u8; 4];
     let executable = std::fs::File::open(path)
         .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
@@ -214,9 +240,21 @@ pub fn install(path: &std::path::Path) -> Result<InstallOutcome, String> {
     if !executable {
         return Ok(InstallOutcome::Downloaded(path.to_path_buf()));
     }
-    let current = std::env::current_exe().map_err(|error| format!("Cannot find the running binary: {error}"))?;
+    let current = std::env::current_exe().map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot find the running binary: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     let staged = current.with_extension("new");
-    std::fs::copy(path, &staged).map_err(|error| format!("Cannot stage the update: {error}"))?;
+    std::fs::copy(path, &staged).map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot stage the update: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -227,23 +265,39 @@ pub fn install(path: &std::path::Path) -> Result<InstallOutcome, String> {
     let _ = std::fs::rename(&current, &backup);
     if let Err(error) = std::fs::rename(&staged, &current) {
         let _ = std::fs::rename(&backup, &current);
-        return Err(format!("Cannot replace the running binary: {error}"));
+        return Err(crate::i18n::translate(
+            lang,
+            "Cannot replace the running binary: {error}",
+            &[("error", &error.to_string())],
+        ));
     }
     Ok(InstallOutcome::Replaced)
 }
 
 /// Starts the new binary and ends this process.
-pub fn relaunch() -> Result<(), String> {
-    let current = std::env::current_exe().map_err(|error| format!("Cannot find the running binary: {error}"))?;
+pub fn relaunch(lang: &str) -> Result<(), String> {
+    let current = std::env::current_exe().map_err(|error| {
+        crate::i18n::translate(
+            lang,
+            "Cannot find the running binary: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     std::process::Command::new(current)
         .spawn()
-        .map_err(|error| format!("Cannot restart EdgeTerm: {error}"))?;
+        .map_err(|error| {
+            crate::i18n::translate(
+                lang,
+                "Cannot restart EdgeTerm: {error}",
+                &[("error", &error.to_string())],
+            )
+        })?;
     std::process::exit(0);
 }
 
 /// Blocking check, run on the background executor. Fetches the latest release
 /// with the system `curl` so the build needs no HTTP client.
-pub fn check_for_update(current: &str) -> UpdateState {
+pub fn check_for_update(lang: &str, current: &str) -> UpdateState {
     let output = std::process::Command::new("curl")
         .args([
             "-fsSL",
@@ -271,15 +325,25 @@ pub fn check_for_update(current: &str) -> UpdateState {
                     }
                 }
                 None => UpdateState::Error {
-                    message: "Unexpected response from the release server".into(),
+                    message: crate::i18n::t(lang, "Unexpected response from the release server")
+                        .to_string(),
                 },
             }
         }
         Ok(output) => UpdateState::Error {
-            message: format!("Update check failed (curl exited with {})", output.status),
+            message: crate::i18n::translate(
+                lang,
+                "Update check failed (curl exited with {})",
+                &[],
+            )
+            .replacen("{}", &output.status.to_string(), 1),
         },
         Err(error) => UpdateState::Error {
-            message: format!("Update check failed: {error}"),
+            message: crate::i18n::translate(
+                lang,
+                "Update check failed: {error}",
+                &[("error", &error.to_string())],
+            ),
         },
     }
 }

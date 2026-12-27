@@ -1,11 +1,12 @@
-//! 终端缓冲区查找的纯匹配引擎（移植自 `src/terminalSearch.ts`）。
+//! Pure matching engine for terminal buffer search (ported from `src/terminalSearch.ts`).
 //!
-//! 覆盖 Match Case、Whole Word、Regular Expression 与 Find in Selection 的
-//! 范围过滤；普通文本按字面转义，正则无效时返回错误，空匹配跳过。
+//! Covers Match Case, Whole Word, Regular Expression, and Find in Selection
+//! scope filtering; plain text is escaped literally, invalid regexes return an
+//! error, and empty matches are skipped.
 
 use fancy_regex::Regex;
 
-/// 高亮与计数上限；超过后界面显示 `1000+`。
+/// Highlight and count limit; the UI shows `1000+` once exceeded.
 pub const SEARCH_HIGHLIGHT_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -67,7 +68,7 @@ fn compile(query: &str, options: FindOptions) -> Result<Regex, String> {
     Regex::new(&pattern).map_err(|error| error.to_string())
 }
 
-/// 正则模式下的语法错误；非正则或空查询返回 `None`。
+/// Syntax error in regex mode; returns `None` for non-regex or empty queries.
 #[allow(dead_code)]
 pub fn query_error(query: &str, options: FindOptions) -> Option<String> {
     if query.is_empty() || !options.regex {
@@ -76,7 +77,7 @@ pub fn query_error(query: &str, options: FindOptions) -> Option<String> {
     compile(query, options).err()
 }
 
-/// 返回按阅读顺序排列、最多 `SEARCH_HIGHLIGHT_LIMIT` 条的非空匹配（用于高亮与计数）。
+/// Returns non-empty matches in reading order, at most `SEARCH_HIGHLIGHT_LIMIT` (used for highlighting and counting).
 pub fn find_matches(
     text: &str,
     query: &str,
@@ -85,8 +86,8 @@ pub fn find_matches(
     find_matches_limited(text, query, options, SEARCH_HIGHLIGHT_LIMIT)
 }
 
-/// 与 `find_matches` 相同，但可以指定上限；查找导航用 `usize::MAX` 扫描
-/// 整个缓冲区，不被高亮上限截断。
+/// Same as `find_matches` but with a caller-supplied limit; find navigation uses
+/// `usize::MAX` to scan the whole buffer without being truncated by the highlight limit.
 pub fn find_matches_limited(
     text: &str,
     query: &str,

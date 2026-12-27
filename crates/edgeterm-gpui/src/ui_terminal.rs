@@ -285,7 +285,7 @@ impl EdgeTermApp {
                             "{} · {} · {}",
                             session.profile.protocol().to_uppercase(),
                             session.address(),
-                            activity
+                            self.tr(&activity)
                         ),
                         None => format!(
                             "{} · {}",
@@ -537,7 +537,7 @@ impl EdgeTermApp {
         strip.into_any_element()
     }
 
-    /// 标签溢出时从下拉按钮打开的“所有会话”列表菜单。
+    /// "All sessions" list menu opened from the dropdown button when tabs overflow.
     pub fn tab_list_menu(&mut self, pane_id: &str, x: f32, y: f32, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.get(pane_id) else {
             return;
@@ -548,11 +548,24 @@ impl EdgeTermApp {
             .iter()
             .filter_map(|tab_id| {
                 let session = self.sessions.get(tab_id)?;
+                let number = session.number.to_string();
+                let title = session.title();
                 let label = match session.activity_label() {
                     Some(activity) => {
-                        format!("{}. {} · {}", session.number, session.title(), activity)
+                        let activity = self.tr(&activity);
+                        self.tr_args(
+                            "{number}. {title} · {activity}",
+                            &[
+                                ("number", number.as_str()),
+                                ("title", title.as_str()),
+                                ("activity", activity),
+                            ],
+                        )
                     }
-                    None => format!("{}. {}", session.number, session.title()),
+                    None => self.tr_args(
+                        "{number}. {title}",
+                        &[("number", number.as_str()), ("title", title.as_str())],
+                    ),
                 };
                 Some(crate::state::ContextItem {
                     label,
@@ -1730,7 +1743,7 @@ impl EdgeTermApp {
                     }))
                     .text_color(rgb(theme.fg_dim))
                     .text_size(px(11.0))
-                    .child(message.clone()),
+                    .child(self.tr(message)),
             );
         }
         if session.profile.kind == SessionKind::Ssh

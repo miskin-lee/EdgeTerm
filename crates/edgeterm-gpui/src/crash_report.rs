@@ -71,7 +71,7 @@ pub fn write_report(report: &str) -> Option<PathBuf> {
 
 static RECENT_ERRORS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
-/// 记录最近的运行时错误，崩溃报告会附带最近 10 条。
+/// Records recent runtime errors; crash reports include the latest 10.
 pub fn record_error(message: impl Into<String>) {
     if let Ok(mut errors) = RECENT_ERRORS.lock() {
         errors.push_back(message.into());

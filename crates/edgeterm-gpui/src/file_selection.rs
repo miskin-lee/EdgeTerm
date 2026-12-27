@@ -244,22 +244,37 @@ const PROMPT_NAMES: usize = 5;
 
 /// The question asked before a batch replaces or merges into `existing`, and
 /// the label of the button that goes ahead.
-pub fn replace_prompt(existing: &[FileEntry], destination_local: bool) -> (String, String) {
+pub fn replace_prompt(
+    lang: &str,
+    existing: &[FileEntry],
+    destination_local: bool,
+) -> (String, String) {
     let ok_label = if existing.iter().all(|item| item.is_dir) {
-        "Merge".to_string()
+        crate::i18n::t(lang, "Merge").to_string()
     } else {
-        "Replace".to_string()
+        crate::i18n::t(lang, "Replace").to_string()
     };
-    let location = if destination_local { "local" } else { "remote" };
+    let location = if destination_local {
+        crate::i18n::t(lang, "Local")
+    } else {
+        crate::i18n::t(lang, "Remote")
+    };
     if existing.len() == 1 {
         let item = &existing[0];
         let message = if item.is_dir {
-            format!(
+            crate::i18n::translate(
+                lang,
                 "Merge into {location} folder “{}”? Existing files with the same names will be replaced.",
-                item.name
+                &[("location", location)],
             )
+            .replacen("{}", &item.name, 1)
         } else {
-            format!("Replace {location} file “{}”?", item.name)
+            crate::i18n::translate(
+                lang,
+                "Replace {location} file “{}”?",
+                &[("location", location)],
+            )
+            .replacen("{}", &item.name, 1)
         };
         return (message, ok_label);
     }
@@ -269,12 +284,31 @@ pub fn replace_prompt(existing: &[FileEntry], destination_local: bool) -> (Strin
         .map(|item| format!("“{}”", item.name))
         .collect();
     if existing.len() > PROMPT_NAMES {
-        names.push(format!("… and {} more", existing.len() - PROMPT_NAMES));
+        names.push(crate::i18n::translate(
+            lang,
+            "… and {count} more",
+            &[("count", &(existing.len() - PROMPT_NAMES).to_string())],
+        ));
     }
+    let key = if destination_local {
+        "{count} items already exist in the local folder: {names}."
+    } else {
+        "{count} items already exist in the remote folder: {names}."
+    };
     let message = format!(
-        "{} items already exist in the {location} folder: {}.\n\nFiles with the same names will be replaced and folders merged.",
-        existing.len(),
-        names.join(", ")
+        "{}\n\n{}",
+        crate::i18n::translate(
+            lang,
+            key,
+            &[
+                ("count", &existing.len().to_string()),
+                ("names", &names.join(", ")),
+            ],
+        ),
+        crate::i18n::t(
+            lang,
+            "Files with the same names will be replaced and folders merged."
+        ),
     );
     (message, ok_label)
 }
@@ -542,10 +576,10 @@ mod tests {
 
     #[test]
     fn replace_prompt_labels_merge_for_folders() {
-        let (message, label) = replace_prompt(&[entry("d", true, 0)], true);
+        let (message, label) = replace_prompt("en", &[entry("d", true, 0)], true);
         assert_eq!(label, "Merge");
         assert!(message.contains("local folder"));
-        let (_, label) = replace_prompt(&[entry("f", false, 1)], false);
+        let (_, label) = replace_prompt("en", &[entry("f", false, 1)], false);
         assert_eq!(label, "Replace");
     }
 }

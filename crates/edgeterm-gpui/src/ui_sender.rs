@@ -253,12 +253,17 @@ impl EdgeTermApp {
                     .child(self.tr("Sender")),
             )
             .child(muted(
-                format!(
-                    "{} connected",
-                    self.sessions
-                        .values()
-                        .filter(|s| s.state == crate::state::ConnState::Connected)
-                        .count()
+                self.tr_args(
+                    "{count} connected",
+                    &[(
+                        "count",
+                        &self
+                            .sessions
+                            .values()
+                            .filter(|s| s.state == crate::state::ConnState::Connected)
+                            .count()
+                            .to_string(),
+                    )],
                 ),
                 theme,
             ))

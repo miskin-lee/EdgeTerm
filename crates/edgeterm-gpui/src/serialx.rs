@@ -1,8 +1,10 @@
-//! serialX 两套主题专用的语义着色引擎。
+//! Semantic highlighting engine for the two serialX themes.
 //!
-//! 移植自 `src/serialxHighlight.ts`：按有序模式列表逐层认领字符，越早的模式优先级
-//! 越高；同一模式内可按命名捕获组拆成数字/字母/分隔符、值/单位、权限位等更细的角色。
-//! 与 WindTerm 引擎不同，这里不产生整行背景带。
+//! Ported from `src/serialxHighlight.ts`: characters are claimed layer by layer
+//! following an ordered pattern list, where earlier patterns take precedence.
+//! Within one pattern, named capture groups can split spans into finer roles
+//! such as digits/letters/separators, value/unit, or permission bits.
+//! Unlike the WindTerm engine, no full-line background bands are produced.
 
 use std::sync::LazyLock;
 
@@ -342,7 +344,7 @@ fn prompt_fills() -> Vec<(&'static str, Fill)> {
 
 static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     vec![
-        // ---- 目录列表 ----
+        // ---- Directory listings ----
         listing(
             "l[-rwxsStT]{9}",
             "(?P<name>.+?) (?P<arrow>->) (?P<target>.+)",
@@ -382,7 +384,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             prompt_fills(),
             false,
         ),
-        // ---- 地址与位置 ----
+        // ---- Addresses and locations ----
         parts(
             r#"\b(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*)(?P<colon>://)(?P<host>[^\s/?#"'<>()\[\]]+)(?P<path>/[^\s?#"'<>()\[\]]*)?(?:(?P<question>\?)(?P<query>[^\s#"'<>()\[\]]*))?"#,
             vec![
@@ -423,7 +425,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             vec![("path", path_fill("/"))],
             false,
         ),
-        // ---- 设备词汇 ----
+        // ---- Device vocabulary ----
         whole(
             r"\bAT(?:[+#$&%][A-Za-z0-9_]*|[A-Z][A-Z0-9]{0,4})?\b",
             solid("command"),
@@ -470,7 +472,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             solid("constant"),
             false,
         ),
-        // ---- 日志级别 ----
+        // ---- Log levels ----
         parts(
             r"^(?P<level>[EWIDV]) \((?P<uptime>\d+)\)(?: (?P<tag>[\w.:/-]+):)?",
             vec![
@@ -523,7 +525,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             solid("null"),
             false,
         ),
-        // ---- 地址 ----
+        // ---- Addresses ----
         whole(
             r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b",
             split("macDigit", "macLetter", "macSeparator"),
@@ -548,7 +550,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             ],
             false,
         ),
-        // ---- 时间 ----
+        // ---- Time ----
         parts(
             r"\b(?P<date>\d{4}[-/]\d{2}[-/]\d{2})(?:(?P<t>[T ])(?P<time>\d{2}:\d{2}(?::\d{2})?(?:[.,]\d{1,9})?)(?P<zone>Z|[+-]\d{2}:?\d{2})?)?\b",
             vec![
@@ -588,7 +590,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             split("hexByte", "hexLetter", "punctuation"),
             false,
         ),
-        // ---- 进程与标签 ----
+        // ---- Processes and tags ----
         parts(
             r"\b(?P<name>[A-Za-z_][\w.-]*)(?P<open>\[)(?P<pid>\d+)(?P<close>\])",
             vec![
@@ -613,7 +615,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             vec![("tag", solid("tag"))],
             false,
         ),
-        // ---- 数量 ----
+        // ---- Quantities ----
         parts(
             r"\b(?P<value>\d+(?:\.\d+)?)(?P<unit>ns|us|µs|μs|ms|s|sec|secs|m|min|mins|h|hr|hrs|d|days?)\b",
             vec![
@@ -638,7 +640,7 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             solid("version"),
             false,
         ),
-        // ---- 结构 ----
+        // ---- Structure ----
         whole(r"-?\b\d+(?:\.\d+)?\b", solid("number"), false),
         whole(r"[{}\[\]]", solid("punctuation"), false),
         whole(r#""[^"]*""#, solid("quote"), false),
@@ -670,7 +672,7 @@ fn serialx_roles(text: &str) -> Vec<Option<&'static str>> {
 
 const MAX_RANGES_PER_LINE: usize = 240;
 
-/// 按 serialX 引擎解析一行，返回按角色合并后的字节区间。
+/// Parses one line with the serialX engine and returns role-merged byte ranges.
 pub fn serialx_line(text: &str, light: bool) -> SemanticLine {
     let owner = serialx_roles(text);
     let mut ranges = Vec::new();

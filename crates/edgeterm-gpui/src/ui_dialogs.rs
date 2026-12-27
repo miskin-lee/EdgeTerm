@@ -156,7 +156,10 @@ impl EdgeTermApp {
                     lines.push(format!("  {title} · {protocol}"));
                 }
                 if total > 4 {
-                    lines.push(format!("  … and {} more", total - 4));
+                    lines.push(format!(
+                        "  {}",
+                        self.tr_args("… and {count} more", &[("count", &(total - 4).to_string())])
+                    ));
                 }
                 lines.push(String::new());
                 lines.push(self.tr("All connections will be disconnected and their terminal output discarded.").to_string());
@@ -251,7 +254,13 @@ impl EdgeTermApp {
                         lines.push(format!("  {}", entry.name));
                     }
                     if entries.len() > 5 {
-                        lines.push(format!("  … and {} more", entries.len() - 5));
+                        lines.push(format!(
+                            "  {}",
+                            self.tr_args(
+                                "… and {count} more",
+                                &[("count", &(entries.len() - 5).to_string())]
+                            )
+                        ));
                     }
                 }
                 lines.push(String::new());
@@ -319,10 +328,20 @@ impl EdgeTermApp {
             Dialog::Shortcuts { .. } => self.render_shortcuts_dialog(theme, cx),
             Dialog::ImportSessions { data, path } => {
                 let body = format!(
-                    "Import from {path}?\n\n{} session(s)\n{} group(s)\n{} sender command(s)",
-                    data.profiles.len(),
-                    data.groups.len(),
-                    data.sender_commands.len()
+                    "{}\n\n{}\n{}\n{}",
+                    self.tr_args("Import from {path}?", &[("path", path.as_str())]),
+                    self.tr_args(
+                        "{count} session(s)",
+                        &[("count", &data.profiles.len().to_string())],
+                    ),
+                    self.tr_args(
+                        "{count} group(s)",
+                        &[("count", &data.groups.len().to_string())],
+                    ),
+                    self.tr_args(
+                        "{count} sender command(s)",
+                        &[("count", &data.sender_commands.len().to_string())],
+                    ),
                 );
                 let data = data.clone();
                 self.render_confirm(
@@ -337,14 +356,15 @@ impl EdgeTermApp {
                             Ok(summary) => {
                                 this.refresh_profiles();
                                 this.refresh_sender_commands();
-                                this.open_message(
-                                "Sessions imported",
-                                format!(
-                                    "{} session(s), {} group(s) and {} sender command(s) imported.",
-                                    summary.profiles, summary.groups, summary.sender_commands
-                                ),
-                                cx,
-                            );
+                                let summary_text = this.tr_args(
+                                    "{profiles} session(s), {groups} group(s) and {commands} sender command(s) imported.",
+                                    &[
+                                        ("profiles", &summary.profiles.to_string()),
+                                        ("groups", &summary.groups.to_string()),
+                                        ("commands", &summary.sender_commands.to_string()),
+                                    ],
+                                );
+                                this.open_message("Sessions imported", summary_text, cx);
                             }
                             Err(error) => this.toast(this.tr_args("Import failed: {error}", &[("error", &error.to_string())])),
                         }
@@ -2306,7 +2326,16 @@ impl EdgeTermApp {
             .child(
                 div()
                     .text_color(rgb(theme.fg))
-                    .child(change.message.clone()),
+                    .child(self.tr_args(
+                        "host key for {host}:{port} has changed: the server now presents {fingerprint}, which does not match {path} line {line}",
+                        &[
+                            ("host", change.host.as_str()),
+                            ("port", &change.port.to_string()),
+                            ("fingerprint", change.fingerprint.as_str()),
+                            ("path", change.known_hosts.as_str()),
+                            ("line", &change.line.to_string()),
+                        ],
+                    )),
             )
             .child(
                 div()
@@ -2317,10 +2346,16 @@ impl EdgeTermApp {
                     .rounded_sm()
                     .bg(rgb(theme.bg_field))
                     .child(muted(
-                        format!("Host: {}:{}", change.host, change.port),
+                        self.tr_args(
+                            "Host: {value}",
+                            &[("value", &format!("{}:{}", change.host, change.port))],
+                        ),
                         theme,
                     ))
-                    .child(muted(format!("Key type: {}", change.key_type), theme))
+                    .child(muted(
+                        self.tr_args("Key type: {value}", &[("value", change.key_type.as_str())]),
+                        theme,
+                    ))
                     .child(
                         div()
                             .text_color(rgb(theme.yellow))
@@ -2328,7 +2363,13 @@ impl EdgeTermApp {
                             .child(change.fingerprint.clone()),
                     )
                     .child(muted(
-                        format!("Known hosts: {}:{}", change.known_hosts, change.line),
+                        self.tr_args(
+                            "Known hosts: {value}",
+                            &[(
+                                "value",
+                                &format!("{}:{}", change.known_hosts, change.line),
+                            )],
+                        ),
                         theme,
                     ))
                     .child(
@@ -2472,11 +2513,15 @@ impl EdgeTermApp {
         };
         let (title, body) = if sessions.len() == 1 {
             let session = sessions[0];
+            let session_title = session.title();
             (
                 "Close Session".to_string(),
                 format!(
-                    "Close \"{}\"?\n{} · {}\n\n{}",
-                    session.title(),
+                    "{}\n{} · {}\n\n{}",
+                    self.tr_args(
+                        "Close “{name}”?",
+                        &[("name", session_title.as_str())],
+                    ),
                     session.protocol_label(),
                     session.address(),
                     hint
@@ -2496,7 +2541,10 @@ impl EdgeTermApp {
                 ));
             }
             if total > 6 {
-                lines.push(format!("  … and {} more", total - 6));
+                lines.push(format!(
+                    "  {}",
+                    self.tr_args("… and {count} more", &[("count", &(total - 6).to_string())])
+                ));
             }
             lines.push(String::new());
             lines.push(hint.to_string());
@@ -2772,7 +2820,10 @@ impl EdgeTermApp {
                 div()
                     .text_color(rgb(theme.fg_dim))
                     .text_size(px(11.0))
-                    .child(format!("{} · {target}", crate::state::kind_key(kind))),
+                    .child(format!(
+                        "{} · {target}",
+                        self.tr(crate::state::kind_label(kind))
+                    )),
             )
             .child(div().text_color(rgb(theme.fg_dim)).child(format!(
                 "{}{}{}",
@@ -2824,39 +2875,8 @@ impl EdgeTermApp {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let consequence = if self.lang() != "zh-CN" {
-            crate::state::group_delete_consequence(sessions, scoped_commands)
-        } else {
-            let mut contents = Vec::new();
-            if sessions > 0 {
-                let count = sessions.to_string();
-                contents.push(if sessions == 1 {
-                    self.tr("1 session").to_string()
-                } else {
-                    self.tr_args("{count} sessions", &[("count", count.as_str())])
-                });
-            }
-            if scoped_commands > 0 {
-                let count = scoped_commands.to_string();
-                contents.push(if scoped_commands == 1 {
-                    self.tr("1 saved Sender command").to_string()
-                } else {
-                    self.tr_args(
-                        "{count} saved Sender commands",
-                        &[("count", count.as_str())],
-                    )
-                });
-            }
-            if contents.is_empty() {
-                self.tr("It contains no sessions.").to_string()
-            } else {
-                let joined = contents.join(self.tr(" and "));
-                self.tr_args(
-                    "Its subgroups, {contents} will be deleted with it. This cannot be undone.",
-                    &[("contents", joined.as_str())],
-                )
-            }
-        };
+        let consequence =
+            crate::state::group_delete_consequence(self.lang(), sessions, scoped_commands);
         let body = div()
             .flex()
             .flex_col()
@@ -2906,7 +2926,17 @@ impl EdgeTermApp {
         let is_rename = editing_id.is_some();
         let has_parent = parent_id.is_some();
         let error = error.clone();
-        let location = crate::state::describe_location(&self.groups, kind, parent_id.as_deref());
+        let section = self.tr(crate::state::section_label(kind));
+        let groups = crate::state::group_path(&self.groups, parent_id.as_deref());
+        let location = if groups.is_empty() {
+            section.to_string()
+        } else {
+            format!(
+                "{section}{}{}",
+                self.tr(" / "),
+                groups.join(self.tr(" / "))
+            )
+        };
         let title = if is_rename {
             "Rename Group"
         } else if has_parent {
@@ -2929,7 +2959,7 @@ impl EdgeTermApp {
             div()
                 .text_color(rgb(theme.fg_dim))
                 .text_size(px(11.0))
-                .child(format!("{} {location}", self.tr("In"))),
+                .child(self.tr_args("In {location}", &[("location", &location)])),
         );
         if let Some(error) = error {
             let error = self.tr(&error).to_string();

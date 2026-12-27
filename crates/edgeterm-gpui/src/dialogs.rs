@@ -862,14 +862,14 @@ impl EdgeTermApp {
 
     pub fn session_dialog_summary(&self) -> String {
         let kind = self.session_dialog_kind().unwrap_or(SessionKind::Ssh);
-        let name = match kind {
+        let name = self.tr(match kind {
             SessionKind::Local => "Shell",
             SessionKind::Ssh => "SSH",
             SessionKind::Telnet => "Telnet",
             SessionKind::Sftp => "SFTP",
             SessionKind::Ftp => "FTP",
             SessionKind::Serial => "Serial",
-        };
+        });
         match kind {
             SessionKind::Local => {
                 let shell = self.form.get("shell").trim();
@@ -882,22 +882,28 @@ impl EdgeTermApp {
                 } else {
                     shell
                 };
-                format!("{name} · {shell}")
+                self.tr_args(
+                    "{protocol} · {shell}",
+                    &[("protocol", name), ("shell", shell)],
+                )
             }
             SessionKind::Serial => {
                 let port = self.form.get("port_name").trim();
                 if port.is_empty() {
-                    format!("{name} · no port selected")
+                    self.tr_args("{protocol} · no port selected", &[("protocol", name)])
                 } else {
                     let baud = self.form.get("baud_rate").trim();
                     let baud = if baud.is_empty() { "115200" } else { baud };
-                    format!("{name} · {port} · {baud} baud")
+                    self.tr_args(
+                        "{protocol} · {port} · {baud} baud",
+                        &[("protocol", name), ("port", port), ("baud", baud)],
+                    )
                 }
             }
             _ => {
                 let host = self.form.get("host").trim();
                 if host.is_empty() {
-                    return format!("{name} · no host yet");
+                    return self.tr_args("{protocol} · no host yet", &[("protocol", name)]);
                 }
                 let user = self.form.get("username").trim();
                 let port = self.form.get("port").trim();
@@ -906,11 +912,15 @@ impl EdgeTermApp {
                 } else {
                     port
                 };
-                if user.is_empty() {
-                    format!("{name} · {host}:{port}")
+                let target = if user.is_empty() {
+                    format!("{host}:{port}")
                 } else {
-                    format!("{name} · {user}@{host}:{port}")
-                }
+                    format!("{user}@{host}:{port}")
+                };
+                self.tr_args(
+                    "{protocol} · {target}",
+                    &[("protocol", name), ("target", target.as_str())],
+                )
             }
         }
     }
@@ -1078,7 +1088,7 @@ impl EdgeTermApp {
         }
 
         if key == "escape" && !mods.modified() {
-            // 更新对话框不可用 Esc 关闭，只能通过关闭按钮或背景点击退出。
+            // The update dialog cannot be dismissed with Esc; only its close button or a backdrop click works.
             if matches!(self.dialog, Some(Dialog::Update)) {
                 return;
             }
@@ -1665,12 +1675,20 @@ pub fn ending_to_str(ending: LineEnding) -> &'static str {
     }
 }
 
-pub fn scope_label(scope: &CommandScope) -> String {
+pub fn scope_label(lang: &str, scope: &CommandScope) -> String {
     match scope {
-        CommandScope::Global => "Global".into(),
-        CommandScope::Kind { kind } => format!("All {}", crate::state::kind_label(*kind)),
-        CommandScope::Group { id } => format!("Group {id}"),
-        CommandScope::Profile { id } => format!("Profile {id}"),
+        CommandScope::Global => crate::i18n::t(lang, "Everywhere").to_string(),
+        CommandScope::Kind { kind } => crate::i18n::translate(
+            lang,
+            "All {kind}",
+            &[("kind", crate::i18n::t(lang, crate::state::kind_label(*kind)))],
+        ),
+        CommandScope::Group { id } => {
+            crate::i18n::translate(lang, "Group {name}", &[("name", id)])
+        }
+        CommandScope::Profile { id } => {
+            crate::i18n::translate(lang, "Profile {name}", &[("name", id)])
+        }
     }
 }
 

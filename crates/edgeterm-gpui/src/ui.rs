@@ -593,8 +593,13 @@ impl EdgeTermApp {
                         layout_entries.push(sep());
                     }
                     for dock in DockSlot::ALL {
-                        let label =
-                            format!("{} on {}", self.tr(panel.label()), self.tr(dock.label()));
+                        let label = self.tr_args(
+                            "{panel} on {dock}",
+                            &[
+                                ("panel", self.tr(panel.label())),
+                                ("dock", self.tr(dock.label())),
+                            ],
+                        );
                         layout_entries.push(radio_entry(
                             label,
                             MenuAction::MovePanel(panel, dock),
@@ -1022,9 +1027,8 @@ impl EdgeTermApp {
         let section = self
             .tr(crate::state::section_label(profile.kind))
             .to_string();
-        let no_group = self.tr("no group").to_string();
         let mut choices = vec![context_radio(
-            format!("{section} ({no_group})"),
+            self.tr_args("{section} (no group)", &[("section", &section)]),
             ContextAction::ProfileMove(id.clone(), None),
             current.is_none(),
             0,
@@ -1243,7 +1247,7 @@ impl EdgeTermApp {
         let mut target = if profile.kind == SessionKind::Local {
             self.tr("default shell").to_string()
         } else {
-            crate::state::profile_target(profile, None)
+            crate::state::profile_target(self.lang(), profile, None)
         };
         if let Some(jump_name) = jump_name {
             target.push_str(&self.tr_args(" via {name}", &[("name", jump_name.as_str())]));
@@ -1853,10 +1857,15 @@ impl EdgeTermApp {
                 continue;
             }
             let disabled = item.disabled;
-            // Destructive entries ("Delete…", "Quit") read in red like the
-            // baseline's `danger: true` items.
-            let danger =
-                !disabled && (item.label.starts_with("Delete") || item.label.starts_with("删除"));
+            // Destructive entries read in red like the baseline's `danger: true` items.
+            let danger = !disabled
+                && matches!(
+                    &item.action,
+                    crate::state::ContextAction::SenderDelete(_)
+                        | crate::state::ContextAction::ProfileDelete(_)
+                        | crate::state::ContextAction::GroupDelete(_)
+                        | crate::state::ContextAction::FileDelete(_)
+                );
             let fg = if disabled {
                 theme.fg_faint
             } else if danger {

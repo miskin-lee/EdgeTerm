@@ -10,7 +10,7 @@ use crate::find::{self, FindOptions, MatchSpan};
 use crate::semantic;
 use crate::theme::{Theme, ThemeMode};
 
-/// 绝对缓冲区坐标（含 scrollback）里的选区/查找范围；结束位置为排他列。
+/// Selection/find scope in absolute buffer coordinates (scrollback included); the end column is exclusive.
 pub type FindScope = ((usize, u16), (usize, u16));
 
 /// A terminal selection in absolute buffer rows, scrollback included.
@@ -18,10 +18,10 @@ pub type Selection = ((usize, u16), (usize, u16));
 
 #[derive(Clone, Debug)]
 pub struct FindSegment {
-    /// 从缓冲区顶部（含 scrollback）算起的绝对行号。
+    /// Absolute row index counted from the top of the buffer (scrollback included).
     pub row: usize,
     pub start_col: u16,
-    /// 排他列。
+    /// Exclusive end column.
     pub end_col: u16,
 }
 
@@ -32,7 +32,7 @@ pub struct FindMatch {
     pub segments: Vec<FindSegment>,
 }
 
-/// 供渲染器使用的查找高亮：按绝对行预分组，并记录当前匹配下标与选区范围。
+/// Find highlight for the renderer: pre-grouped by absolute row, with the active match index and scope.
 #[derive(Clone, Default)]
 pub struct FindHighlight {
     pub rows: HashMap<usize, Vec<(u16, u16, usize)>>,
@@ -863,7 +863,7 @@ impl TerminalView {
         out
     }
 
-    /// 缓冲区总 scrollback 行数与总行数（scrollback + 可见屏）。
+    /// Total scrollback rows and total rows (scrollback + visible screen) in the buffer.
     pub fn buffer_metrics(&mut self) -> (usize, usize) {
         let saved = self.parser.screen().scrollback();
         self.parser.screen_mut().set_scrollback(usize::MAX);
@@ -872,12 +872,12 @@ impl TerminalView {
         (scrollback_len, scrollback_len + self.rows as usize)
     }
 
-    /// 当前视口第一行对应的绝对行号。
+    /// Absolute row index corresponding to the first row of the current viewport.
     pub fn visible_top_abs(&self, scrollback_len: usize) -> usize {
         scrollback_len.saturating_sub(self.parser.screen().scrollback())
     }
 
-    /// 滚动使 `[start_abs, end_abs]` 尽可能落在可见屏内。
+    /// Scrolls so that `[start_abs, end_abs]` falls within the visible screen when possible.
     pub fn reveal_abs_range(&mut self, start_abs: usize, end_abs: usize, scrollback_len: usize) {
         let rows = self.rows as usize;
         let mut top = self.visible_top_abs(scrollback_len);
@@ -896,7 +896,7 @@ impl TerminalView {
             .set_scrollback(scrollback_len.saturating_sub(top));
     }
 
-    /// 在完整缓冲区（scrollback + 可见屏）中查找，并映射回绝对行列。
+    /// Searches the full buffer (scrollback + visible screen) and maps results back to absolute rows/columns.
     pub fn search_buffer(
         &mut self,
         query: &str,
@@ -1477,7 +1477,7 @@ mod tests {
     #[test]
     fn streaming_decoder_keeps_split_multibyte_characters() {
         let mut view = TerminalView::new(20, 3, Some("gbk"), 10);
-        // "中" is 0xD6 0xD0 in GBK; split it across two reads.
+        // U+4E2D is 0xD6 0xD0 in GBK; split it across two reads.
         view.process(&[0xD6]);
         view.process(&[0xD0]);
         assert!(view.visible_text().contains('中'));
