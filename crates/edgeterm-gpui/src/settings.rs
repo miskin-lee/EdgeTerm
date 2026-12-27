@@ -131,7 +131,7 @@ fn default_background_opacity() -> u8 {
 pub const SIDEBAR_MIN: f32 = 150.0;
 pub const SIDEBAR_MAX: f32 = 720.0;
 pub const BOTTOM_MIN: f32 = 80.0;
-pub const BOTTOM_MIN_SENDER: f32 = 120.0;
+pub const BOTTOM_MIN_SENDER: f32 = 160.0;
 pub const BOTTOM_MAX: f32 = 600.0;
 pub const SENDER_COMPACT_H: f32 = 42.0;
 pub const PANEL_FONT_MIN: f32 = 9.0;

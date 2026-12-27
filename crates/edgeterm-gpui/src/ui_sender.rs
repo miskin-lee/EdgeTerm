@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, px, rgb};
 
 use edgeterm_core::model::SavedCommand;
 
+use crate::panel_dock::PanelName;
 use crate::state::{EdgeTermApp, FocusKind, line_ending_label, sender_color_hex};
 use crate::theme::Theme;
 use crate::ui::{ClickExt, muted, small_button, tip};
@@ -22,13 +23,11 @@ impl EdgeTermApp {
         multiline: bool,
     ) -> gpui::Div {
         let mut field = div()
-            .relative()
             .flex()
             .flex_col()
             .gap(px(1.0))
             .px_2()
             .py_1()
-            .h(px(height))
             .overflow_hidden()
             .rounded_sm()
             .bg(rgb(theme.bg_field))
@@ -37,24 +36,31 @@ impl EdgeTermApp {
             .text_color(rgb(theme.fg))
             .text_size(px(12.0))
             .whitespace_nowrap();
+        // Single-line fields grow to fit their text and padding instead of
+        // clipping it; multi-line fields fill the wrapper they are given.
+        field = if multiline {
+            field.h_full()
+        } else {
+            field.min_h(px(height))
+        };
         if value.is_empty() && !(focused && !self.ime_marked.is_empty()) {
-            field = field.child(
-                div()
-                    .text_color(rgb(theme.fg_faint))
-                    .child(placeholder.to_string()),
-            );
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(16.0))
+                .text_color(rgb(theme.fg_faint));
             if focused {
-                field = field.child(
+                row = row.child(
                     div()
-                        .absolute()
-                        .left(px(8.0))
-                        .top(px(4.0))
+                        .flex_shrink_0()
                         .w(px(1.0))
                         .h(px(14.0))
                         .bg(rgb(theme.accent)),
                 );
             }
-            return field;
+            row = row.child(placeholder.to_string());
+            return field.child(row);
         }
         let chars: Vec<char> = value.chars().collect();
         let cursor = cursor.min(chars.len());
@@ -89,7 +95,12 @@ impl EdgeTermApp {
             }
         }
         for (index, line) in segments.iter().enumerate() {
-            let mut row = div().flex().flex_row().h(px(16.0)).flex_shrink_0();
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(16.0))
+                .flex_shrink_0();
             if focused && index == cursor_line {
                 let (before, preedit, after) =
                     self.field_parts(line, cursor_col.min(line.chars().count()), true);
@@ -103,7 +114,13 @@ impl EdgeTermApp {
                     );
                 }
                 row = row
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(rgb(theme.accent)),
+                    )
                     .child(div().child(after));
             } else {
                 row = row.child(div().child(line.clone()));
@@ -521,30 +538,48 @@ impl EdgeTermApp {
                     }))),
             );
         }
-        let mut editor = div()
-            .w(px(430.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pr_2()
-            .border_r_1()
-            .border_color(rgb(theme.border))
+        let dock = self.settings.panel_docks.dock_of(PanelName::Sender);
+        let panel_width = self
+            .dock_slot_bounds
+            .lock()
+            .get(&(dock, PanelName::Sender))
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or(self.window_size.0);
+        let stacked = dock.is_side() || panel_width < 560.0;
+        let editor_width = (!stacked).then(|| (panel_width - 220.0).clamp(280.0, 430.0));
+        let mut editor = div().flex().flex_col().gap_1();
+        editor = match editor_width {
+            Some(width) => editor
+                .w(px(width))
+                .flex_shrink_0()
+                .pr_2()
+                .border_r_1()
+                .border_color(rgb(theme.border)),
+            None => editor
+                .w_full()
+                .flex_shrink_0()
+                .pb_1()
+                .border_b_1()
+                .border_color(rgb(theme.border)),
+        };
+        editor = editor
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(150.0)).child(self.render_text_field(
-                        &self.sender.name.value,
-                        self.sender.name.cursor,
-                        name_focused,
-                        theme,
-                        self.tr("Command name"),
-                        22.0,
-                        false,
-                    )))
+                    .child(div().flex_grow(1.0).min_w(px(0.0)).max_w(px(150.0)).child(
+                        self.render_text_field(
+                            &self.sender.name.value,
+                            self.sender.name.cursor,
+                            name_focused,
+                            theme,
+                            self.tr("Command name"),
+                            22.0,
+                            false,
+                        ),
+                    ))
                     .child(small_button(save_label, theme).clickable(cx.listener(
                         |this, event: &gpui::ClickEvent, _, cx| {
                             let position = event.position();
@@ -563,7 +598,8 @@ impl EdgeTermApp {
             .child(
                 div()
                     .flex_grow(1.0)
-                    .min_h(px(0.0))
+                    .min_h(px(64.0))
+                    .overflow_hidden()
                     .child(self.render_text_field(
                         &self.sender.input.value,
                         self.sender.input.cursor,
@@ -579,6 +615,7 @@ impl EdgeTermApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         small_button(
@@ -640,15 +677,19 @@ impl EdgeTermApp {
                     .child(self.error_text(error)),
             );
         }
-        let body = div()
+        let mut body = div()
             .flex()
-            .flex_row()
             .flex_grow(1.0)
             .min_h(px(0.0))
             .p_1()
             .gap_1()
             .child(editor)
             .child(tag_col);
+        body = if stacked {
+            body.flex_col()
+        } else {
+            body.flex_row()
+        };
         div()
             .flex()
             .flex_col()
