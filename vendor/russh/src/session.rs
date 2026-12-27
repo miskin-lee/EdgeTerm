@@ -544,6 +544,7 @@ impl Encrypted {
     }
 
     
+    #[cfg(test)]
     pub fn flush_all_pending(&mut self) -> Result<(), crate::Error> {
         let channel_ids: Vec<ChannelId> = self.channels.keys().copied().collect();
         for channel_id in channel_ids {
@@ -705,6 +706,7 @@ impl Encrypted {
     }
 
     
+    #[cfg(test)]
     pub fn data(
         &mut self,
         channel: ChannelId,
@@ -757,6 +759,7 @@ impl Encrypted {
     }
 
     
+    #[cfg(test)]
     pub fn extended_data(
         &mut self,
         channel: ChannelId,

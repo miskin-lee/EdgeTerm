@@ -358,26 +358,6 @@ impl Writer for PacketBytesWriter {
 }
 
 impl PacketBytesWriter {
-    
-    pub(crate) fn push(&mut self, byte: u8) {
-        self.buffer.extend_from_slice(&[byte]);
-    }
-
-    
-    pub(crate) fn extend_from_slice(&mut self, bytes: &[u8]) {
-        self.buffer.extend_from_slice(bytes);
-    }
-
-    
-    pub(crate) fn len(&self) -> usize {
-        self.buffer.len()
-    }
-
-    
-    pub(crate) fn is_empty(&self) -> bool {
-        self.buffer.is_empty()
-    }
-
     fn freeze(self) -> Bytes {
         self.buffer.freeze()
     }
@@ -557,6 +537,7 @@ impl PacketWriter {
     /// Sends and returns the packet contents for callers that need to retain
     /// the plaintext packet after it has been queued for encryption.
     
+    #[cfg(test)]
     pub fn packet<F: FnOnce(&mut Vec<u8>) -> Result<(), Error>>(
         &mut self,
         f: F,

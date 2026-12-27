@@ -201,14 +201,14 @@ pub(crate) trait KexAlgorithmImplementor {
     
     fn client_dh_gex_init(
         &mut self,
-        gex: &GexParams,
-        writer: &mut impl Writer,
+        _gex: &GexParams,
+        _writer: &mut impl Writer,
     ) -> Result<(), Error> {
         Err(Error::KexInit)
     }
 
     
-    fn dh_gex_set_group(&mut self, group: DhGroup) -> Result<(), Error> {
+    fn dh_gex_set_group(&mut self, _group: DhGroup) -> Result<(), Error> {
         Err(Error::KexInit)
     }
 
