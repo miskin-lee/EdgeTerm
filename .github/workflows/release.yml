@@ -25,6 +25,19 @@ jobs:
           sudo apt-get install -y \
             pkg-config \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libvulkan-dev \
             libudev-dev
 
       - name: Set up Rust
@@ -201,6 +214,19 @@ jobs:
           sudo apt-get install -y \
             pkg-config \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libvulkan-dev \
             libudev-dev \
             rpm \
             dpkg-dev \
