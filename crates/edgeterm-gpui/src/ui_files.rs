@@ -908,7 +908,10 @@ impl EdgeTermApp {
                     .text_size(px(11.0))
                     .child(reason),
                 None => div()
+                    .flex()
+                    .flex_col()
                     .flex_grow(1.0)
+                    .min_w(px(0.0))
                     .min_h(px(0.0))
                     .p_1()
                     .child(self.render_browser(&side, theme, true, cx)),
@@ -1000,9 +1003,25 @@ impl EdgeTermApp {
             .min_h(px(0.0))
             .p_1()
             .gap_1()
-            .child(div().flex_grow(1.0).min_w(px(0.0)).child(local))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_grow(1.0)
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .child(local),
+            )
             .child(transfer)
-            .child(div().flex_grow(1.0).min_w(px(0.0)).child(remote));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_grow(1.0)
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .child(remote),
+            );
         if !session.supports_remote_files() && session.state == crate::state::ConnState::Connected {
             content = content.child(
                 div()

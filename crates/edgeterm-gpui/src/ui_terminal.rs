@@ -1272,9 +1272,9 @@ impl EdgeTermApp {
                     let scroll_pane = pane_id.to_string();
                     move |this, event: &gpui::ScrollEvent, _, cx| {
                         let lines = match event.delta {
-                            ScrollDelta::Lines(point) => -point.y.round() as i32,
+                            ScrollDelta::Lines(point) => point.y.round() as i32,
                             ScrollDelta::Pixels(point) => {
-                                -(f32::from(point.y) / line_h.max(8.0)).round() as i32
+                                (f32::from(point.y) / line_h.max(8.0)).round() as i32
                             }
                         };
                         if lines != 0 {
@@ -1812,9 +1812,9 @@ impl EdgeTermApp {
             )
             .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
                 let lines = match event.delta {
-                    ScrollDelta::Lines(point) => -point.y.round() as i32,
+                    ScrollDelta::Lines(point) => point.y.round() as i32,
                     ScrollDelta::Pixels(point) => {
-                        -(f32::from(point.y) / line_h.max(8.0)).round() as i32
+                        (f32::from(point.y) / line_h.max(8.0)).round() as i32
                     }
                 };
                 if lines != 0 {
