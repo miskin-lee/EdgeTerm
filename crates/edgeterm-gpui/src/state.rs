@@ -53,6 +53,21 @@ pub const MIN_WORKSPACE_H: f32 = 160.0;
 
 pub use crate::layout::{LayoutNode, SplitDir, SplitSide};
 
+/// Rounds `value` to a whole device pixel the same way GPUI's layout engine
+/// does (ties toward zero), then converts back to logical pixels.
+pub(crate) fn device_snapped(value: f32, scale_factor: f32) -> f32 {
+    let scale_factor = if scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let scaled = value * scale_factor;
+    if scaled == 0.0 {
+        return 0.0;
+    }
+    ((scaled.abs() - 0.5).ceil().copysign(scaled)) / scale_factor
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {
     Connecting,
@@ -1388,6 +1403,9 @@ pub struct EdgeTermApp {
     /// Horizontal advance of one terminal cell, measured from the buffer font
     /// so mouse mapping matches the rendered text grid.
     pub terminal_cell_w: f32,
+    /// Device scale factor of the window, used to mirror GPUI's pixel snapping
+    /// when mapping pointer coordinates onto terminal rows and columns.
+    pub window_scale_factor: f32,
     /// Concrete monospace family used when the settings leave the font unset.
     /// GPUI does not resolve the generic `monospace` name on every platform.
     pub monospace_family: String,
@@ -1458,6 +1476,7 @@ impl EdgeTermApp {
     ) -> Self {
         let viewport = window.viewport_size();
         let window_size = (f32::from(viewport.width), f32::from(viewport.height));
+        let window_scale_factor = window.scale_factor();
         let saved_level = settings.sender_save_level.clone();
         let initial_cell_w = (settings.font_size * 0.60).max(4.0);
         let root_pane = "pane-1".to_string();
@@ -1555,6 +1574,7 @@ impl EdgeTermApp {
             cursor_visible: true,
             activity_origin: std::time::Instant::now(),
             terminal_cell_w: initial_cell_w,
+            window_scale_factor,
             monospace_family,
             symbol_fonts,
             filer: FilerUi::default(),
@@ -2807,7 +2827,12 @@ impl EdgeTermApp {
     pub fn update_window_size(&mut self, window: &Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let next = (f32::from(size.width), f32::from(size.height));
-        if (next.0 - self.window_size.0).abs() > 1.0 || (next.1 - self.window_size.1).abs() > 1.0 {
+        let scale_factor = window.scale_factor();
+        let scale_changed = (scale_factor - self.window_scale_factor).abs() > f32::EPSILON;
+        self.window_scale_factor = scale_factor;
+        let size_changed =
+            (next.0 - self.window_size.0).abs() > 1.0 || (next.1 - self.window_size.1).abs() > 1.0;
+        if size_changed || scale_changed {
             self.window_size = next;
             self.refresh_terminal_sizes(cx);
         }
@@ -3014,6 +3039,25 @@ impl EdgeTermApp {
         }
     }
 
+    /// GPUI snaps every authored length to whole device pixels before layout.
+    /// Mirror that rounding so terminal metrics used for mouse mapping match
+    /// the boxes GPUI actually lays out (e.g. a 17.5px row becomes 17px).
+    pub fn terminal_line_height(&self) -> f32 {
+        let raw = (self.settings.font_size * self.settings.line_height).max(8.0);
+        device_snapped(raw, self.window_scale_factor)
+    }
+
+    /// Width of a run that starts at `start_col` and spans `cols` cells.
+    /// Snapping cumulative boundaries instead of each run avoids rounding
+    /// drift between adjacent colour runs and the mouse cell mapping.
+    pub fn terminal_run_width(&self, start_col: u16, cols: u16) -> f32 {
+        let cell_w = self.terminal_cell_width().max(1.0);
+        let scale = self.window_scale_factor;
+        let start = device_snapped(start_col as f32 * cell_w, scale);
+        let end = device_snapped((start_col + cols) as f32 * cell_w, scale);
+        (end - start).max(0.0)
+    }
+
     fn terminal_grid(&self, pane_id: &str) -> (u16, u16) {
         let session = self
             .panes
@@ -3043,7 +3087,7 @@ impl EdgeTermApp {
             }
         };
         let cell_w = self.terminal_cell_width().max(1.0);
-        let line_h = (self.settings.font_size * self.settings.line_height).max(8.0);
+        let line_h = self.terminal_line_height();
         let gutter_shown = session
             .and_then(|session| session.term.as_ref())
             .map(|term| self.gutter_width() > 0.0 && !term.screen().alternate_screen())
@@ -5946,7 +5990,7 @@ impl EdgeTermApp {
         };
         let cols = session.cols.max(1) as f32;
         let cell_w = self.terminal_cell_width().max(1.0);
-        let line_h = (self.settings.font_size * self.settings.line_height).max(8.0);
+        let line_h = self.terminal_line_height();
         let left = f32::from(bounds.left()) + gutter;
         let top = f32::from(bounds.top());
         let edge = if y < top {
@@ -7712,6 +7756,18 @@ mod tests {
             group_delete_consequence("en", 1, 0),
             "Its subgroups, 1 session will be deleted with it. This cannot be undone."
         );
+    }
+
+    #[test]
+    fn device_snapped_matches_gpui_layout_rounding() {
+        // GPUI rounds half-way values toward zero, so 17.5px rows lay out as
+        // 17px and mouse mapping must use the same height.
+        assert_eq!(device_snapped(17.5, 1.0), 17.0);
+        assert_eq!(device_snapped(17.6, 1.0), 18.0);
+        assert_eq!(device_snapped(8.4, 1.0), 8.0);
+        assert_eq!(device_snapped(17.5, 1.25), 17.6);
+        assert_eq!(device_snapped(17.5 * 1.25, 1.25), 21.6);
+        assert_eq!(device_snapped(17.5, 0.0), 17.0);
     }
 
     #[test]

@@ -1038,8 +1038,7 @@ impl EdgeTermApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font_size = self.settings.font_size;
-        let line_h = (font_size * self.settings.line_height).max(8.0);
-        let cell_w = self.terminal_cell_width();
+        let line_h = self.terminal_line_height();
         let terminal_font = self.terminal_font();
         let bg_image_active = self.background_image_path.is_some();
         let terminal_bg = self.terminal_background(theme);
@@ -1217,7 +1216,10 @@ impl EdgeTermApp {
                     .h(px(line_h))
                     .flex_shrink_0()
                     .whitespace_nowrap();
+                let mut run_start_col = 0u16;
                 for run in row_runs {
+                    let start_col = run_start_col;
+                    run_start_col = run_start_col.saturating_add(run.cols);
                     if run.text.is_empty() {
                         continue;
                     }
@@ -1229,7 +1231,7 @@ impl EdgeTermApp {
                     let mut span = div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .w(px(run.cols as f32 * cell_w))
+                        .w(px(self.terminal_run_width(start_col, run.cols)))
                         .font(terminal_font.clone())
                         .text_size(px(font_size))
                         .line_height(px(line_h))
@@ -1357,7 +1359,7 @@ impl EdgeTermApp {
         let bounds = *self.tmux_pane_bounds.lock().get(pane_id)?;
         let session_id = self.active_session_id()?;
         let cell_w = self.terminal_cell_width();
-        let line_h = (self.settings.font_size * self.settings.line_height).max(8.0);
+        let line_h = self.terminal_line_height();
         let pane = self
             .sessions
             .get_mut(&session_id)?
@@ -1704,8 +1706,7 @@ impl EdgeTermApp {
             return self.render_empty_pane(theme, cx);
         };
         let font_size = self.settings.font_size;
-        let line_h = (font_size * self.settings.line_height).max(8.0);
-        let cell_w = self.terminal_cell_width();
+        let line_h = self.terminal_line_height();
         let terminal_font = self.terminal_font();
         let terminal_bg = self.terminal_background(theme);
         let find_highlight = if self.find.open {
@@ -1744,7 +1745,10 @@ impl EdgeTermApp {
             {
                 row = row.child(gutter);
             }
+            let mut run_start_col = 0u16;
             for run in runs {
+                let start_col = run_start_col;
+                run_start_col = run_start_col.saturating_add(run.cols);
                 let cell_bg = if run.bg == theme.term_bg {
                     rgba(0x00000000)
                 } else {
@@ -1753,7 +1757,7 @@ impl EdgeTermApp {
                 let mut span = div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .w(px(run.cols as f32 * cell_w))
+                    .w(px(self.terminal_run_width(start_col, run.cols)))
                     .font(terminal_font.clone())
                     .text_size(px(font_size))
                     .line_height(px(line_h))
