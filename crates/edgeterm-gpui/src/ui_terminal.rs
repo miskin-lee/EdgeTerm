@@ -1898,32 +1898,66 @@ impl EdgeTermApp {
             } else {
                 0.0
             };
-            let left = gutter + (cursor_col as f32 * cell_w).min(font_size * 36.0);
-            let top = (cursor_row as f32 + 1.0) * line_h;
+            let input_len = session.input_buffer.chars().count();
+            let row_h = 22.0;
+            let popup_h = session.suggestions.len() as f32 * row_h + 6.0;
+            let grid_w = gutter + session.cols.max(1) as f32 * cell_w;
+            let grid_h = session.rows.max(1) as f32 * line_h;
+            let below = (cursor_row as f32 + 1.0) * line_h + 2.0;
+            let above = cursor_row as f32 * line_h - popup_h - 2.0;
+            let top = if below + popup_h <= grid_h {
+                below
+            } else {
+                above.max(0.0)
+            };
+            let max_chars = session
+                .suggestions
+                .iter()
+                .map(|candidate| candidate.command.chars().count())
+                .max()
+                .unwrap_or(0) as f32;
+            let popup_w = (max_chars * font_size * 0.62 + 52.0)
+                .clamp(200.0, 520.0)
+                .min(grid_w.max(120.0));
+            let left = (gutter + cursor_col as f32 * cell_w)
+                .min((grid_w - popup_w - 6.0).max(0.0))
+                .max(0.0);
             let mut popup = div()
                 .absolute()
                 .left(px(left))
                 .top(px(top))
-                .min_w(px(200.0))
-                .max_w(px(520.0))
+                .w(px(popup_w))
                 .flex()
                 .flex_col()
+                .p(px(2.0))
                 .bg(rgb(theme.menu_bg))
                 .border_1()
                 .border_color(rgb(theme.menu_border))
                 .rounded_sm()
+                .shadow_lg()
                 .text_size(px(12.0))
                 .overflow_hidden();
             for (index, candidate) in session.suggestions.iter().enumerate() {
                 let selected = index as i32 == session.suggestion_index;
+                let chars: Vec<char> = candidate.command.chars().collect();
+                let start = candidate.match_start.min(chars.len());
+                let end = (start + input_len).min(chars.len());
+                let before: String = chars[..start].iter().collect();
+                let matched: String = chars[start..end].iter().collect();
+                let after: String = chars[end..].iter().collect();
                 let sid = session.id.clone();
+                let remove_sid = session.id.clone();
                 popup = popup.child(
                     div()
+                        .id(format!("term-suggestion-{}-{}", session.id, index))
                         .flex()
                         .flex_row()
                         .items_center()
+                        .gap_1()
+                        .h(px(row_h))
+                        .flex_shrink_0()
                         .px_2()
-                        .py(px(2.0))
+                        .rounded_sm()
                         .bg(rgb(if selected {
                             theme.bg_active
                         } else {
@@ -1939,7 +1973,65 @@ impl EdgeTermApp {
                                 this.accept_suggestion(&sid, index, cx);
                             }),
                         )
-                        .child(div().truncate().child(candidate.command.clone())),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_grow(1.0)
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .when(!before.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(rgb(theme.fg))
+                                            .child(before),
+                                    )
+                                })
+                                .when(!matched.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(rgb(theme.accent))
+                                            .child(matched),
+                                    )
+                                })
+                                .when(!after.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(rgb(theme.fg))
+                                            .child(after),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id(format!("term-suggestion-remove-{}-{}", session.id, index))
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .size(px(16.0))
+                                .rounded_sm()
+                                .text_color(rgb(theme.fg_faint))
+                                .text_size(px(12.0))
+                                .cursor_pointer()
+                                .hover(move |style| {
+                                    style
+                                        .bg(rgb(theme.bg_hover))
+                                        .text_color(rgb(theme.fg))
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.remove_suggestion(&remove_sid, index, cx);
+                                    }),
+                                )
+                                .child("×"),
+                        ),
                 );
             }
             area = area.child(popup);

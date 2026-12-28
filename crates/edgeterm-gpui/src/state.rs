@@ -1501,9 +1501,7 @@ impl EdgeTermApp {
             }
         }
         let mut command_history = CommandHistory::new();
-        if settings.suggestions_enabled {
-            command_history.load(service.list_command_history());
-        }
+        command_history.load(service.list_command_history());
         let (transfer_events, transfer_events_rx) = async_channel::unbounded();
         let (remote_edit_tx, remote_edit_rx) = async_channel::unbounded();
         let remote_edits = crate::remote_edit::RemoteEdits::new(service.clone(), remote_edit_tx);
@@ -5089,6 +5087,16 @@ impl EdgeTermApp {
             MenuAction::ToggleSuggestions => {
                 self.settings.suggestions_enabled = !self.settings.suggestions_enabled;
                 self.save_settings();
+                if self.settings.suggestions_enabled {
+                    if let Some(session_id) = self.active_session_id() {
+                        self.refresh_suggestions(&session_id);
+                    }
+                } else {
+                    for session in self.sessions.values_mut() {
+                        session.suggestions.clear();
+                        session.suggestion_index = -1;
+                    }
+                }
             }
             MenuAction::ClearBuffer => self.clear_active_terminal(cx),
             MenuAction::ClearHistory => {
