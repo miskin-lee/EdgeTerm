@@ -266,6 +266,31 @@ impl EdgeTermApp {
         .detach();
     }
 
+    /// Runs a remote filesystem mutation off the UI thread, then refreshes the
+    /// side and reports failures as a toast.
+    fn run_remote_side_op(
+        &mut self,
+        side: SideRef,
+        cx: &mut Context<Self>,
+        handle: tokio::task::JoinHandle<Result<(), String>>,
+        failure_key: &'static str,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(())) => app.refresh_side(side.clone(), cx),
+                    Ok(Err(error)) => app.toast(error),
+                    Err(error) => {
+                        app.toast(app.tr_args(failure_key, &[("error", &error.to_string())]))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn load_remote_browser(
         &mut self,
         side: SideRef,
@@ -277,6 +302,7 @@ impl EdgeTermApp {
                 browser.error = Some("No remote session is connected".into());
                 browser.loading = false;
             }
+            cx.notify();
             return;
         };
         let connected = self
@@ -292,10 +318,14 @@ impl EdgeTermApp {
             cx.notify();
             return;
         }
-        if let Some(browser) = self.browser_mut(&side) {
+        let token = if let Some(browser) = self.browser_mut(&side) {
             browser.loading = true;
             browser.error = None;
-        }
+            browser.load_token = browser.load_token.wrapping_add(1);
+            browser.load_token
+        } else {
+            return;
+        };
         let service = self.service.clone();
         let sid = session_id.clone();
         let target = path.filter(|p| !p.trim().is_empty());
@@ -314,33 +344,38 @@ impl EdgeTermApp {
         cx.spawn(async move |this, cx| {
             let result = handle.await;
             let _ = this.update(cx, |app, cx| {
-                if app.remote_session_for(&side_for_update) != Some(session_id.clone()) {
-                    return;
-                }
+                let same_session =
+                    app.remote_session_for(&side_for_update) == Some(session_id.clone());
                 let error = match result {
-                    Ok(Ok(listing)) => {
-                        if let Some(browser) = app.browser_mut(&side_for_update) {
+                    Ok(Ok(listing)) if same_session => {
+                        if let Some(browser) = app.browser_mut(&side_for_update)
+                            && browser.load_token == token
+                        {
                             browser.loading = false;
                             browser.set_listing(listing);
                         }
                         None
                     }
-                    Ok(Err(error)) => Some(app.friendly_remote_error(error)),
-                    Err(error) => Some(app.tr_args(
+                    Ok(Err(error)) if same_session => Some(app.friendly_remote_error(error)),
+                    Err(error) if same_session => Some(app.tr_args(
                         "file task failed: {error}",
                         &[("error", &error.to_string())],
                     )),
+                    _ => None,
                 };
-                if let Some(error) = error
-                    && let Some(browser) = app.browser_mut(&side_for_update)
+                if let Some(browser) = app.browser_mut(&side_for_update)
+                    && browser.load_token == token
                 {
                     browser.loading = false;
-                    browser.error = Some(error);
+                    if let Some(error) = error {
+                        browser.error = Some(error);
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+        cx.notify();
     }
 
     pub fn refresh_side(&mut self, side: SideRef, cx: &mut Context<Self>) {
@@ -1536,31 +1571,14 @@ impl EdgeTermApp {
                 };
                 if let Some(session_id) = self.remote_session_for(side) {
                     let service = self.service.clone();
-                    let side = side.clone();
-                    let target_for_task = target.clone();
+                    let target_for_task = target;
                     let handle = crate::state::runtime().spawn(async move {
                         service
                             .sftp_mkdir(&session_id, target_for_task)
                             .await
                             .map_err(|e| e.to_string())
                     });
-                    cx.spawn(async move |this, cx| {
-                        let result = handle.await;
-                        let _ = this.update(cx, |app, cx| {
-                            match result {
-                                Ok(Ok(())) => {
-                                    app.refresh_side(side.clone(), cx);
-                                }
-                                Ok(Err(error)) => app.toast(error),
-                                Err(error) => app.toast(app.tr_args(
-                                    "mkdir failed: {error}",
-                                    &[("error", &error.to_string())],
-                                )),
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                    self.run_remote_side_op(side.clone(), cx, handle, "mkdir failed: {error}");
                 } else {
                     let target_for_task = target;
                     self.run_local_side_op(side.clone(), cx, move |service| {
@@ -1584,29 +1602,14 @@ impl EdgeTermApp {
                 };
                 if let Some(session_id) = self.remote_session_for(side) {
                     let service = self.service.clone();
-                    let side = side.clone();
-                    let target_for_task = target.clone();
+                    let target_for_task = target;
                     let handle = crate::state::runtime().spawn(async move {
                         service
                             .sftp_create_file(&session_id, target_for_task)
                             .await
                             .map_err(|e| e.to_string())
                     });
-                    cx.spawn(async move |this, cx| {
-                        let result = handle.await;
-                        let _ = this.update(cx, |app, cx| {
-                            match result {
-                                Ok(Ok(())) => app.refresh_side(side.clone(), cx),
-                                Ok(Err(error)) => app.toast(error),
-                                Err(error) => app.toast(app.tr_args(
-                                    "create failed: {error}",
-                                    &[("error", &error.to_string())],
-                                )),
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                    self.run_remote_side_op(side.clone(), cx, handle, "create failed: {error}");
                 } else {
                     let target_for_task = target;
                     self.run_local_side_op(side.clone(), cx, move |service| {
@@ -1634,30 +1637,15 @@ impl EdgeTermApp {
                 };
                 if let Some(session_id) = self.remote_session_for(side) {
                     let service = self.service.clone();
-                    let side = side.clone();
                     let from = from.clone();
-                    let target_for_task = target.clone();
+                    let target_for_task = target;
                     let handle = crate::state::runtime().spawn(async move {
                         service
                             .sftp_rename(&session_id, from, target_for_task)
                             .await
                             .map_err(|e| e.to_string())
                     });
-                    cx.spawn(async move |this, cx| {
-                        let result = handle.await;
-                        let _ = this.update(cx, |app, cx| {
-                            match result {
-                                Ok(Ok(())) => app.refresh_side(side.clone(), cx),
-                                Ok(Err(error)) => app.toast(error),
-                                Err(error) => app.toast(app.tr_args(
-                                    "rename failed: {error}",
-                                    &[("error", &error.to_string())],
-                                )),
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                    self.run_remote_side_op(side.clone(), cx, handle, "rename failed: {error}");
                 } else {
                     let from_for_task = from.clone();
                     let target_for_task = target;
@@ -1689,7 +1677,6 @@ impl EdgeTermApp {
         self.form.clear();
         for field in &fields {
             self.form.set(&field.key, String::new());
-            self.form.focus(&field.key);
         }
         for (key, value) in defaults {
             self.form.set(&key, value);

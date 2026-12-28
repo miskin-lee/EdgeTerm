@@ -56,14 +56,52 @@ pub enum UpdateState {
     },
 }
 
+fn normalize_version(version: &str) -> &str {
+    let version = version.trim();
+    version
+        .strip_prefix('v')
+        .or_else(|| version.strip_prefix('V'))
+        .unwrap_or(version)
+}
+
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let numeric_order = |left: &str, right: &str| {
+        let left = left.trim_start_matches('0');
+        let right = right.trim_start_matches('0');
+        left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+    };
+    let mut a_parts = a.split('.');
+    let mut b_parts = b.split('.');
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(left), Some(right)) => {
+                let order = match (numeric(left), numeric(right)) {
+                    (true, true) => numeric_order(left, right),
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                    (false, false) => left.cmp(right),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+}
+
 /// Compares two version strings segment by segment; numeric parts compare as
 /// numbers, a prerelease sorts before its release, and a missing segment is
-/// zero.
+/// zero. Build metadata (`+...`) is ignored for precedence.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    fn parse(version: &str) -> (Vec<u64>, Option<String>) {
-        let version = version.trim().trim_start_matches('v');
+    fn parse(version: &str) -> (Vec<u64>, Option<&str>) {
+        let version = normalize_version(version);
+        let version = version.split('+').next().unwrap_or(version);
         let (core, pre) = match version.split_once('-') {
-            Some((core, pre)) => (core, Some(pre.to_string())),
+            Some((core, pre)) => (core, Some(pre)),
             None => (version, None),
         };
         let numbers = core
@@ -87,18 +125,13 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(left), Some(right)) => compare_prerelease(left, right),
     }
 }
 
 pub fn parse_release(json: &str) -> Option<ReleaseInfo> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let version = value
-        .get("tag_name")?
-        .as_str()?
-        .trim()
-        .trim_start_matches('v')
-        .to_string();
+    let version = normalize_version(value.get("tag_name")?.as_str()?).to_string();
     if version.is_empty() {
         return None;
     }
@@ -554,6 +587,17 @@ mod tests {
         assert_eq!(compare_versions("1.0.8-oi-io3", "1.0.8"), Ordering::Less);
         assert_eq!(compare_versions("2.0", "2.0.0"), Ordering::Equal);
         assert_eq!(compare_versions("1.9.9", "1.10.0"), Ordering::Less);
+        assert_eq!(
+            compare_versions("1.0.0-alpha.10", "1.0.0-alpha.9"),
+            Ordering::Greater
+        );
+        assert_eq!(compare_versions("1.0.0-1", "1.0.0-alpha"), Ordering::Less);
+        assert_eq!(compare_versions("vv1.2.3", "1.2.3"), Ordering::Less);
+        assert_eq!(compare_versions("v1.2.3+build.5", "1.2.3"), Ordering::Equal);
+        assert_eq!(
+            compare_versions("1.2.3-rc.1+sha", "1.2.3-rc.2"),
+            Ordering::Less
+        );
     }
 
     #[test]

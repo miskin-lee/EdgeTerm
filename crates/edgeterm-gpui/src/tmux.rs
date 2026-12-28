@@ -141,6 +141,7 @@ pub struct TmuxSession {
     pub active_window: Option<String>,
     pub active_pane: Option<String>,
     pub panes: HashMap<String, TmuxPane>,
+    removed_panes: Vec<String>,
     refresh_pending: bool,
     disposed: bool,
 }
@@ -200,9 +201,27 @@ impl TmuxSession {
             active_window: None,
             active_pane: None,
             panes: HashMap::new(),
+            removed_panes: Vec::new(),
             refresh_pending: false,
             disposed: false,
         }
+    }
+
+    /// Pane ids that disappeared since this was last called, so the UI can
+    /// drop their cached bounds.
+    pub fn take_removed_panes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.removed_panes)
+    }
+
+    /// Applies a new scrollback limit to existing pane views and to panes
+    /// created later. Returns whether every existing pane adopted it.
+    pub fn set_scrollback_limit(&mut self, scrollback: usize) -> bool {
+        self.scrollback = scrollback.min(200_000);
+        let mut applied = true;
+        for pane in self.panes.values_mut() {
+            applied &= pane.view.set_scrollback_limit(self.scrollback);
+        }
+        applied
     }
 
     pub fn set_language(&self, language: &str) {
@@ -300,6 +319,7 @@ impl TmuxSession {
         if let Some(client) = &self.client {
             client.stop(None);
         }
+        self.removed_panes.extend(self.panes.keys().cloned());
         self.panes.clear();
         self.refresh_pending = false;
     }
@@ -571,7 +591,16 @@ impl TmuxSession {
                 }
             }
         }
-        self.panes.retain(|pane, _| wanted.contains(pane));
+        let removed: Vec<String> = self
+            .panes
+            .keys()
+            .filter(|pane| !wanted.contains(*pane))
+            .cloned()
+            .collect();
+        for pane in &removed {
+            self.panes.remove(pane);
+        }
+        self.removed_panes.extend(removed);
         let mut to_restore = Vec::new();
         for window in &windows {
             let visible_leaves: HashMap<String, (u32, u32)> = tmux_leaves(&window.layout)

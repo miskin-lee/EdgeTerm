@@ -35,7 +35,7 @@ impl EdgeTermApp {
         let total: f32 = panels.iter().map(|p| self.panel_weight(*p)).sum();
         let total = if total > 0.0 { total } else { 1.0 };
         let (_, body_h) = self.app_body_pixels();
-        let bottom_h = if !self.dock_panels(DockSlot::Bottom).is_empty() {
+        let bottom_h = if self.dock_has_panels(DockSlot::Bottom) {
             self.bottom_dock_height()
         } else {
             0.0

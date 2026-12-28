@@ -1732,6 +1732,8 @@ impl EdgeTermApp {
         let first_abs_row = session
             .scrollback_len
             .saturating_sub(term.screen().scrollback());
+        let mut gutter_times: std::collections::HashMap<i64, gpui::SharedString> =
+            std::collections::HashMap::new();
         for (row_index, runs) in rows.into_iter().enumerate() {
             let mut row = div()
                 .flex()
@@ -1740,8 +1742,13 @@ impl EdgeTermApp {
                 .flex_shrink_0()
                 .whitespace_nowrap();
             if gutter_shown
-                && let Some(gutter) =
-                    self.render_gutter_cell(term, first_abs_row + row_index, theme, line_h)
+                && let Some(gutter) = self.render_gutter_cell(
+                    term,
+                    first_abs_row + row_index,
+                    theme,
+                    line_h,
+                    &mut gutter_times,
+                )
             {
                 row = row.child(gutter);
             }
@@ -1943,12 +1950,19 @@ impl EdgeTermApp {
                 .overflow_hidden();
             for (index, candidate) in session.suggestions.iter().enumerate() {
                 let selected = index as i32 == session.suggestion_index;
-                let chars: Vec<char> = candidate.command.chars().collect();
-                let start = candidate.match_start.min(chars.len());
-                let end = (start + input_len).min(chars.len());
-                let before: String = chars[..start].iter().collect();
-                let matched: String = chars[start..end].iter().collect();
-                let after: String = chars[end..].iter().collect();
+                let command = candidate.command.as_str();
+                let start_byte = command
+                    .char_indices()
+                    .nth(candidate.match_start)
+                    .map(|(index, _)| index)
+                    .unwrap_or(command.len());
+                let end_byte = command
+                    .char_indices()
+                    .nth(candidate.match_start.saturating_add(input_len))
+                    .map(|(index, _)| index)
+                    .unwrap_or(command.len());
+                let (before, rest) = command.split_at(start_byte);
+                let (matched, after) = rest.split_at(end_byte.saturating_sub(start_byte));
                 let sid = session.id.clone();
                 let remove_sid = session.id.clone();
                 popup = popup.child(
@@ -1990,7 +2004,7 @@ impl EdgeTermApp {
                                         div()
                                             .flex_shrink_0()
                                             .text_color(rgb(theme.fg))
-                                            .child(before),
+                                            .child(gpui::SharedString::from(before)),
                                     )
                                 })
                                 .when(!matched.is_empty(), |d| {
@@ -1998,7 +2012,7 @@ impl EdgeTermApp {
                                         div()
                                             .flex_shrink_0()
                                             .text_color(rgb(theme.accent))
-                                            .child(matched),
+                                            .child(gpui::SharedString::from(matched)),
                                     )
                                 })
                                 .when(!after.is_empty(), |d| {
@@ -2006,7 +2020,7 @@ impl EdgeTermApp {
                                         div()
                                             .flex_shrink_0()
                                             .text_color(rgb(theme.fg))
-                                            .child(after),
+                                            .child(gpui::SharedString::from(after)),
                                     )
                                 }),
                         )
@@ -2023,9 +2037,7 @@ impl EdgeTermApp {
                                 .text_size(px(12.0))
                                 .cursor_pointer()
                                 .hover(move |style| {
-                                    style
-                                        .bg(rgb(theme.bg_hover))
-                                        .text_color(rgb(theme.fg))
+                                    style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.fg))
                                 })
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -2213,6 +2225,7 @@ impl EdgeTermApp {
         abs_row: usize,
         theme: Theme,
         line_h: f32,
+        times: &mut std::collections::HashMap<i64, gpui::SharedString>,
     ) -> Option<gpui::Div> {
         if !self.settings.show_line_numbers && !self.settings.show_timestamps {
             return None;
@@ -2235,11 +2248,20 @@ impl EdgeTermApp {
         if self.settings.show_timestamps {
             let stamp = term
                 .line_time(abs_row)
-                .and_then(chrono::DateTime::from_timestamp_millis)
-                .map(|time| {
-                    time.with_timezone(&chrono::Local)
-                        .format("[%H:%M:%S%.3f]")
-                        .to_string()
+                .map(|millis| {
+                    times
+                        .entry(millis)
+                        .or_insert_with(|| {
+                            chrono::DateTime::from_timestamp_millis(millis)
+                                .map(|time| {
+                                    time.with_timezone(&chrono::Local)
+                                        .format("[%H:%M:%S%.3f]")
+                                        .to_string()
+                                })
+                                .unwrap_or_default()
+                                .into()
+                        })
+                        .clone()
                 })
                 .unwrap_or_default();
             cell = cell.child(div().w(px(66.0)).child(stamp));

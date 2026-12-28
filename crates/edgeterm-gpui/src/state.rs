@@ -179,31 +179,20 @@ impl SessionUi {
         if ai {
             self.ai_session = false;
             self.ai_turn = false;
-        }
-        if self.command_activity != CommandActivity::Running {
-            if ai {
-                self.activity_kind_ai = true;
-                self.command_activity = if active {
-                    CommandActivity::Idle
-                } else {
-                    CommandActivity::Complete
-                };
-            }
-            self.completed_at =
-                (self.command_activity == CommandActivity::Complete).then(std::time::Instant::now);
-            return;
-        }
-        if ai {
             self.activity_kind_ai = true;
-        }
-        self.command_activity = if active {
-            if !ai {
+            self.command_activity = if active {
+                CommandActivity::Idle
+            } else {
+                CommandActivity::Complete
+            };
+        } else if self.command_activity == CommandActivity::Running {
+            self.command_activity = if active {
                 self.activity_kind_ai = false;
-            }
-            CommandActivity::Idle
-        } else {
-            CommandActivity::Complete
-        };
+                CommandActivity::Idle
+            } else {
+                CommandActivity::Complete
+            };
+        }
         self.completed_at =
             (self.command_activity == CommandActivity::Complete).then(std::time::Instant::now);
     }
@@ -214,6 +203,16 @@ impl SessionUi {
         self.ai_session = false;
         self.ai_turn = false;
         self.completed_at = None;
+    }
+
+    /// Shared cleanup when the transport drops or reports an error.
+    pub fn connection_ended(&mut self) {
+        self.clear_activity();
+        self.xmodem.session_ended();
+        self.zmodem.session_ended();
+        if let Some(tmux) = self.tmux.as_mut() {
+            tmux.disconnect();
+        }
     }
 
     pub fn activity_label(&self) -> Option<String> {
@@ -271,6 +270,15 @@ impl SessionUi {
             .filter(|protocol| !protocol.is_empty())
             .unwrap_or_else(|| kind_label(self.profile.kind).to_string())
     }
+}
+
+/// The notice written to a terminal when its connection closes.
+fn closed_session_line(language: &str) -> String {
+    format!(
+        "\r\n{} {}\r\n",
+        crate::i18n::t(language, "[session closed]"),
+        crate::i18n::t(language, "Press Enter to reconnect.")
+    )
 }
 
 pub struct Pane {
@@ -1403,6 +1411,9 @@ pub struct EdgeTermApp {
     /// Horizontal advance of one terminal cell, measured from the buffer font
     /// so mouse mapping matches the rendered text grid.
     pub terminal_cell_w: f32,
+    /// The family/size the cell width was measured for, so frames do not
+    /// re-run font resolution when nothing changed.
+    terminal_cell_key: Option<(Option<String>, String, f32)>,
     /// Device scale factor of the window, used to mirror GPUI's pixel snapping
     /// when mapping pointer coordinates onto terminal rows and columns.
     pub window_scale_factor: f32,
@@ -1574,6 +1585,7 @@ impl EdgeTermApp {
             cursor_visible: true,
             activity_origin: std::time::Instant::now(),
             terminal_cell_w: initial_cell_w,
+            terminal_cell_key: None,
             window_scale_factor,
             monospace_family,
             symbol_fonts,
@@ -1630,9 +1642,6 @@ impl EdgeTermApp {
             panel_weights: HashMap::new(),
             pending_tmux_close: None,
         };
-        if app.settings.theme.is_light() {
-            // theme handled by render; nothing else for now
-        }
         app._window_bounds_sub = Some(cx.observe_window_bounds(window, |this, window, cx| {
             this.note_window_geometry(window, cx);
         }));
@@ -1949,14 +1958,19 @@ impl EdgeTermApp {
     fn start_toast_expiry(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                let interval = this
+                let wait = this
                     .update(cx, |app, _| {
-                        if app.toast.is_some() { 50 } else { 1000 }
+                        app.toast_until
+                            .map(|until| until.saturating_duration_since(Instant::now()))
+                            .unwrap_or(Duration::from_millis(1000))
                     })
-                    .unwrap_or(1000);
-                cx.background_executor()
-                    .timer(Duration::from_millis(interval))
-                    .await;
+                    .unwrap_or(Duration::from_millis(1000));
+                let wait = if wait.is_zero() {
+                    Duration::from_millis(1)
+                } else {
+                    wait
+                };
+                cx.background_executor().timer(wait).await;
                 let ok = this.update(cx, |app, cx| {
                     let Some(until) = app.toast_until else {
                         return;
@@ -1977,20 +1991,25 @@ impl EdgeTermApp {
 
     // --- workspace helpers --------------------------------------------------
 
-    pub fn active_session_id(&self) -> Option<String> {
+    /// The active tab id without allocating, for comparisons and lookups.
+    pub fn active_session_id_ref(&self) -> Option<&str> {
         self.panes
             .get(&self.active_pane)
-            .and_then(|pane| pane.active_tab.clone())
+            .and_then(|pane| pane.active_tab.as_deref())
+    }
+
+    pub fn active_session_id(&self) -> Option<String> {
+        self.active_session_id_ref().map(str::to_owned)
     }
 
     pub fn active_session(&self) -> Option<&SessionUi> {
-        self.active_session_id()
-            .and_then(|id| self.sessions.get(&id))
+        let id = self.active_session_id_ref()?;
+        self.sessions.get(id)
     }
 
     pub fn active_session_mut(&mut self) -> Option<&mut SessionUi> {
-        let id = self.active_session_id()?;
-        self.sessions.get_mut(&id)
+        let id = self.panes.get(&self.active_pane)?.active_tab.as_deref()?;
+        self.sessions.get_mut(id)
     }
 
     /// The reason the Filer cannot show the active session's remote files,
@@ -2220,13 +2239,22 @@ impl EdgeTermApp {
         cx.spawn(async move |this, cx| {
             while let Ok(event) = tmux_rx.recv().await {
                 let result = this.update(cx, |app, cx| {
-                    let Some(session) = app.sessions.get_mut(&tmux_session_id) else {
-                        return false;
+                    let removed_panes = {
+                        let Some(session) = app.sessions.get_mut(&tmux_session_id) else {
+                            return false;
+                        };
+                        let Some(tmux) = session.tmux.as_mut() else {
+                            return false;
+                        };
+                        tmux.handle_event(event);
+                        tmux.take_removed_panes()
                     };
-                    let Some(tmux) = session.tmux.as_mut() else {
-                        return false;
-                    };
-                    tmux.handle_event(event);
+                    if !removed_panes.is_empty() {
+                        let mut bounds = app.tmux_pane_bounds.lock();
+                        for pane in removed_panes {
+                            bounds.remove(&pane);
+                        }
+                    }
                     cx.notify();
                     true
                 });
@@ -2358,6 +2386,15 @@ impl EdgeTermApp {
         }
     }
 
+    fn remove_pane_state(&mut self, pane_id: &str) {
+        self.tab_strip_bounds.lock().remove(pane_id);
+        self.tab_actions_bounds.lock().remove(pane_id);
+        self.tab_view_bounds.lock().remove(pane_id);
+        self.tab_content_bounds.lock().remove(pane_id);
+        self.pane_bounds.lock().remove(pane_id);
+        self.tab_scroll.remove(pane_id);
+    }
+
     pub fn close_session_now(&mut self, session_id: &str, cx: &mut Context<Self>) {
         // An unloading file workspace must not leave its transfers running.
         let active_transfers: Vec<String> = self
@@ -2380,6 +2417,12 @@ impl EdgeTermApp {
         let Some(mut session) = self.sessions.remove(session_id) else {
             return;
         };
+        if let Some(tmux) = session.tmux.as_ref() {
+            let mut bounds = self.tmux_pane_bounds.lock();
+            for pane_id in tmux.panes.keys() {
+                bounds.remove(pane_id);
+            }
+        }
         if let Some(tmux) = session.tmux.as_mut() {
             tmux.dispose();
         }
@@ -2389,6 +2432,7 @@ impl EdgeTermApp {
         self.remote_edits.stop_session(session_id);
         self.terminal_bounds.lock().remove(session_id);
         self.terminal_scrollbar_bounds.lock().remove(session_id);
+        self.tab_bounds.lock().remove(session_id);
         let pane_id = session.pane_id.clone();
         if let Some(pane) = self.panes.get_mut(&pane_id) {
             pane.tabs.retain(|id| id != session_id);
@@ -2407,6 +2451,7 @@ impl EdgeTermApp {
                 self.layout = tree;
             }
             self.panes.remove(&pane_id);
+            self.remove_pane_state(&pane_id);
             if self.active_pane == pane_id
                 && let Some(next) = self.layout.pane_ids().first().cloned()
             {
@@ -2484,6 +2529,8 @@ impl EdgeTermApp {
             session.state = ConnState::Connecting;
             session.message = None;
             session.selection = None;
+            session.drag_anchor = None;
+            session.scrollback_len = 0;
             session.info = None;
             session.xmodem.session_ended();
             session.zmodem.session_ended();
@@ -2521,11 +2568,7 @@ impl EdgeTermApp {
             ));
         }
         let disconnected_message = t(self.lang(), "Disconnected").to_string();
-        let closed_line = format!(
-            "\r\n{} {}\r\n",
-            self.tr("[session closed]"),
-            self.tr("Press Enter to reconnect.")
-        );
+        let closed_line = closed_session_line(self.lang());
         if let Some(session) = self.sessions.get_mut(session_id)
             && session.state == ConnState::Connected
         {
@@ -2756,6 +2799,7 @@ impl EdgeTermApp {
             self.layout = tree;
         }
         self.panes.remove(pane_id);
+        self.remove_pane_state(pane_id);
         if self.active_pane == pane_id
             && let Some(next) = previous
                 .filter(|id| self.panes.contains_key(id))
@@ -2907,16 +2951,44 @@ impl EdgeTermApp {
             .collect()
     }
 
+    fn panel_shown_in_dock(&self, panel: PanelName, file_mode: bool) -> bool {
+        self.settings.panel_visible(panel) && !(panel == PanelName::Filer && file_mode)
+    }
+
+    /// Whether a dock currently shows at least one panel, without allocating
+    /// the panel list on every layout query.
+    pub fn dock_has_panels(&self, dock: DockSlot) -> bool {
+        let file_mode = self.active_is_file_session();
+        self.settings
+            .panel_docks
+            .list(dock)
+            .iter()
+            .any(|panel| self.panel_shown_in_dock(*panel, file_mode))
+    }
+
+    fn bottom_only_sender(&self) -> bool {
+        let file_mode = self.active_is_file_session();
+        let mut panels = self
+            .settings
+            .panel_docks
+            .list(DockSlot::Bottom)
+            .iter()
+            .copied()
+            .filter(|panel| self.panel_shown_in_dock(*panel, file_mode));
+        matches!(
+            (panels.next(), panels.next()),
+            (Some(PanelName::Sender), None)
+        )
+    }
+
     pub fn sender_compact(&self) -> bool {
-        let bottom = self.dock_panels(DockSlot::Bottom);
-        bottom.len() == 1 && bottom[0] == PanelName::Sender && self.settings.sender_collapsed
+        self.bottom_only_sender() && self.settings.sender_collapsed
     }
 
     /// Whether the bottom dock holds the Sender and nothing else, which is the
     /// only case that raises its minimum height and allows collapsing.
     pub fn bottom_is_sender_only(&self) -> bool {
-        let bottom = self.dock_panels(DockSlot::Bottom);
-        bottom.len() == 1 && bottom[0] == PanelName::Sender && self.settings.show_sender_panel
+        self.bottom_only_sender() && self.settings.show_sender_panel
     }
 
     /// Effective width of a side dock: its own setting, clamped so both side
@@ -2933,8 +3005,8 @@ impl EdgeTermApp {
     /// Largest width a side dock can take while still leaving the minimum
     /// workspace width, shared between the visible side docks.
     pub fn sidebar_max_width(&self) -> f32 {
-        let count = usize::from(!self.dock_panels(DockSlot::Left).is_empty())
-            + usize::from(!self.dock_panels(DockSlot::Right).is_empty());
+        let count = usize::from(self.dock_has_panels(DockSlot::Left))
+            + usize::from(self.dock_has_panels(DockSlot::Right));
         let count = count.max(1) as f32;
         let (w, _) = self.app_body_pixels();
         ((w - MIN_WORKSPACE_W) / count).max(SIDEBAR_MIN)
@@ -2956,7 +3028,7 @@ impl EdgeTermApp {
         } else {
             self.settings.bottom_height.clamp(BOTTOM_MIN, BOTTOM_MAX)
         };
-        if self.dock_panels(DockSlot::Bottom).is_empty() {
+        if !self.dock_has_panels(DockSlot::Bottom) {
             return raw;
         }
         raw.min(self.bottom_drag_max().max(SENDER_COMPACT_H))
@@ -2972,17 +3044,17 @@ impl EdgeTermApp {
     /// removed. Docks meet the workspace edge to edge with no splitter gap.
     pub fn workspace_pixels(&self) -> (f32, f32) {
         let (w, h) = self.app_body_pixels();
-        let left = if !self.dock_panels(DockSlot::Left).is_empty() {
+        let left = if self.dock_has_panels(DockSlot::Left) {
             self.sidebar_width_px(DockSlot::Left)
         } else {
             0.0
         };
-        let right = if !self.dock_panels(DockSlot::Right).is_empty() {
+        let right = if self.dock_has_panels(DockSlot::Right) {
             self.sidebar_width_px(DockSlot::Right)
         } else {
             0.0
         };
-        let bottom = if !self.dock_panels(DockSlot::Bottom).is_empty() {
+        let bottom = if self.dock_has_panels(DockSlot::Bottom) {
             self.bottom_dock_height()
         } else {
             0.0
@@ -3027,8 +3099,26 @@ impl EdgeTermApp {
     }
 
     pub fn refresh_terminal_cell_width(&mut self, cx: &App) {
+        let font_family = self.settings.font_family.as_deref();
+        let font_size = self.settings.font_size;
+        let unchanged = self
+            .terminal_cell_key
+            .as_ref()
+            .is_some_and(|(family, monospace, size)| {
+                family.as_deref() == font_family
+                    && monospace == &self.monospace_family
+                    && *size == font_size
+            });
+        if unchanged {
+            return;
+        }
         let text_system = cx.text_system();
         self.terminal_cell_w = self.measure_terminal_cell_width(text_system.as_ref());
+        self.terminal_cell_key = Some((
+            self.settings.font_family.clone(),
+            self.monospace_family.clone(),
+            font_size,
+        ));
     }
 
     pub fn terminal_cell_width(&self) -> f32 {
@@ -3181,36 +3271,32 @@ impl EdgeTermApp {
 
     pub fn handle_core_event(&mut self, event: CoreEvent, cx: &mut Context<Self>) {
         match event {
-            CoreEvent::Output { id, data } => {
+            CoreEvent::Output { id, mut data } => {
                 // Control mode owns the byte stream while tmux integration is
                 // active; a file transfer sentry must not read it.
-                let terminal_bytes = if let Some(session) = self.sessions.get(&id) {
+                if let Some(session) = self.sessions.get(&id) {
                     let tmux_active = session.tmux.as_ref().is_some_and(|tmux| tmux.visible);
-                    if tmux_active {
-                        data.clone()
-                    } else if session.xmodem.is_active() {
-                        session.xmodem.consume(&data);
-                        Vec::new()
-                    } else {
-                        session.zmodem.consume(&data)
+                    if !tmux_active {
+                        if session.xmodem.is_active() {
+                            session.xmodem.consume(&data);
+                            data.clear();
+                        } else {
+                            data = session.zmodem.consume(&data);
+                        }
                     }
                 } else {
-                    Vec::new()
-                };
-                if !terminal_bytes.is_empty() {
-                    let is_active = self.active_session_id().as_deref() == Some(id.as_str());
-                    self.feed_session_output(&id, &terminal_bytes, is_active, cx);
+                    data.clear();
+                }
+                if !data.is_empty() {
+                    let is_active = self.active_session_id_ref() == Some(id.as_str());
+                    self.feed_session_output(&id, &data, is_active, cx);
                 }
             }
             CoreEvent::State { id, state, message } => {
                 let lang = self.lang().to_string();
                 let message =
                     message.map(|message| crate::i18n::localize_diagnostic_text(&lang, &message));
-                let closed_line = format!(
-                    "\r\n{} {}\r\n",
-                    crate::i18n::t(&lang, "[session closed]"),
-                    crate::i18n::t(&lang, "Press Enter to reconnect.")
-                );
+                let closed_line = closed_session_line(&lang);
                 let error_line = message.as_ref().map(|message| {
                     format!(
                         "\r\n{}\r\n",
@@ -3226,19 +3312,12 @@ impl EdgeTermApp {
                     match state.as_str() {
                         "connected" => {
                             session.state = ConnState::Connected;
-                            if message.is_some() {
-                                session.message = message;
-                            }
+                            session.message = message;
                         }
                         "closed" => {
                             session.state = ConnState::Closed;
                             session.message = message.clone();
-                            session.clear_activity();
-                            session.xmodem.session_ended();
-                            session.zmodem.session_ended();
-                            if let Some(tmux) = session.tmux.as_mut() {
-                                tmux.disconnect();
-                            }
+                            session.connection_ended();
                             if let Some(term) = session.term.as_mut() {
                                 term.process(closed_line.as_bytes());
                             }
@@ -3247,12 +3326,7 @@ impl EdgeTermApp {
                             session.state = ConnState::Error;
                             session.message = message.clone();
                             failure_message = message;
-                            session.clear_activity();
-                            session.xmodem.session_ended();
-                            session.zmodem.session_ended();
-                            if let Some(tmux) = session.tmux.as_mut() {
-                                tmux.disconnect();
-                            }
+                            session.connection_ended();
                             if let Some(term) = session.term.as_mut()
                                 && let Some(line) = &error_line
                             {
@@ -3311,37 +3385,47 @@ impl EdgeTermApp {
         cx: &mut Context<Self>,
     ) {
         let mut clipboard_writes = Vec::new();
+        let mut removed_panes = Vec::new();
         let transfer_active = self
             .sessions
             .get(id)
             .is_some_and(|session| session.is_transfer_active());
         if let Some(session) = self.sessions.get_mut(id) {
-            let mut base_chunks = Vec::new();
-            if let Some(tmux) = session.tmux.as_mut() {
-                tmux.receive(data, &mut base_chunks, transfer_active);
+            let mut tmux_chunks: Vec<Vec<u8>> = Vec::new();
+            let mut joined = Vec::new();
+            let base_data: &[u8] = if let Some(tmux) = session.tmux.as_mut() {
+                tmux.receive(data, &mut tmux_chunks, transfer_active);
+                removed_panes = tmux.take_removed_panes();
+                match tmux_chunks.len() {
+                    0 => &[],
+                    1 => &tmux_chunks[0],
+                    _ => {
+                        let total: usize = tmux_chunks.iter().map(Vec::len).sum();
+                        joined.reserve(total);
+                        for chunk in &tmux_chunks {
+                            joined.extend_from_slice(chunk);
+                        }
+                        &joined
+                    }
+                }
             } else {
-                base_chunks.push(data.to_vec());
-            }
-            let mut base_data = Vec::new();
-            for chunk in base_chunks {
-                base_data.extend_from_slice(&chunk);
-            }
+                data
+            };
             if session.ai_session && session.ai_turn {
                 session.ai_last_activity_at = Some(std::time::Instant::now());
             }
-            clipboard_writes = session.osc52.feed(&base_data);
+            clipboard_writes = session.osc52.feed(base_data);
             let was_running = session.command_activity == CommandActivity::Running;
             let mut markers = Vec::new();
             let mut new_cwd = None;
             let mut prompt_returned = false;
             let mut responses = Vec::new();
             if let Some(term) = session.term.as_mut() {
-                term.process(&base_data);
+                session.scrollback_len = term.process(base_data);
                 new_cwd = term.take_cwd();
                 markers = term.take_markers();
                 responses = term.take_responses();
                 let _ = term.take_title();
-                session.scrollback_len = term.total_scrollback();
                 if was_running && let Some(line) = term.cursor_line_text() {
                     prompt_returned = is_input_prompt(&line);
                 }
@@ -3376,12 +3460,18 @@ impl EdgeTermApp {
                 session.finish_command(is_active);
             }
         }
+        if !removed_panes.is_empty() {
+            let mut bounds = self.tmux_pane_bounds.lock();
+            for pane in removed_panes {
+                bounds.remove(&pane);
+            }
+        }
         for text in clipboard_writes {
             self.program_clipboard_write(id, text, cx);
         }
         if self.find.open
             && !self.find.applied.is_empty()
-            && self.active_session_id().as_deref() == Some(id)
+            && self.active_session_id_ref() == Some(id)
         {
             self.schedule_find_refresh(cx);
         }
@@ -3494,7 +3584,7 @@ impl EdgeTermApp {
             loop {
                 cx.background_executor().timer(wait).await;
                 let outcome = this.update(cx, |app, cx| {
-                    let active = app.active_session_id().as_deref() == Some(session_id.as_str());
+                    let active = app.active_session_id_ref() == Some(session_id.as_str());
                     let session = app.sessions.get_mut(&session_id)?;
                     if !session.ai_session || !session.ai_turn {
                         return None;
@@ -3562,7 +3652,7 @@ impl EdgeTermApp {
                 }
             }
             TransferEvent::ToTerminal { session_id, bytes } => {
-                let is_active = self.active_session_id().as_deref() == Some(session_id.as_str());
+                let is_active = self.active_session_id_ref() == Some(session_id.as_str());
                 self.feed_session_output(&session_id, &bytes, is_active, cx);
             }
             TransferEvent::ZmodemOffer {
@@ -3683,10 +3773,6 @@ impl EdgeTermApp {
                 }
             } else if let Some(chord) = chord_from_key(key, mods) {
                 self.record_shortcut(chord, cx);
-            } else if key == "escape"
-                && let Some(Dialog::Shortcuts { recording, .. }) = self.dialog.as_mut()
-            {
-                *recording = None;
             }
             cx.notify();
             return;
@@ -4101,10 +4187,7 @@ impl EdgeTermApp {
         {
             return;
         }
-        if self.tmux_active_pane_mut(&session_id).is_some() {
-            self.run_tmux_find(session_id, forward, incremental, cx);
-            return;
-        }
+        let use_tmux = self.tmux_active_pane_mut(&session_id).is_some();
         let query = self.find.query.value.clone();
         let options = self.find.options;
         let scope = self.find.scope;
@@ -4135,15 +4218,29 @@ impl EdgeTermApp {
             return;
         }
 
-        let outcome = self
-            .sessions
-            .get_mut(&session_id)
-            .and_then(|session| session.term.as_mut())
-            .map(|term| term.search_buffer(&query, options, scope));
+        let navigation = (!incremental).then(|| {
+            let from = if forward {
+                anchor.map(|range| range.1)
+            } else {
+                anchor.map(|range| range.0)
+            };
+            (from, forward)
+        });
+        let outcome = if use_tmux {
+            self.tmux_active_pane_mut(&session_id).map(|pane| {
+                pane.view
+                    .search_buffer_with_navigation(&query, options, scope, navigation)
+            })
+        } else {
+            self.sessions
+                .get_mut(&session_id)
+                .and_then(|session| session.term.as_mut())
+                .map(|term| term.search_buffer_with_navigation(&query, options, scope, navigation))
+        };
         let Some(outcome) = outcome else {
             return;
         };
-        let (matches, _total_rows, scrollback_len) = match outcome {
+        let (matches, _total_rows, scrollback_len, next) = match outcome {
             Ok(result) => result,
             Err(error) => {
                 self.find.error = Some(error);
@@ -4159,28 +4256,16 @@ impl EdgeTermApp {
         self.find.match_count = matches.len();
 
         // The stored list is capped at the highlight limit. When it is full,
-        // stepping rescans the buffer so navigation keeps moving past it.
+        // stepping uses the next match found past the cap on the same snapshot.
         let capped = matches.len() >= crate::find::SEARCH_HIGHLIGHT_LIMIT && !incremental;
-        let mut extra: Option<FindMatch> = None;
+        let extra: Option<FindMatch> = next.filter(|_| capped);
         let target = if matches.is_empty() {
             -1
         } else if capped {
-            let from = if forward {
-                anchor.map(|range| range.1)
+            if extra.is_some() {
+                matches.len() as i32
             } else {
-                anchor.map(|range| range.0)
-            };
-            let scanned = self
-                .sessions
-                .get_mut(&session_id)
-                .and_then(|session| session.term.as_mut())
-                .map(|term| term.find_next_match(&query, options, scope, from, forward));
-            match scanned {
-                Some(Ok(Some(matched))) => {
-                    extra = Some(matched);
-                    matches.len() as i32
-                }
-                _ => -1,
+                -1
             }
         } else {
             let mut chosen: Option<usize> = None;
@@ -4238,193 +4323,56 @@ impl EdgeTermApp {
                 matched.start.0,
                 matched.end.0.saturating_sub(1).max(matched.start.0),
             );
-            let cols = if let Some(session) = self.sessions.get_mut(&session_id)
-                && let Some(term) = session.term.as_mut()
-            {
-                term.reveal_abs_range(start_abs, end_abs, scrollback_len);
-                session.scrollback_len = scrollback_len;
-                Some(term.cols)
-            } else {
-                None
-            };
-            if let (Some(cols), Some(first), Some(last)) =
-                (cols, matched.segments.first(), matched.segments.last())
-            {
-                let r1 = first.row;
-                let c1 = first.start_col.min(cols.saturating_sub(1));
-                let r2 = last.row;
-                let c2 = last.end_col.saturating_sub(1).min(cols.saturating_sub(1));
-                if let Some(session) = self.sessions.get_mut(&session_id) {
-                    session.selection = Some(((r1, c1), (r2, c2)));
+            if use_tmux {
+                let cols = if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
+                    pane.view
+                        .reveal_abs_range(start_abs, end_abs, scrollback_len);
+                    Some(pane.view.cols)
+                } else {
+                    None
+                };
+                if let (Some(cols), Some(first), Some(last)) =
+                    (cols, matched.segments.first(), matched.segments.last())
+                {
+                    let r1 = first.row;
+                    let c1 = first.start_col.min(cols.saturating_sub(1));
+                    let r2 = last.row;
+                    let c2 = last.end_col.saturating_sub(1).min(cols.saturating_sub(1));
+                    if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
+                        pane.selection = Some(((r1, c1), (r2, c2)));
+                    }
+                    self.find.last_find_selection = Some((matched.start, matched.end));
                 }
-                self.find.last_find_selection = Some((matched.start, matched.end));
+            } else {
+                let cols = if let Some(session) = self.sessions.get_mut(&session_id)
+                    && let Some(term) = session.term.as_mut()
+                {
+                    term.reveal_abs_range(start_abs, end_abs, scrollback_len);
+                    session.scrollback_len = scrollback_len;
+                    Some(term.cols)
+                } else {
+                    None
+                };
+                if let (Some(cols), Some(first), Some(last)) =
+                    (cols, matched.segments.first(), matched.segments.last())
+                {
+                    let r1 = first.row;
+                    let c1 = first.start_col.min(cols.saturating_sub(1));
+                    let r2 = last.row;
+                    let c2 = last.end_col.saturating_sub(1).min(cols.saturating_sub(1));
+                    if let Some(session) = self.sessions.get_mut(&session_id) {
+                        session.selection = Some(((r1, c1), (r2, c2)));
+                    }
+                    self.find.last_find_selection = Some((matched.start, matched.end));
+                }
+            }
+        } else if use_tmux {
+            if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
+                pane.selection = None;
+                self.find.last_find_selection = None;
             }
         } else if let Some(session) = self.sessions.get_mut(&session_id) {
             session.selection = None;
-            self.find.last_find_selection = None;
-        }
-        cx.notify();
-    }
-
-    /// Find inside the active tmux pane, mirroring `run_find`.
-    fn run_tmux_find(
-        &mut self,
-        session_id: String,
-        forward: bool,
-        incremental: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let query = self.find.query.value.clone();
-        let options = self.find.options;
-        let scope = self.find.scope;
-        let previous_active = self.find.active;
-        let previous_span = if previous_active >= 0 {
-            self.find
-                .matches
-                .get(previous_active as usize)
-                .map(|matched| (matched.start, matched.end))
-        } else {
-            None
-        };
-        let anchor = self.find_selection_abs();
-        if anchor != self.find.last_find_selection
-            && let Some(range) = anchor
-        {
-            self.find.replaced = Some(range);
-        }
-        self.find.applied = query.clone();
-
-        if query.is_empty() {
-            self.find.error = None;
-            self.find.matches.clear();
-            self.find.match_count = 0;
-            self.find.active = -1;
-            self.find.highlight = build_find_highlight(&[], -1, scope);
-            cx.notify();
-            return;
-        }
-
-        let outcome = self
-            .tmux_active_pane_mut(&session_id)
-            .map(|pane| pane.view.search_buffer(&query, options, scope));
-        let Some(outcome) = outcome else {
-            return;
-        };
-        let (matches, _total_rows, scrollback_len) = match outcome {
-            Ok(result) => result,
-            Err(error) => {
-                self.find.error = Some(error);
-                self.find.matches.clear();
-                self.find.match_count = 0;
-                self.find.active = -1;
-                self.find.highlight = build_find_highlight(&[], -1, scope);
-                cx.notify();
-                return;
-            }
-        };
-        self.find.error = None;
-        self.find.match_count = matches.len();
-
-        // The stored list is capped at the highlight limit. When it is full,
-        // stepping rescans the buffer so navigation keeps moving past it.
-        let capped = matches.len() >= crate::find::SEARCH_HIGHLIGHT_LIMIT && !incremental;
-        let mut extra: Option<FindMatch> = None;
-        let target = if matches.is_empty() {
-            -1
-        } else if capped {
-            let from = if forward {
-                anchor.map(|range| range.1)
-            } else {
-                anchor.map(|range| range.0)
-            };
-            let scanned = self.tmux_active_pane_mut(&session_id).map(|pane| {
-                pane.view
-                    .find_next_match(&query, options, scope, from, forward)
-            });
-            match scanned {
-                Some(Ok(Some(matched))) => {
-                    extra = Some(matched);
-                    matches.len() as i32
-                }
-                _ => -1,
-            }
-        } else {
-            let mut chosen: Option<usize> = None;
-            if incremental && let Some(span) = previous_span {
-                chosen = matches
-                    .iter()
-                    .position(|matched| (matched.start, matched.end) == span);
-            }
-            if chosen.is_none() {
-                let anchor_start = anchor.map(|range| range.0);
-                let anchor_end = anchor.map(|range| range.1);
-                if forward {
-                    let from = if incremental {
-                        anchor_start
-                    } else {
-                        anchor_end
-                    };
-                    chosen = from.and_then(|position| {
-                        matches.iter().position(|matched| matched.start >= position)
-                    });
-                    if chosen.is_none() {
-                        chosen = Some(0);
-                    }
-                } else {
-                    if incremental && let Some(position) = anchor_start {
-                        chosen = matches.iter().position(|matched| matched.start == position);
-                    }
-                    if chosen.is_none() {
-                        chosen = anchor_start.and_then(|position| {
-                            matches.iter().rposition(|matched| matched.start < position)
-                        });
-                        if chosen.is_none() {
-                            chosen = Some(matches.len() - 1);
-                        }
-                    }
-                }
-            }
-            chosen.map(|index| index as i32).unwrap_or(-1)
-        };
-
-        self.find.matches = matches;
-        let highlight_index = if (target as usize) < self.find.matches.len() {
-            target
-        } else {
-            -1
-        };
-        self.find.active = highlight_index;
-        self.find.highlight = build_find_highlight(&self.find.matches, highlight_index, scope);
-
-        if target >= 0 {
-            let matched = extra
-                .clone()
-                .unwrap_or_else(|| self.find.matches[target as usize].clone());
-            let (start_abs, end_abs) = (
-                matched.start.0,
-                matched.end.0.saturating_sub(1).max(matched.start.0),
-            );
-            let cols = if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
-                pane.view
-                    .reveal_abs_range(start_abs, end_abs, scrollback_len);
-                Some(pane.view.cols)
-            } else {
-                None
-            };
-            if let (Some(cols), Some(first), Some(last)) =
-                (cols, matched.segments.first(), matched.segments.last())
-            {
-                let r1 = first.row;
-                let c1 = first.start_col.min(cols.saturating_sub(1));
-                let r2 = last.row;
-                let c2 = last.end_col.saturating_sub(1).min(cols.saturating_sub(1));
-                if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
-                    pane.selection = Some(((r1, c1), (r2, c2)));
-                }
-                self.find.last_find_selection = Some((matched.start, matched.end));
-            }
-        } else if let Some(pane) = self.tmux_active_pane_mut(&session_id) {
-            pane.selection = None;
             self.find.last_find_selection = None;
         }
         cx.notify();
@@ -4663,17 +4611,7 @@ impl EdgeTermApp {
         }
         let seed = self.find_selection_text();
         self.find.query = EditableText::new(seed.clone());
-        self.find.applied.clear();
-        self.find.matches.clear();
-        self.find.match_count = 0;
-        self.find.active = -1;
-        self.find.highlight = FindHighlight::default();
-        self.find.scope = None;
-        self.find.in_selection = false;
-        self.find.notice = None;
-        self.find.error = None;
-        self.find.replaced = None;
-        self.find.last_find_selection = None;
+        self.reset_find_search();
         self.find.select_query = false;
         self.find.open = true;
         self.focus_kind = FocusKind::Find;

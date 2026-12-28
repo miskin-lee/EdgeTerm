@@ -5,7 +5,7 @@
 //! per (theme background, text) because a frame reads the same rows again.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use fancy_regex::{Captures, Regex};
 use parking_lot::Mutex;
@@ -323,24 +323,112 @@ fn bands_for(bg: u32, palette: &Palette) -> Bands {
     }
 }
 
-type SemanticCacheKey = (u32, u8, String);
-type SemanticCache = LazyLock<Mutex<HashMap<SemanticCacheKey, SemanticLine>>>;
+struct CacheEntry {
+    term_bg: u32,
+    engine: u8,
+    text: String,
+    last_used: u64,
+    line: Arc<SemanticLine>,
+}
 
-static CACHE: SemanticCache = LazyLock::new(|| Mutex::new(HashMap::new()));
+struct SemanticCache {
+    entries: HashMap<u64, Vec<CacheEntry>>,
+    count: usize,
+    tick: u64,
+}
 
-pub fn semantic_line(text: &str, term_bg: u32, mode: ThemeMode) -> SemanticLine {
+impl SemanticCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            count: 0,
+            tick: 0,
+        }
+    }
+
+    fn hash_key(term_bg: u32, engine: u8, text: &str) -> u64 {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        let mut mix = |bytes: &[u8]| {
+            for byte in bytes {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        };
+        mix(&term_bg.to_le_bytes());
+        mix(&[engine]);
+        mix(text.as_bytes());
+        hash
+    }
+
+    fn get(&mut self, term_bg: u32, engine: u8, text: &str) -> Option<Arc<SemanticLine>> {
+        let hash = Self::hash_key(term_bg, engine, text);
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let bucket = self.entries.get_mut(&hash)?;
+        let entry = bucket.iter_mut().find(|entry| {
+            entry.term_bg == term_bg && entry.engine == engine && entry.text == text
+        })?;
+        entry.last_used = tick;
+        Some(entry.line.clone())
+    }
+
+    fn insert(&mut self, term_bg: u32, engine: u8, text: &str, line: Arc<SemanticLine>) {
+        if self.count >= 2048 {
+            self.evict_oldest_half();
+        }
+        let hash = Self::hash_key(term_bg, engine, text);
+        self.tick = self.tick.wrapping_add(1);
+        let bucket = self.entries.entry(hash).or_default();
+        if let Some(entry) = bucket
+            .iter_mut()
+            .find(|entry| entry.term_bg == term_bg && entry.engine == engine && entry.text == text)
+        {
+            entry.line = line;
+            entry.last_used = self.tick;
+            return;
+        }
+        bucket.push(CacheEntry {
+            term_bg,
+            engine,
+            text: text.to_string(),
+            last_used: self.tick,
+            line,
+        });
+        self.count += 1;
+    }
+
+    fn evict_oldest_half(&mut self) {
+        let mut all: Vec<(u64, CacheEntry)> = self
+            .entries
+            .drain()
+            .flat_map(|(hash, bucket)| bucket.into_iter().map(move |entry| (hash, entry)))
+            .collect();
+        all.sort_by_key(|(_, entry)| entry.last_used);
+        let keep = all.len() / 2;
+        let drop_count = all.len() - keep;
+        for (hash, entry) in all.into_iter().skip(drop_count) {
+            self.entries.entry(hash).or_default().push(entry);
+        }
+        self.count = keep;
+    }
+}
+
+static CACHE: LazyLock<Mutex<SemanticCache>> = LazyLock::new(|| Mutex::new(SemanticCache::new()));
+static EMPTY_LINE: LazyLock<Arc<SemanticLine>> =
+    LazyLock::new(|| Arc::new(SemanticLine::default()));
+
+pub fn semantic_line(text: &str, term_bg: u32, mode: ThemeMode) -> Arc<SemanticLine> {
     if text.is_empty() || text.len() > 4000 {
-        return SemanticLine::default();
+        return EMPTY_LINE.clone();
     }
     let engine = match mode {
         ThemeMode::SerialxDark | ThemeMode::SerialxLight => 1,
         ThemeMode::Dark | ThemeMode::Light => 0,
     };
-    let key = (term_bg, engine, text.to_string());
-    if let Some(line) = CACHE.lock().get(&key) {
-        return line.clone();
+    if let Some(line) = CACHE.lock().get(term_bg, engine, text) {
+        return line;
     }
-    let line = match mode {
+    let line = Arc::new(match mode {
         ThemeMode::SerialxDark => serialx_line(text, false),
         ThemeMode::SerialxLight => serialx_line(text, true),
         ThemeMode::Dark | ThemeMode::Light => {
@@ -348,12 +436,8 @@ pub fn semantic_line(text: &str, term_bg: u32, mode: ThemeMode) -> SemanticLine 
             let bands = bands_for(term_bg, &palette);
             windterm_line(text, &palette, &bands)
         }
-    };
-    let mut cache = CACHE.lock();
-    if cache.len() > 1024 {
-        cache.clear();
-    }
-    cache.insert(key, line.clone());
+    });
+    CACHE.lock().insert(term_bg, engine, text, line.clone());
     line
 }
 

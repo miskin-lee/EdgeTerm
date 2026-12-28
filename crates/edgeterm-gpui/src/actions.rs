@@ -670,12 +670,22 @@ impl EdgeTermApp {
             self.save_settings();
         }
         // Scrollback only feeds the parser when a session is built, so tell
-        // every open terminal about the new limit now.
+        // every open terminal about the new limit now. Terminals with existing
+        // history can only pick it up after being reopened.
         let scrollback = self.settings.terminal_scrollback as usize;
+        let mut deferred = false;
         for session in self.sessions.values_mut() {
             if let Some(term) = session.term.as_mut() {
-                term.set_scrollback_limit(scrollback);
+                deferred |= !term.set_scrollback_limit(scrollback);
             }
+            if let Some(tmux) = session.tmux.as_mut() {
+                deferred |= !tmux.set_scrollback_limit(scrollback);
+            }
+        }
+        if deferred {
+            self.toast(
+                "Scrollback limit applies to new terminals; reopen a tab to change its history.",
+            );
         }
         self.sync_controller_languages();
         self.refresh_terminal_sizes(cx);

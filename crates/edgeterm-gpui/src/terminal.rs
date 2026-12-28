@@ -1,6 +1,6 @@
 //! Terminal screen state backed by `vt100` and the theme palettes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU16;
 
 use encoding_rs::Encoding;
@@ -423,7 +423,7 @@ pub struct TerminalView {
     /// not replaced twice; rebuilt whenever the encoding changes.
     decoder: Option<encoding_rs::Decoder>,
     /// When each buffer line was written, keyed by absolute buffer row.
-    line_times: HashMap<usize, i64>,
+    line_times: BTreeMap<usize, i64>,
     last_line_mark: usize,
     /// Scrollback length as of the last `process`, for rendering.
     scrollback_total: usize,
@@ -448,11 +448,19 @@ impl TerminalView {
             cols,
             rows,
             scrollback,
-            decoder: encoding
-                .and_then(|label| Encoding::for_label(label.as_bytes()))
-                .filter(|encoding| *encoding != encoding_rs::UTF_8)
-                .map(|encoding| encoding.new_decoder_without_bom_handling()),
-            line_times: HashMap::new(),
+            decoder: encoding.and_then(|label| match Encoding::for_label(label.as_bytes()) {
+                Some(encoding) if encoding != encoding_rs::UTF_8 => {
+                    Some(encoding.new_decoder_without_bom_handling())
+                }
+                Some(_) => None,
+                None => {
+                    edgeterm_core::log_error!(
+                        "EdgeTerm: unknown terminal encoding label {label}; using UTF-8"
+                    );
+                    None
+                }
+            }),
+            line_times: BTreeMap::new(),
             last_line_mark: 0,
             scrollback_total: 0,
             osc_filter: SystemdOscFilter::default(),
@@ -461,21 +469,25 @@ impl TerminalView {
     }
 
     /// Remembers a new scrollback limit. `vt100` fixes the limit when the
-    /// parser is built, so an open session keeps its buffer until it is
-    /// reopened, and a session without history adopts the limit at once.
-    pub fn set_scrollback_limit(&mut self, scrollback: usize) {
+    /// parser is built, so a session without history adopts the limit at
+    /// once, while an open session with history keeps its buffer until it is
+    /// reopened. Returns whether the running terminal now uses the limit.
+    pub fn set_scrollback_limit(&mut self, scrollback: usize) -> bool {
         let limit = scrollback.min(200_000);
         if limit == self.scrollback {
-            return;
+            return true;
         }
-        self.scrollback = limit;
         if self.parser.screen().scrollback() == 0 && self.line_times.is_empty() {
+            self.scrollback = limit;
             self.parser = vt100::Parser::new_with_callbacks(
                 NonZeroU16::new(self.rows).unwrap_or(NonZeroU16::MIN),
                 NonZeroU16::new(self.cols).unwrap_or(NonZeroU16::MIN),
                 self.scrollback,
                 TermCallbacks::default(),
             );
+            true
+        } else {
+            false
         }
     }
 
@@ -557,7 +569,9 @@ impl TerminalView {
         self.contexts.last()
     }
 
-    pub fn process(&mut self, bytes: &[u8]) {
+    /// Feeds output to the screen and returns the current scrollback total so
+    /// callers can update their cached value without flipping the viewport again.
+    pub fn process(&mut self, bytes: &[u8]) -> usize {
         let (filtered, contexts) = self.osc_filter.filter(bytes);
         for payload in contexts {
             self.apply_osc3008(&payload);
@@ -576,12 +590,13 @@ impl TerminalView {
                 }
             }
         }
-        self.stamp_lines();
+        self.stamp_lines()
     }
 
     /// Records the current time for every buffer line the last read filled in,
-    /// mirroring the gutter timestamps in `terminal.ts`.
-    fn stamp_lines(&mut self) {
+    /// mirroring the gutter timestamps in `terminal.ts`, and returns the
+    /// scrollback total.
+    fn stamp_lines(&mut self) -> usize {
         let now = chrono::Local::now().timestamp_millis();
         let total = self.total_scrollback();
         self.scrollback_total = total;
@@ -593,7 +608,14 @@ impl TerminalView {
         }
         self.last_line_mark = cursor_abs;
         let oldest = cursor_abs.saturating_sub(50_000);
-        self.line_times.retain(|row, _| *row >= oldest);
+        if self
+            .line_times
+            .first_key_value()
+            .is_some_and(|(row, _)| *row < oldest)
+        {
+            self.line_times = self.line_times.split_off(&oldest);
+        }
+        total
     }
 
     /// The time the line at `abs_row` was written, if it is still recorded.
@@ -661,21 +683,7 @@ impl TerminalView {
         let (cursor_row, cursor_col) = screen.cursor_position();
         // vt100 does not expose wrapped flags per row; take the cursor row
         // from column 0 up to the cursor.
-        let mut text = String::new();
-        for col in 0..=cursor_col.min(self.cols.saturating_sub(1)) {
-            if let Some(cell) = screen.cell(cursor_row, col) {
-                if cell.is_wide_continuation() {
-                    continue;
-                }
-                let contents = cell.contents();
-                if contents.is_empty() {
-                    text.push(' ');
-                } else {
-                    text.push_str(contents);
-                }
-            }
-        }
-        Some(text)
+        Some(row_text(screen, cursor_row, 0, cursor_col, self.cols))
     }
 
     /// Text of an absolute buffer selection. A soft-wrapped row continues the
@@ -763,9 +771,10 @@ impl TerminalView {
         }
         let is_word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.';
         let at = |col: u16| -> Option<char> {
+            let index = chars.partition_point(|(_, cell_col)| *cell_col < col);
             chars
-                .iter()
-                .find(|(_, cell_col)| *cell_col == col)
+                .get(index)
+                .filter(|(_, cell_col)| *cell_col == col)
                 .map(|(ch, _)| *ch)
         };
         let current = at(col)?;
@@ -927,51 +936,76 @@ impl TerminalView {
     }
 
     /// Searches the full buffer (scrollback + visible screen) and maps results back to absolute rows/columns.
+    #[cfg(test)]
     pub fn search_buffer(
         &mut self,
         query: &str,
         options: FindOptions,
         scope: Option<FindScope>,
     ) -> Result<(Vec<FindMatch>, usize, usize), String> {
+        let (matches, total_rows, scrollback_len, _) =
+            self.search_buffer_with_navigation(query, options, scope, None)?;
+        Ok((matches, total_rows, scrollback_len))
+    }
+
+    /// Searches once and, when navigation is requested, also selects the next
+    /// (or previous) match past the highlight cap on the same snapshot.
+    pub fn search_buffer_with_navigation(
+        &mut self,
+        query: &str,
+        options: FindOptions,
+        scope: Option<FindScope>,
+        navigation: Option<(Option<(usize, u16)>, bool)>,
+    ) -> Result<(Vec<FindMatch>, usize, usize, Option<FindMatch>), String> {
         let snapshot = self.build_snapshot();
+        if let Some((from, forward)) = navigation {
+            let mut matches = Vec::new();
+            let mut raw_spans = 0usize;
+            let mut first: Option<FindMatch> = None;
+            let mut last: Option<FindMatch> = None;
+            let mut candidate: Option<FindMatch> = None;
+            find::scan_matches(&snapshot.text, query, options, |span| {
+                let in_page = raw_spans < find::SEARCH_HIGHLIGHT_LIMIT;
+                raw_spans += 1;
+                let Some(matched) = snapshot.to_match(span, scope) else {
+                    return true;
+                };
+                if in_page {
+                    matches.push(matched.clone());
+                }
+                if first.is_none() {
+                    first = Some(matched.clone());
+                }
+                match (from, forward) {
+                    (Some(position), true) => {
+                        if matched.start >= position && candidate.is_none() {
+                            candidate = Some(matched.clone());
+                        }
+                    }
+                    (Some(position), false) => {
+                        if matched.start < position {
+                            candidate = Some(matched.clone());
+                        }
+                    }
+                    (None, _) => {}
+                }
+                last = Some(matched);
+                true
+            })?;
+            let next = match (from, forward) {
+                (Some(_), true) => candidate.or(first),
+                (Some(_), false) => candidate.or(last),
+                (None, true) => first,
+                (None, false) => last,
+            };
+            return Ok((matches, snapshot.total_rows, snapshot.scrollback_len, next));
+        }
         let spans = find::find_matches(&snapshot.text, query, options)?;
         let matches = spans
             .into_iter()
             .filter_map(|span| snapshot.to_match(span, scope))
             .collect();
-        Ok((matches, snapshot.total_rows, snapshot.scrollback_len))
-    }
-
-    /// Finds the next (or previous) match in the whole buffer after `from`,
-    /// scanning past the highlight cap so navigation never stops at 1000.
-    pub fn find_next_match(
-        &mut self,
-        query: &str,
-        options: FindOptions,
-        scope: Option<FindScope>,
-        from: Option<(usize, u16)>,
-        forward: bool,
-    ) -> Result<Option<FindMatch>, String> {
-        let snapshot = self.build_snapshot();
-        let spans = find::find_matches_limited(&snapshot.text, query, options, usize::MAX)?;
-        let matches: Vec<FindMatch> = spans
-            .into_iter()
-            .filter_map(|span| snapshot.to_match(span, scope))
-            .collect();
-        let chosen = match (from, forward) {
-            (Some(position), true) => matches
-                .iter()
-                .find(|matched| matched.start >= position)
-                .or_else(|| matches.first()),
-            (Some(position), false) => matches
-                .iter()
-                .rev()
-                .find(|matched| matched.start < position)
-                .or_else(|| matches.last()),
-            (None, true) => matches.first(),
-            (None, false) => matches.last(),
-        };
-        Ok(chosen.cloned())
+        Ok((matches, snapshot.total_rows, snapshot.scrollback_len, None))
     }
 
     fn build_snapshot(&mut self) -> BufferSnapshot {
@@ -1068,6 +1102,18 @@ impl TerminalView {
         let mut byte_to_col: Vec<usize> = Vec::with_capacity(cols * 2 + 1);
         let mut fg_sem: Vec<Option<(u32, bool)>> = vec![None; cols];
         let mut bg_sem: Vec<Option<u32>> = vec![None; cols];
+        struct CachedCell<'a> {
+            col: u16,
+            cols: u16,
+            contents: &'a str,
+            fgcolor: vt100::Color,
+            bgcolor: vt100::Color,
+            bold: bool,
+            italic: bool,
+            underline: bool,
+            inverse: bool,
+        }
+        let mut cells: Vec<CachedCell<'_>> = Vec::with_capacity(cols);
         for row in 0..self.rows {
             let abs_row = top_abs + row as usize;
             marks.fill(0);
@@ -1076,6 +1122,7 @@ impl TerminalView {
             byte_to_col.clear();
             fg_sem.fill(None);
             bg_sem.fill(None);
+            cells.clear();
             if let Some(highlight) = find {
                 if let Some(segments) = highlight.rows.get(&abs_row) {
                     for (start_col, end_col, match_index) in segments {
@@ -1131,6 +1178,17 @@ impl TerminalView {
                         }
                     }
                 }
+                cells.push(CachedCell {
+                    col,
+                    cols: if cell.is_wide() { 2 } else { 1 },
+                    contents,
+                    fgcolor: cell.fgcolor(),
+                    bgcolor: cell.bgcolor(),
+                    bold: cell.bold(),
+                    italic: cell.italic(),
+                    underline: cell.underline(),
+                    inverse: cell.inverse(),
+                });
             }
             byte_to_col.push(cols);
             let trimmed_len = row_text.trim_end().len();
@@ -1170,25 +1228,20 @@ impl TerminalView {
             }
 
             let mut runs: Vec<Run> = Vec::new();
-            for col in 0..self.cols {
-                let Some(cell) = screen.cell(row, col) else {
-                    continue;
-                };
-                if cell.is_wide_continuation() {
-                    continue;
-                }
-                let cell_cols = if cell.is_wide() { 2 } else { 1 };
-                let contents = cell.contents();
-                let semantic_paintable = cell.fgcolor() == vt100::Color::Default
-                    && cell.bgcolor() == vt100::Color::Default
-                    && !cell.inverse()
-                    && !cell.underline();
-                let mut fg = resolve_color(cell.fgcolor(), theme, true);
-                let mut bg = resolve_color(cell.bgcolor(), theme, false);
-                let bold = cell.bold();
-                let italic = cell.italic();
-                let mut underline = cell.underline();
-                if cell.inverse() {
+            for cell in &cells {
+                let col = cell.col;
+                let cell_cols = cell.cols;
+                let contents = cell.contents;
+                let semantic_paintable = cell.fgcolor == vt100::Color::Default
+                    && cell.bgcolor == vt100::Color::Default
+                    && !cell.inverse
+                    && !cell.underline;
+                let mut fg = resolve_color(cell.fgcolor, theme, true);
+                let mut bg = resolve_color(cell.bgcolor, theme, false);
+                let bold = cell.bold;
+                let italic = cell.italic;
+                let mut underline = cell.underline;
+                if cell.inverse {
                     std::mem::swap(&mut fg, &mut bg);
                 }
                 let mark = marks.get(col as usize).copied().unwrap_or(0);
@@ -1230,7 +1283,7 @@ impl TerminalView {
                     && !marked
                     && !in_selection
                     && !is_cursor
-                    && cell.bgcolor() == vt100::Color::Default
+                    && cell.bgcolor == vt100::Color::Default
                 {
                     bg = find_scope_color;
                 }
@@ -1630,6 +1683,34 @@ mod tests {
         view.reveal_abs_range(first_row, first_row, sb_len);
         assert!(view.visible_top_abs(sb_len) <= first_row);
         assert!(first_row < view.visible_top_abs(sb_len) + view.rows as usize);
+    }
+
+    #[test]
+    fn navigation_scans_past_highlight_cap_on_one_snapshot() {
+        let mut view = TerminalView::new(10, 3, None, 2000);
+        for _ in 0..1100 {
+            view.process(b"x\r\n");
+        }
+        let (matches, _, _, next) = view
+            .search_buffer_with_navigation("x", FindOptions::default(), None, Some((None, true)))
+            .unwrap();
+        assert_eq!(matches.len(), crate::find::SEARCH_HIGHLIGHT_LIMIT);
+        assert_eq!(next.unwrap().start, matches[0].start);
+        let after_cap = (Some(matches[matches.len() - 1].end), true);
+        let (_, _, _, next) = view
+            .search_buffer_with_navigation("x", FindOptions::default(), None, Some(after_cap))
+            .unwrap();
+        assert!(next.unwrap().start >= matches[matches.len() - 1].end);
+    }
+
+    #[test]
+    fn scrollback_limit_only_rebuilds_a_terminal_without_history() {
+        let mut view = TerminalView::new(10, 3, None, 10);
+        assert!(view.set_scrollback_limit(100));
+        assert_eq!(view.scrollback, 100);
+        view.process(b"hello\r\n");
+        assert!(!view.set_scrollback_limit(1000));
+        assert_eq!(view.scrollback, 100);
     }
 
     #[test]

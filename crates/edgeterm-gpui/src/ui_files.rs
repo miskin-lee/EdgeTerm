@@ -252,7 +252,11 @@ impl EdgeTermApp {
                 }))
         };
         bar = bar
-            .child(icon("ui/up.svg", self.tr("Up"), ContextAction::FileUp(side.clone())))
+            .child(icon(
+                "ui/up.svg",
+                self.tr("Up"),
+                ContextAction::FileUp(side.clone()),
+            ))
             .child(icon(
                 "ui/home.svg",
                 self.tr("Home"),
@@ -367,7 +371,7 @@ impl EdgeTermApp {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let entries: Vec<FileEntry> = browser.sorted_entries().into_iter().cloned().collect();
+        let entries = browser.sorted_entries();
         let mut list = div().flex().flex_col().py_1();
         if entries.is_empty() {
             list = list.child(
@@ -418,7 +422,7 @@ impl EdgeTermApp {
                         .to_string()
                 })
                 .unwrap_or_default();
-            let (glyph, glyph_color) = file_icon_glyph(&entry, &theme);
+            let (glyph, glyph_color) = file_icon_glyph(entry, &theme);
             let mut tooltip_text = entry.path.clone();
             let mut details: Vec<String> = Vec::new();
             details.push(if entry.is_dir {
@@ -1026,11 +1030,7 @@ impl EdgeTermApp {
                         .id(crate::ui::next_click_id())
                         .tooltip(tip(self.tr("Upload").to_string(), theme))
                         .clickable(cx.listener(move |this, _, _, cx| {
-                            this.upload_selected(
-                                local_for_upload.clone(),
-                                upload_side.clone(),
-                                cx,
-                            );
+                            this.upload_selected(local_for_upload.clone(), upload_side.clone(), cx);
                         })),
                 )
                 .child(

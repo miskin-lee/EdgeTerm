@@ -277,17 +277,17 @@ impl EdgeTermApp {
         if x < 0.0 || x >= w || y < MENU_H || y >= body_bottom {
             return None;
         }
-        let left_w = if !self.dock_panels(DockSlot::Left).is_empty() {
+        let left_w = if self.dock_has_panels(DockSlot::Left) {
             self.sidebar_width_px(DockSlot::Left)
         } else {
             0.0
         };
-        let right_w = if !self.dock_panels(DockSlot::Right).is_empty() {
+        let right_w = if self.dock_has_panels(DockSlot::Right) {
             self.sidebar_width_px(DockSlot::Right)
         } else {
             0.0
         };
-        let bottom_h = if !self.dock_panels(DockSlot::Bottom).is_empty() {
+        let bottom_h = if self.dock_has_panels(DockSlot::Bottom) {
             self.bottom_dock_height()
         } else {
             0.0
@@ -427,30 +427,19 @@ impl EdgeTermApp {
     // --- tab strip scrolling ------------------------------------------------
 
     fn tab_strip_widths(&self, pane_id: &str) -> (f32, f32, f32) {
-        let outer_w = self
-            .tab_strip_bounds
-            .lock()
-            .get(pane_id)
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(0.0);
-        let actions_w = self
-            .tab_actions_bounds
-            .lock()
-            .get(pane_id)
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(0.0);
-        let view_w = self
-            .tab_view_bounds
-            .lock()
-            .get(pane_id)
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(0.0);
-        let content_w = self
-            .tab_content_bounds
-            .lock()
-            .get(pane_id)
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(0.0);
+        let strip = self.tab_strip_bounds.lock();
+        let actions = self.tab_actions_bounds.lock();
+        let view = self.tab_view_bounds.lock();
+        let content = self.tab_content_bounds.lock();
+        let width = |map: &std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>| {
+            map.get(pane_id)
+                .map(|b| f32::from(b.size.width))
+                .unwrap_or(0.0)
+        };
+        let outer_w = width(&strip);
+        let actions_w = width(&actions);
+        let view_w = width(&view);
+        let content_w = width(&content);
         let fit_w = if outer_w > 0.0 && actions_w > 0.0 {
             (outer_w - actions_w).max(0.0)
         } else {
@@ -459,15 +448,20 @@ impl EdgeTermApp {
         (fit_w, view_w, content_w)
     }
 
-    /// Returns the current horizontal scroll offset and whether tabs are hidden on the left/right.
-    pub fn tab_strip_scroll_state(&self, pane_id: &str) -> (f32, bool, bool) {
-        let (fit_w, view_w, content_w) = self.tab_strip_widths(pane_id);
+    fn tab_strip_scroll_bounds(fit_w: f32, view_w: f32, content_w: f32) -> (bool, f32) {
         let overflowing = content_w > fit_w + 0.5;
         let max = if overflowing {
             (content_w - view_w).max(0.0)
         } else {
             0.0
         };
+        (overflowing, max)
+    }
+
+    /// Returns the current horizontal scroll offset and whether tabs are hidden on the left/right.
+    pub fn tab_strip_scroll_state(&self, pane_id: &str) -> (f32, bool, bool) {
+        let (fit_w, view_w, content_w) = self.tab_strip_widths(pane_id);
+        let (overflowing, max) = Self::tab_strip_scroll_bounds(fit_w, view_w, content_w);
         let scroll = self
             .tab_scroll
             .get(pane_id)
@@ -481,11 +475,7 @@ impl EdgeTermApp {
 
     fn tab_strip_max_scroll(&self, pane_id: &str) -> f32 {
         let (fit_w, view_w, content_w) = self.tab_strip_widths(pane_id);
-        if content_w > fit_w + 0.5 {
-            (content_w - view_w).max(0.0)
-        } else {
-            0.0
-        }
+        Self::tab_strip_scroll_bounds(fit_w, view_w, content_w).1
     }
 
     pub fn scroll_tab_strip_by(&mut self, pane_id: &str, delta: f32, cx: &mut Context<Self>) {

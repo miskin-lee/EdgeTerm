@@ -4,12 +4,16 @@
 //! scope filtering; plain text is escaped literally, invalid regexes return an
 //! error, and empty matches are skipped.
 
+use std::collections::{HashMap, VecDeque};
+use std::sync::LazyLock;
+
 use fancy_regex::Regex;
+use parking_lot::Mutex;
 
 /// Highlight and count limit; the UI shows `1000+` once exceeded.
 pub const SEARCH_HIGHLIGHT_LIMIT: usize = 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FindOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
@@ -54,7 +58,27 @@ fn escape_literal(query: &str) -> String {
     escaped
 }
 
+type CompileKey = (String, FindOptions);
+
+struct RegexCache {
+    entries: HashMap<CompileKey, Result<Regex, String>>,
+    order: VecDeque<CompileKey>,
+}
+
+static REGEX_CACHE: LazyLock<Mutex<RegexCache>> = LazyLock::new(|| {
+    Mutex::new(RegexCache {
+        entries: HashMap::new(),
+        order: VecDeque::new(),
+    })
+});
+
+const MAX_CACHED_REGEXES: usize = 128;
+
 fn compile(query: &str, options: FindOptions) -> Result<Regex, String> {
+    let key = (query.to_string(), options);
+    if let Some(result) = REGEX_CACHE.lock().entries.get(&key) {
+        return result.clone();
+    }
     let source = if options.regex {
         query.to_string()
     } else {
@@ -65,7 +89,18 @@ fn compile(query: &str, options: FindOptions) -> Result<Regex, String> {
     } else {
         format!("(?i){source}")
     };
-    Regex::new(&pattern).map_err(|error| error.to_string())
+    let result = Regex::new(&pattern).map_err(|error| error.to_string());
+    let mut cache = REGEX_CACHE.lock();
+    if !cache.entries.contains_key(&key) {
+        if cache.entries.len() >= MAX_CACHED_REGEXES
+            && let Some(oldest) = cache.order.pop_front()
+        {
+            cache.entries.remove(&oldest);
+        }
+        cache.order.push_back(key.clone());
+        cache.entries.insert(key, result.clone());
+    }
+    result
 }
 
 /// Returns non-empty matches in reading order, at most `SEARCH_HIGHLIGHT_LIMIT` (used for highlighting and counting).
@@ -85,13 +120,35 @@ pub fn find_matches_limited(
     options: FindOptions,
     limit: usize,
 ) -> Result<Vec<MatchSpan>, String> {
+    let mut found = Vec::new();
+    if limit == 0 {
+        if query.is_empty() {
+            return Ok(found);
+        }
+        compile(query, options)?;
+        return Ok(found);
+    }
+    scan_matches(text, query, options, |span| {
+        found.push(span);
+        found.len() < limit
+    })?;
+    Ok(found)
+}
+
+/// Visits every non-empty match in reading order. Returning `false` from
+/// `visit` stops the scan early.
+pub fn scan_matches(
+    text: &str,
+    query: &str,
+    options: FindOptions,
+    mut visit: impl FnMut(MatchSpan) -> bool,
+) -> Result<(), String> {
     if query.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let regex = compile(query, options)?;
-    let mut found = Vec::new();
     let mut from = 0usize;
-    while from <= text.len() && found.len() < limit {
+    while from <= text.len() {
         let Ok(Some(found_match)) = regex.find_from_pos(text, from) else {
             break;
         };
@@ -115,10 +172,12 @@ pub fn find_matches_limited(
             from = next;
             continue;
         }
-        found.push(MatchSpan { start, end });
+        if !visit(MatchSpan { start, end }) {
+            break;
+        }
         from = end;
     }
-    Ok(found)
+    Ok(())
 }
 
 #[cfg(test)]
