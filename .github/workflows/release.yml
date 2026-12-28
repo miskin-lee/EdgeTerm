@@ -1,0 +1,536 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Rust quality gates
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libudev-dev
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run quality gates
+        run: bash scripts/check.sh
+
+  prepare:
+    name: Prepare draft release
+    needs: checks
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+      release_name: ${{ steps.version.outputs.release_name }}
+
+    steps:
+      - name: Check out repository and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate and export version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_version="$(awk -F '"' '
+            /^\[workspace\.package\]$/ { in_package=1; next }
+            in_package && /^\[/ { in_package=0 }
+            in_package && /^version[[:space:]]*=/ { print $2; exit }
+          ' Cargo.toml)"
+
+          if [[ -z "$app_version" ]]; then
+            echo "Unable to read [workspace.package].version from Cargo.toml." >&2
+            exit 1
+          fi
+
+          if [[ ! "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semver version in Cargo.toml: ${app_version}" >&2
+            exit 1
+          fi
+
+          tag_name="v${app_version}"
+
+          if git rev-parse --verify --quiet "refs/tags/${tag_name}^{commit}" >/dev/null; then
+            tagged_commit="$(git rev-parse "refs/tags/${tag_name}^{commit}")"
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "${tag_name} already points to ${tagged_commit}; bump the application version before releasing ${GITHUB_SHA}." >&2
+              exit 1
+            fi
+          fi
+
+          echo "app_version=${app_version}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
+          echo "release_name=EdgeTerm v${app_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Create or reuse draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          RELEASE_NAME: ${{ steps.version.outputs.release_name }}
+        shell: bash
+        run: |
+          short_sha="${GITHUB_SHA:0:7}"
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+
+          # Nearest earlier release tag reachable from this commit. The current
+          # tag is excluded so re-running a draft still diffs against the
+          # previous release instead of producing an empty changelog.
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$TAG_NAME" "$GITHUB_SHA" 2>/dev/null || true)"
+          if [[ -n "$previous_tag" ]]; then
+            log_range="${previous_tag}..${GITHUB_SHA}"
+          else
+            log_range="$GITHUB_SHA"
+          fi
+
+          # One line per commit, newest first; version bumps are release
+          # plumbing rather than changes worth listing.
+          changelog="$(git log --no-merges --format="- %s ([%h](${repo_url}/commit/%H))" "$log_range" \
+            | grep -v -E '^- chore: bump version to ' || true)"
+
+          {
+            echo "EdgeTerm v${APP_VERSION}, built from commit [\`${short_sha}\`](${repo_url}/commit/${GITHUB_SHA})."
+            echo
+            if [[ -n "$changelog" ]]; then
+              echo "$changelog"
+              echo
+            fi
+            if [[ -n "$previous_tag" ]]; then
+              echo "**Full Changelog**: ${repo_url}/compare/${previous_tag}...${TAG_NAME}"
+              echo
+            fi
+            echo "EdgeTerm is a native Rust + GPUI application. Download the package matching your operating system and CPU architecture."
+            echo
+            echo "Windows: use the \`-setup.exe\` installer, or the portable \`.zip\` which keeps configuration in the \`data\` directory beside \`EdgeTerm.exe\`."
+            echo "macOS: open the \`.dmg\` and drag EdgeTerm into Applications."
+            echo "Linux: use the \`.AppImage\`, \`.deb\`, \`.rpm\` or \`.flatpak\` package matching your architecture. The Flatpak bundles install sandboxed copies without a repository: \`flatpak install ./EdgeTerm_*_linux_*.flatpak\` (the required GNOME runtime is fetched automatically)."
+          } > release-notes.md
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$TAG_NAME" --json isDraft --jq .isDraft)"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "${TAG_NAME} is already published; bump the application version before releasing again." >&2
+              exit 1
+            fi
+            gh release edit "$TAG_NAME" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_NAME" \
+              --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_NAME" \
+              --notes-file release-notes.md \
+              --draft
+          fi
+
+  build:
+    name: ${{ matrix.name }}
+    needs: prepare
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            platform: macos-15
+            os: darwin
+            arch: aarch64
+          - name: Windows x64
+            platform: windows-2022
+            os: windows
+            arch: x64
+          - name: Windows ARM64
+            platform: windows-11-arm
+            os: windows
+            arch: arm64
+          - name: Linux x64
+            platform: ubuntu-22.04
+            os: linux
+            arch: x86_64
+          - name: Linux ARM64
+            platform: ubuntu-22.04-arm
+            os: linux
+            arch: aarch64
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Linux system dependencies
+        if: startsWith(matrix.platform, 'ubuntu-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f /etc/apt/apt-mirrors.txt ]]; then
+            sudo sed -i '\|azure\.archive\.ubuntu\.com|d' /etc/apt/apt-mirrors.txt
+          fi
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libudev-dev \
+            rpm \
+            dpkg-dev \
+            file \
+            xz-utils \
+            curl \
+            ca-certificates
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --locked -p edgeterm-gpui
+
+      - name: Package release assets
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          ARCH: ${{ matrix.arch }}
+          OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          case "$OS" in
+            windows)
+              bash scripts/package-windows.sh "$APP_VERSION" "$ARCH"
+              ;;
+            darwin)
+              bash scripts/package-macos.sh "$APP_VERSION" "$ARCH"
+              ;;
+            linux)
+              bash scripts/package-linux.sh "$APP_VERSION" "$ARCH"
+              ;;
+            *)
+              echo "Unsupported OS: ${OS}" >&2
+              exit 1
+              ;;
+          esac
+          ls -lh dist/release
+
+      - name: Upload assets to draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(dist/release/*)
+          if [[ ${#assets[@]} -eq 0 ]]; then
+            echo "No release assets were produced." >&2
+            exit 1
+          fi
+          gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+
+      - name: Keep packages as workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: EdgeTerm-${{ needs.prepare.outputs.app_version }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  flatpak:
+    name: ${{ matrix.name }}
+    needs: prepare
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 ships flatpak-builder 1.2, which calls the removed
+          # appstream-compose tool; the GNOME 50 SDK only provides
+          # `appstreamcli compose`. Ubuntu 24.04 ships flatpak-builder 1.4 and
+          # matches the SDK's tooling.
+          - name: Flatpak x64
+            platform: ubuntu-24.04
+            arch: x86_64
+          - name: Flatpak ARM64
+            platform: ubuntu-24.04-arm
+            arch: aarch64
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The hosted Ubuntu images do not ship flatpak-builder. Install it and the
+      # runtime/SDK as root here: flatpak-builder runs as the unprivileged
+      # runner user and installs dependencies system-wide, so the build action
+      # cannot fetch them on its own.
+      - name: Install Flatpak tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -f /etc/apt/apt-mirrors.txt ]]; then
+            sudo sed -i '\|azure\.archive\.ubuntu\.com|d' /etc/apt/apt-mirrors.txt
+          fi
+
+          sudo apt-get \
+            -o Acquire::Retries=3 \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            update
+          sudo apt-get \
+            -o Acquire::Retries=3 \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            install -y flatpak flatpak-builder
+
+          # Ubuntu 24.04 restricts unprivileged user namespaces through
+          # AppArmor, which prevents flatpak-builder's bwrap sandbox from
+          # starting. Allow them for this throwaway runner.
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+          sudo flatpak remote-add --if-not-exists flathub \
+            https://flathub.org/repo/flathub.flatpakrepo
+          # org.gnome.Platform//50 is based on freedesktop 25.08, so the Rust
+          # SDK extension must use that branch.
+          sudo flatpak install --noninteractive flathub \
+            org.gnome.Platform//50 \
+            org.gnome.Sdk//50 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08
+
+      # The manifest includes dist/flatpak/cargo-sources.json, generated from
+      # Cargo.lock. Generate it and fail early if flatpak-builder cannot read
+      # it; an unreadable include is only a warning there and silently drops
+      # every source.
+      - name: Generate offline cargo sources
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist/flatpak
+          ./flatpak/gen-cargo-sources.sh > dist/flatpak/cargo-sources.json
+          n="$(flatpak-builder --show-manifest flatpak/com.edgeterm.desktop.yml \
+            | grep -Ec '"dest" *: *"cargo/vendor/' || true)"
+          # Each vendored crate has an archive and a .cargo-checksum.json entry.
+          expected=$(( $(grep -c '^checksum = ' Cargo.lock) * 2 ))
+          if [[ "$n" -lt "$expected" ]]; then
+            echo "flatpak-builder sees $n vendored crate sources (expected at least $expected); cargo-sources.json did not load." >&2
+            exit 1
+          fi
+          echo "flatpak-builder sees $n vendored crate sources"
+
+      # The action caches .flatpak-builder, so the vendored crates and compiled
+      # dependencies are reused across runs. It defaults to --arch=x86_64, so
+      # the ARM job has to pass its architecture explicitly or flatpak-builder
+      # refuses the mismatch.
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          bundle: com.edgeterm.desktop.flatpak
+          manifest-path: flatpak/com.edgeterm.desktop.yml
+          arch: ${{ matrix.arch }}
+
+      - name: Smoke test the bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # User-level install is always unprivileged. If the build ran into a
+          # different installation, flatpak pulls the GNOME 50 runtime from
+          # flathub automatically.
+          flatpak install --user --noninteractive ./com.edgeterm.desktop.flatpak
+          flatpak info --user com.edgeterm.desktop
+          flatpak run --command=bash com.edgeterm.desktop -c 'test -x /app/bin/edgeterm'
+
+      - name: Rename bundle
+        shell: bash
+        run: mv com.edgeterm.desktop.flatpak "EdgeTerm_${{ needs.prepare.outputs.app_version }}_linux_${{ matrix.arch }}.flatpak"
+
+      # The build jobs recreate a draft release if it disappeared; the flatpak
+      # job uploads by tag, so it needs the same fallback before `gh release
+      # upload` rather than failing with a 404.
+      - name: Ensure draft release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+          RELEASE_NAME: ${{ needs.prepare.outputs.release_name }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for attempt in 1 2 3; do
+            if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+              exit 0
+            fi
+
+            # Another job may create the draft at the same time; ignore the
+            # resulting "already exists" error and re-check on the next pass.
+            gh release create "$TAG_NAME" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_NAME" \
+              --notes "EdgeTerm ${APP_VERSION}" \
+              --draft 2>/dev/null || true
+            sleep 3
+          done
+
+          gh release view "$TAG_NAME" >/dev/null
+
+      - name: Upload bundle to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        shell: bash
+        run: gh release upload "$TAG_NAME" "EdgeTerm_${{ needs.prepare.outputs.app_version }}_linux_${{ matrix.arch }}.flatpak" --clobber
+
+      - name: Keep Flatpak bundle as workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: EdgeTerm-${{ needs.prepare.outputs.app_version }}-linux-${{ matrix.arch }}-flatpak
+          path: EdgeTerm_${{ needs.prepare.outputs.app_version }}_linux_${{ matrix.arch }}.flatpak
+          if-no-files-found: error
+
+  release:
+    name: Verify and publish release
+    needs:
+      - prepare
+      - build
+      - flatpak
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Resolve draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # A build job can recreate the draft if it vanished mid-run, so the
+          # ID exported by prepare is not authoritative; resolve it by tag.
+          release_id="$(gh release view "$TAG_NAME" --json databaseId --jq .databaseId)"
+          echo "RELEASE_ID=${release_id}" >> "$GITHUB_ENV"
+
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gh api \
+            "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
+            > assets.json
+
+          expected_assets=(
+            "EdgeTerm_${APP_VERSION}_darwin_aarch64.dmg"
+            "EdgeTerm_${APP_VERSION}_darwin_aarch64.app.tar.gz"
+            "EdgeTerm_${APP_VERSION}_windows_x64-setup.exe"
+            "EdgeTerm_${APP_VERSION}_windows_x64-portable.zip"
+            "EdgeTerm_${APP_VERSION}_windows_arm64-setup.exe"
+            "EdgeTerm_${APP_VERSION}_windows_arm64-portable.zip"
+            "EdgeTerm_${APP_VERSION}_linux_amd64.AppImage"
+            "EdgeTerm_${APP_VERSION}_linux_amd64.deb"
+            "EdgeTerm_${APP_VERSION}_linux_x86_64.rpm"
+            "EdgeTerm_${APP_VERSION}_linux_x86_64.flatpak"
+            "EdgeTerm_${APP_VERSION}_linux_aarch64.AppImage"
+            "EdgeTerm_${APP_VERSION}_linux_arm64.deb"
+            "EdgeTerm_${APP_VERSION}_linux_aarch64.rpm"
+            "EdgeTerm_${APP_VERSION}_linux_aarch64.flatpak"
+          )
+
+          if [[ "$(jq 'length' assets.json)" -ne "${#expected_assets[@]}" ]]; then
+            echo "Release does not contain exactly the expected assets:" >&2
+            jq -r '.[].name' assets.json >&2
+            exit 1
+          fi
+
+          for asset_name in "${expected_assets[@]}"; do
+            if ! jq -e --arg asset_name "$asset_name" \
+              'any(.[]; .name == $asset_name)' \
+              assets.json >/dev/null; then
+              echo "Missing release asset: ${asset_name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        shell: bash
+        run: |
+          gh release edit "$TAG_NAME" \
+            --draft=false \
+            --prerelease=false \
+            --latest

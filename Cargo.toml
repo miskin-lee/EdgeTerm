@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/edgeterm-core", "crates/edgeterm-gpui"]
+
+[workspace.package]
+version = "2.0.2-gpui-oi-io1"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+authors = ["EdgeTerm contributors"]
+repository = "https://github.com/o-i-i-o/EdgeTerm"
+
+[workspace.dependencies]
+async-channel = "2"
+base64 = "0.23"
+chrono = "0.4"
+dirs = "7"
+encoding_rs = "0.8"
+fontdb = "0.24"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
+parking_lot = "0.13"
+regex = "1"
+portable-pty = "0.9"
+ring = "0.17"
+russh = { version = "0.67", default-features = false, features = [
+    "ring",
+    "flate2",
+    "rsa",
+    "hash-sha1",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-encryption",
+] }
+russh-sftp = "4.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = "4"
+suppaftp = "=13.1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "io-util", "fs", "net", "time", "process"] }
+tokio-util = "0.7"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+vt100 = "0.18"
+fancy-regex = "0.22"
+zmodem2 = "0.8"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+#strip = true
+
+[patch.crates-io]
+russh = { path = "vendor/russh" }
+
+[workspace.lints.clippy]
+# Render/event helper functions legitimately take many view parameters.
+too_many_arguments = "allow"

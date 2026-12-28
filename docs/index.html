@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+  // Both languages are in the markup and the stylesheet shows one of them,
+  // so which one has to be decided before the first paint. lang.js sits at
+  // the end of the body and would be too late: until it runs, a Chinese
+  // reader sees the English copy (and the other way round, both of them with
+  // scripting off). It reads the attribute back from here.
+  (function () {
+    var lang = "en";
+    try {
+      lang = localStorage.getItem("edgeterm-lang") ||
+        (/^zh/i.test(navigator.language || "") ? "zh" : "en");
+    } catch (e) {
+      // Storage blocked: keep the language the markup is written in.
+    }
+    if (lang !== "zh") lang = "en";
+    document.documentElement.setAttribute("data-lang", lang);
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  })();
+</script>
+<title>EdgeTerm — Terminal, SSH, FTP &amp; Serial Client</title>
+<meta name="description" content="EdgeTerm — a fast, native terminal, SSH, FTP and serial client built with Rust + GPUI. From cloud servers to edge devices: pure-Rust SSH stack, timestamp gutter, ZMODEM transfers, split panes.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="EdgeTerm — Terminal, SSH, FTP &amp; Serial Client">
+<meta property="og:description" content="A fast, native terminal, SSH, FTP and serial client built with Rust + GPUI. From cloud servers to edge devices.">
+<meta property="og:image" content="https://miskin-lee.github.io/EdgeTerm/icon.png">
+<meta property="og:url" content="https://miskin-lee.github.io/EdgeTerm/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" type="image/png" href="icon.png?v=2">
+<link rel="stylesheet" href="style.css">
+<style>
+  .hero { padding: 84px 0 40px; text-align: center; }
+  .hero h1 {
+    font-size: clamp(36px, 6vw, 56px); font-weight: 800; letter-spacing: -1px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero .tagline { font-size: clamp(17px, 2.5vw, 21px); color: var(--text); margin-top: 14px; }
+  .hero .sub { color: var(--text-dim); max-width: 720px; margin: 12px auto 0; font-size: 15px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 22px; }
+  .badge {
+    font-family: var(--mono); font-size: 12px; color: var(--accent);
+    background: rgba(34, 211, 238, 0.08); border: 1px solid rgba(34, 211, 238, 0.25);
+    border-radius: 999px; padding: 4px 14px;
+  }
+  .cta { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin-top: 32px; }
+  .platforms-line { margin-top: 18px; color: var(--text-dim); font-size: 13px; font-family: var(--mono); }
+
+  /* screenshots */
+  .shot-wrap { padding: 40px 0 20px; display: grid; gap: 36px; }
+  .shot {
+    border: 1px solid var(--panel-border); border-radius: 12px;
+    max-width: 1000px; width: 100%; margin: 0 auto; overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  }
+  .shot img { display: block; width: 100%; height: auto; }
+  .shot-caption { text-align: center; color: var(--text-dim); font-size: 13px; margin-top: 12px; }
+
+  .dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px; max-width: 940px; margin: 0 auto; }
+  .dl-card {
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 12px;
+    padding: 26px 22px; text-align: center; text-decoration: none; color: var(--text);
+    transition: border-color 0.2s, transform 0.2s; display: block;
+  }
+  .dl-card:hover { border-color: var(--accent); transform: translateY(-3px); }
+  .dl-card .os { font-size: 30px; margin-bottom: 10px; }
+  .dl-card h3 { font-size: 16px; }
+  .dl-card p { color: var(--text-dim); font-size: 13px; font-family: var(--mono); margin-top: 4px; }
+  .dl-note { text-align: center; color: var(--text-dim); font-size: 13px; margin-top: 26px; }
+  .dl-note a { color: var(--accent); text-decoration: none; }
+
+  @media (max-width: 640px) {
+    .hero { padding-top: 56px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="container nav">
+    <a class="brand" href="./">
+      <img src="icon.png" alt="EdgeTerm logo">
+      EdgeTerm
+    </a>
+    <nav class="nav-links">
+      <a class="nav-item" href="tutorial.html"><span data-i18n="en">Tutorial</span><span data-i18n="zh">使用教程</span></a>
+      <a class="nav-item" href="#download"><span data-i18n="en">Download</span><span data-i18n="zh">下载</span></a>
+      <a class="nav-item" href="https://github.com/miskin-lee/EdgeTerm">GitHub</a>
+      <button class="lang-btn" id="langBtn" type="button">中文</button>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="hero container">
+  <h1>EdgeTerm</h1>
+  <p class="tagline">
+    <span data-i18n="en">From cloud to edge — one terminal for everything</span>
+    <span data-i18n="zh">从云端到边缘，一个终端连接一切</span>
+  </p>
+  <p class="sub">
+    <span data-i18n="en">Terminal, SSH, FTP and serial in one native client, built with Rust + GPUI. The entire stack is native Rust — no WebView, no libssh2, no OpenSSL.</span>
+    <span data-i18n="zh">终端、SSH、FTP 与串口集于一个原生客户端，基于 Rust + GPUI 构建。整套实现均为原生 Rust——不依赖 WebView、libssh2 或 OpenSSL。</span>
+  </p>
+  <div class="badges">
+    <span class="badge">Rust + GPUI</span>
+    <span class="badge">Pure-Rust SSH</span>
+    <span class="badge">ZMODEM rz / sz</span>
+    <span class="badge">24-bit Color</span>
+    <span class="badge">GPL-3.0 License</span>
+  </div>
+  <div class="cta">
+    <a class="btn btn-primary" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
+      <span data-i18n="en">⬇ Download</span><span data-i18n="zh">⬇ 立即下载</span>
+    </a>
+    <a class="btn btn-ghost" href="tutorial.html">
+      <span data-i18n="en">📖 Tutorial</span><span data-i18n="zh">📖 使用教程</span>
+    </a>
+    <a class="btn btn-ghost" href="https://github.com/miskin-lee/EdgeTerm">
+      <span data-i18n="en">★ Star on GitHub</span><span data-i18n="zh">★ GitHub 源码</span>
+    </a>
+  </div>
+  <p class="platforms-line">Windows x64 · macOS Apple Silicon · Linux x64 / ARM64</p>
+</section>
+
+<div class="shot-wrap container">
+  <figure>
+    <div class="shot">
+      <img src="screenshot-dark.png" alt="EdgeTerm dark theme: Session panel, SSH terminal with timestamp gutter, Filer and Sender" width="3024" height="1716">
+    </div>
+    <figcaption class="shot-caption">
+      <span data-i18n="en">Dark theme — Session panel on the left, terminal with timestamp and line-number gutter in the middle, SFTP Filer on the right, Sender at the bottom.</span>
+      <span data-i18n="zh">深色主题 —— 左侧 Session 面板，中间带时间戳与行号侧栏的终端，右侧 SFTP Filer，底部 Sender。</span>
+    </figcaption>
+  </figure>
+  <figure>
+    <div class="shot">
+      <img src="screenshot-light.png" alt="EdgeTerm light theme: Session panel, SSH terminal with timestamp gutter, Filer and Sender" width="3024" height="1716" loading="lazy">
+    </div>
+    <figcaption class="shot-caption">
+      <span data-i18n="en">Light theme.</span>
+      <span data-i18n="zh">浅色主题。</span>
+    </figcaption>
+  </figure>
+</div>
+
+<section id="download" class="container">
+  <h2><span data-i18n="en">Download</span><span data-i18n="zh">下载</span></h2>
+  <p class="section-sub">
+    <span data-i18n="en">Native installers for every supported platform, signed for automatic updates.</span>
+    <span data-i18n="zh">各平台原生安装包，均附带自动更新签名。</span>
+  </p>
+  <div class="dl-grid">
+    <a class="dl-card" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
+      <div class="os" aria-hidden="true">🪟</div>
+      <h3>Windows</h3>
+      <p>x64 · NSIS .exe</p>
+    </a>
+    <a class="dl-card" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
+      <div class="os" aria-hidden="true">🍎</div>
+      <h3>macOS</h3>
+      <p>Apple Silicon · .dmg</p>
+    </a>
+    <a class="dl-card" href="https://github.com/miskin-lee/EdgeTerm/releases/latest">
+      <div class="os" aria-hidden="true">🐧</div>
+      <h3>Linux</h3>
+      <p>x64 / ARM64 · .AppImage / .deb / .rpm</p>
+    </a>
+  </div>
+  <p class="dl-note">
+    <span data-i18n="en">All builds on the <a href="https://github.com/miskin-lee/EdgeTerm/releases">GitHub Releases</a> page. New to EdgeTerm? Start with the <a href="tutorial.html">tutorial</a>.</span>
+    <span data-i18n="zh">全部版本见 <a href="https://github.com/miskin-lee/EdgeTerm/releases">GitHub Releases</a> 页面。第一次使用？请从<a href="tutorial.html">使用教程</a>开始。</span>
+  </p>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    <p>
+      EdgeTerm · GPL-3.0 License ·
+      <a href="tutorial.html"><span data-i18n="en">Tutorial</span><span data-i18n="zh">使用教程</span></a> ·
+      <a href="https://github.com/miskin-lee/EdgeTerm">GitHub</a> ·
+      <a href="https://github.com/miskin-lee/EdgeTerm/blob/main/README.md">README</a> ·
+      <a href="https://github.com/miskin-lee/EdgeTerm/blob/main/README.zh-CN.md">简体中文文档</a>
+    </p>
+    <p style="margin-top: 6px;">
+      <span data-i18n="en">Built with Rust + GPUI.</span>
+      <span data-i18n="zh">使用 Rust + GPUI 构建。</span>
+    </p>
+  </div>
+</footer>
+
+<script src="lang.js"></script>
+
+</body>
+</html>

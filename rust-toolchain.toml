@@ -1,0 +1,5 @@
+# Pin the Rust channel so every contributor and runner uses a toolchain that
+# supports `edition = "2024"`, and name the components required by CI.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
