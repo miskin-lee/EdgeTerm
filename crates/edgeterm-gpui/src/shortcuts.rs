@@ -308,6 +308,7 @@ pub enum AppShortcut {
     PanelSessions,
     PanelFiler,
     PanelSender,
+    PanelMonitor,
     Tab(usize),
 }
 
@@ -426,6 +427,12 @@ pub const COMMANDS: &[ShortcutCommand] = &[
         label: "Toggle Sender Panel",
         hint: "Show or hide the bottom panel",
         action: AppShortcut::PanelSender,
+    },
+    ShortcutCommand {
+        id: "panelMonitor",
+        label: "Toggle Monitor Panel",
+        hint: "Show or hide the resource monitor panel",
+        action: AppShortcut::PanelMonitor,
     },
 ];
 
@@ -572,6 +579,10 @@ impl ShortcutTable {
                 "panelSender".into(),
                 Some(KeyChord::new("ArrowDown", false, true, false, true)),
             );
+            b.insert(
+                "panelMonitor".into(),
+                Some(KeyChord::new("ArrowUp", false, true, false, true)),
+            );
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -646,6 +657,10 @@ impl ShortcutTable {
             b.insert(
                 "panelSender".into(),
                 Some(KeyChord::new("ArrowDown", true, true, false, false)),
+            );
+            b.insert(
+                "panelMonitor".into(),
+                Some(KeyChord::new("ArrowUp", true, true, false, false)),
             );
         }
         Self { bindings: b }

@@ -6669,7 +6669,10 @@ const LIGHT_FOLDER_NAMES: &[(&str, &str)] = &[
 static ICON_FILES: &[(&str, &[u8])] = &[
     ("ui/up.svg", include_bytes!("../assets/ui/up.svg")),
     ("ui/home.svg", include_bytes!("../assets/ui/home.svg")),
-    ("ui/terminal.svg", include_bytes!("../assets/ui/terminal.svg")),
+    (
+        "ui/terminal.svg",
+        include_bytes!("../assets/ui/terminal.svg"),
+    ),
     ("ui/refresh.svg", include_bytes!("../assets/ui/refresh.svg")),
     (
         "ui/folder-plus.svg",

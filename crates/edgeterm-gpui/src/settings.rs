@@ -211,6 +211,8 @@ pub struct Settings {
     #[serde(default = "default_show_sender")]
     pub show_sender_panel: bool,
     #[serde(default)]
+    pub show_monitor_panel: bool,
+    #[serde(default)]
     pub panel_docks: PanelDocks,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: f32,
@@ -276,6 +278,7 @@ impl Default for Settings {
             show_session_panel: true,
             show_filer_panel: false,
             show_sender_panel: false,
+            show_monitor_panel: false,
             panel_docks: PanelDocks::default(),
             sidebar_width: default_sidebar_width(),
             right_sidebar_width: default_sidebar_width(),
@@ -566,6 +569,7 @@ impl Settings {
             PanelName::Sessions => self.show_session_panel,
             PanelName::Filer => self.show_filer_panel,
             PanelName::Sender => self.show_sender_panel,
+            PanelName::Monitor => self.show_monitor_panel,
         }
     }
 
@@ -574,6 +578,7 @@ impl Settings {
             PanelName::Sessions => self.show_session_panel = visible,
             PanelName::Filer => self.show_filer_panel = visible,
             PanelName::Sender => self.show_sender_panel = visible,
+            PanelName::Monitor => self.show_monitor_panel = visible,
         }
     }
 

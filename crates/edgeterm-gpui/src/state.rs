@@ -783,6 +783,7 @@ pub enum MenuAction {
     ToggleSessionsPanel,
     ToggleFilerPanel,
     ToggleSenderPanel,
+    ToggleMonitorPanel,
     SplitRight,
     SplitDown,
     RevealCwd,
@@ -1475,6 +1476,8 @@ pub struct EdgeTermApp {
     pub panel_weights: HashMap<PanelName, f32>,
     /// The tmux pane a confirmation dialog is about to close.
     pub pending_tmux_close: Option<(String, String)>,
+    /// Resource monitor: latest snapshot and bounded history window.
+    pub monitor: crate::monitor::MonitorState,
 }
 
 impl EdgeTermApp {
@@ -1641,6 +1644,7 @@ impl EdgeTermApp {
             tab_drag: None,
             panel_weights: HashMap::new(),
             pending_tmux_close: None,
+            monitor: crate::monitor::MonitorState::default(),
         };
         app._window_bounds_sub = Some(cx.observe_window_bounds(window, |this, window, cx| {
             this.note_window_geometry(window, cx);
@@ -1663,6 +1667,7 @@ impl EdgeTermApp {
         app.start_cursor_blink(cx);
         app.start_activity_animation(cx);
         app.start_toast_expiry(cx);
+        app.start_monitor_loop(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
@@ -1912,6 +1917,47 @@ impl EdgeTermApp {
                         app.cursor_visible = true;
                     }
                 });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Periodically collects local system stats when the Monitor panel is visible.
+    fn start_monitor_loop(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2000))
+                    .await;
+                let Ok(collector) = this.update(cx, |app, _| {
+                    // Only collect when the Monitor panel is actually shown.
+                    app.settings
+                        .panel_visible(PanelName::Monitor)
+                        .then(|| app.monitor.collector_handle())
+                }) else {
+                    break;
+                };
+                let Some(collector) = collector else {
+                    continue;
+                };
+                // sysinfo enumerates disks and network interfaces; run the
+                // refresh off the UI thread so a slow device cannot stall it.
+                let handle = runtime().spawn_blocking(move || {
+                    let mut guard = collector.lock().expect("monitor collector lock poisoned");
+                    guard
+                        .get_or_insert_with(crate::monitor::LocalStatsCollector::new)
+                        .refresh()
+                });
+                let ok = match handle.await {
+                    Ok(snapshot) => this.update(cx, |app, cx| {
+                        app.monitor.apply(snapshot);
+                        cx.notify();
+                    }),
+                    Err(_) => Ok(()),
+                };
                 if ok.is_err() {
                     break;
                 }
@@ -5032,6 +5078,7 @@ impl EdgeTermApp {
             S::PanelSessions => self.toggle_panel(SidePanel::Sessions, cx),
             S::PanelFiler => self.toggle_panel(SidePanel::Filer, cx),
             S::PanelSender => self.toggle_panel(SidePanel::Sender, cx),
+            S::PanelMonitor => self.toggle_panel(SidePanel::Monitor, cx),
             S::Tab(n) => self.select_tab_number(n, cx),
         }
         cx.notify();
@@ -5090,6 +5137,7 @@ impl EdgeTermApp {
             MenuAction::ToggleSessionsPanel => self.toggle_panel(SidePanel::Sessions, cx),
             MenuAction::ToggleFilerPanel => self.toggle_panel(SidePanel::Filer, cx),
             MenuAction::ToggleSenderPanel => self.toggle_panel(SidePanel::Sender, cx),
+            MenuAction::ToggleMonitorPanel => self.toggle_panel(SidePanel::Monitor, cx),
             MenuAction::SplitRight => self.split_active(SplitDir::Row, cx),
             MenuAction::SplitDown => self.split_active(SplitDir::Column, cx),
             MenuAction::RevealCwd => self.reveal_cwd(cx),
@@ -6347,6 +6395,7 @@ pub enum SidePanel {
     Sessions,
     Filer,
     Sender,
+    Monitor,
 }
 
 impl SidePanel {
@@ -6355,6 +6404,7 @@ impl SidePanel {
             SidePanel::Sessions => PanelName::Sessions,
             SidePanel::Filer => PanelName::Filer,
             SidePanel::Sender => PanelName::Sender,
+            SidePanel::Monitor => PanelName::Monitor,
         }
     }
 }

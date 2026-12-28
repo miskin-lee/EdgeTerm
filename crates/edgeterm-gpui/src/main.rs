@@ -16,6 +16,7 @@ mod i18n;
 mod ime;
 mod interaction;
 mod layout;
+mod monitor;
 mod osc52;
 mod panel_dock;
 mod remote_edit;

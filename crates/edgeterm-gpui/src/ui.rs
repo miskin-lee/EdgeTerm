@@ -606,6 +606,14 @@ impl EdgeTermApp {
                     ),
                     "panelSender",
                 ));
+                out.push(with_shortcut(
+                    check_entry(
+                        self.tr("Monitor"),
+                        MenuAction::ToggleMonitorPanel,
+                        self.settings.show_monitor_panel,
+                    ),
+                    "panelMonitor",
+                ));
                 let mut layout_entries = Vec::new();
                 for (index, panel) in PanelName::ALL.into_iter().enumerate() {
                     if index > 0 {

@@ -20,16 +20,23 @@ pub enum PanelName {
     Sessions,
     Filer,
     Sender,
+    Monitor,
 }
 
 impl PanelName {
-    pub const ALL: [PanelName; 3] = [PanelName::Sessions, PanelName::Filer, PanelName::Sender];
+    pub const ALL: [PanelName; 4] = [
+        PanelName::Sessions,
+        PanelName::Filer,
+        PanelName::Sender,
+        PanelName::Monitor,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             PanelName::Sessions => "sessions",
             PanelName::Filer => "filer",
             PanelName::Sender => "sender",
+            PanelName::Monitor => "monitor",
         }
     }
 
@@ -38,6 +45,7 @@ impl PanelName {
             "sessions" => Some(PanelName::Sessions),
             "filer" => Some(PanelName::Filer),
             "sender" => Some(PanelName::Sender),
+            "monitor" => Some(PanelName::Monitor),
             _ => None,
         }
     }
@@ -47,6 +55,7 @@ impl PanelName {
             PanelName::Sessions => "Session",
             PanelName::Filer => "Filer",
             PanelName::Sender => "Sender",
+            PanelName::Monitor => "Monitor",
         }
     }
 
@@ -55,6 +64,7 @@ impl PanelName {
             PanelName::Sessions => DockSlot::Left,
             PanelName::Filer => DockSlot::Right,
             PanelName::Sender => DockSlot::Bottom,
+            PanelName::Monitor => DockSlot::Bottom,
         }
     }
 }
@@ -95,7 +105,7 @@ impl Default for PanelDocks {
         Self {
             left: vec![PanelName::Sessions],
             right: vec![PanelName::Filer],
-            bottom: vec![PanelName::Sender],
+            bottom: vec![PanelName::Sender, PanelName::Monitor],
         }
     }
 }
@@ -234,8 +244,9 @@ mod tests {
         let docks = PanelDocks::default();
         assert_eq!(docks.left, vec![PanelName::Sessions]);
         assert_eq!(docks.right, vec![PanelName::Filer]);
-        assert_eq!(docks.bottom, vec![PanelName::Sender]);
+        assert_eq!(docks.bottom, vec![PanelName::Sender, PanelName::Monitor]);
         assert_eq!(docks.dock_of(PanelName::Filer), DockSlot::Right);
+        assert_eq!(docks.dock_of(PanelName::Monitor), DockSlot::Bottom);
     }
 
     #[test]
@@ -243,7 +254,7 @@ mod tests {
         let mut docks = PanelDocks::default();
         docks.move_panel(PanelName::Sender, DockSlot::Left, None);
         assert_eq!(docks.left, vec![PanelName::Sessions, PanelName::Sender]);
-        assert_eq!(docks.bottom, Vec::<PanelName>::new());
+        assert_eq!(docks.bottom, vec![PanelName::Monitor]);
         docks.move_panel(PanelName::Sender, DockSlot::Left, Some(PanelName::Sessions));
         assert_eq!(docks.left, vec![PanelName::Sender, PanelName::Sessions]);
         assert_eq!(
@@ -269,7 +280,7 @@ mod tests {
         assert_eq!(docks.dock_of(PanelName::Sessions), DockSlot::Left);
         assert_eq!(docks.left, vec![PanelName::Filer, PanelName::Sessions]);
         assert_eq!(docks.right, Vec::<PanelName>::new());
-        assert_eq!(docks.bottom, vec![PanelName::Sender]);
+        assert_eq!(docks.bottom, vec![PanelName::Sender, PanelName::Monitor]);
     }
 
     #[test]

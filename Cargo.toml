@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/edgeterm-core", "crates/edgeterm-gpui"]
 
 [workspace.package]
-version = "2.0.2-gpui-oi-io1"
+version = "2.0.2-gpui-oi-io2"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
@@ -44,6 +44,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = "4"
 suppaftp = "=13.1.0"
+sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "io-util", "fs", "net", "time", "process"] }
 tokio-util = "0.7"
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
