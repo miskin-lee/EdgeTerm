@@ -62,7 +62,7 @@ impl EdgeTermApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(rgb(theme.bg_panel))
+            .bg(theme.surface(theme.bg_panel, self.background_image_path.is_some()))
             .text_color(rgb(theme.fg))
             .text_size(px(FS_COMPACT))
             .p(px(10.0))
@@ -89,6 +89,7 @@ impl EdgeTermApp {
             self.tr("System"),
             "",
             theme,
+            self.background_image_path.is_some(),
             div()
                 .grid()
                 .grid_cols(2)
@@ -164,6 +165,7 @@ impl EdgeTermApp {
             self.tr("CPU"),
             &format!("{} {}", cpu.cores, self.tr("cores")),
             theme,
+            self.background_image_path.is_some(),
             body,
         );
 
@@ -237,7 +239,13 @@ impl EdgeTermApp {
                     ),
             );
 
-        section_card(self.tr("Memory"), "", theme, body)
+        section_card(
+            self.tr("Memory"),
+            "",
+            theme,
+            self.background_image_path.is_some(),
+            body,
+        )
     }
 
     // --- disks (border-separated rows) --------------------------------------
@@ -304,6 +312,7 @@ impl EdgeTermApp {
             self.tr("Disks"),
             &format!("{} {}", disks.len(), self.tr("mounts")),
             theme,
+            self.background_image_path.is_some(),
             rows,
         )
     }
@@ -325,6 +334,7 @@ impl EdgeTermApp {
                     self.tr("Network"),
                     self.tr("no data"),
                     theme,
+                    self.background_image_path.is_some(),
                     div().child(self.tr("no data")),
                 );
             }
@@ -354,10 +364,12 @@ impl EdgeTermApp {
         let rx_color: u32 = 0x3b82f6; // nyaterm blue
         let tx_color: u32 = 0x22c55e; // nyaterm green
 
+        let has_backdrop = self.background_image_path.is_some();
         let mut card = section_card(
             self.tr("Network"),
             &format!("{} {}", networks.len(), self.tr("interfaces")),
             theme,
+            has_backdrop,
             div()
                 .grid()
                 .grid_cols(2)
@@ -367,12 +379,14 @@ impl EdgeTermApp {
                     self.tr("↓ Receive"),
                     rx_total,
                     rx_color,
+                    has_backdrop,
                 ))
                 .child(network_metric(
                     theme,
                     self.tr("↑ Transmit"),
                     tx_total,
                     tx_color,
+                    has_backdrop,
                 )),
         );
 
@@ -412,12 +426,18 @@ impl EdgeTermApp {
 // --- nyaterm-style primitives ------------------------------------------------
 
 /// Card container: rounded border + bg + padding (nyaterm `resource_section_card`).
-fn section_card(title: &str, action: &str, theme: Theme, body: impl IntoElement) -> gpui::Div {
+fn section_card(
+    title: &str,
+    action: &str,
+    theme: Theme,
+    has_backdrop: bool,
+    body: impl IntoElement,
+) -> gpui::Div {
     div()
         .rounded_md()
         .border_1()
         .border_color(rgb(theme.border))
-        .bg(rgb(theme.bg_panel_alt))
+        .bg(theme.surface(theme.bg_panel_alt, has_backdrop))
         .px_3()
         .py(px(10.0))
         .flex()
@@ -562,12 +582,18 @@ fn info_cell(theme: Theme, label: &str, value: impl Into<String>) -> gpui::Div {
 }
 
 /// nyaterm's network metric: labeled value with colored arrow.
-fn network_metric(theme: Theme, label: &str, value: f64, color: u32) -> gpui::Div {
+fn network_metric(
+    theme: Theme,
+    label: &str,
+    value: f64,
+    color: u32,
+    has_backdrop: bool,
+) -> gpui::Div {
     div()
         .rounded_md()
         .border_1()
         .border_color(rgb(theme.border))
-        .bg(rgb(theme.bg_field))
+        .bg(theme.surface(theme.bg_field, has_backdrop))
         .px_2()
         .py(px(6.0))
         .flex()
