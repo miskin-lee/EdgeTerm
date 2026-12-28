@@ -243,16 +243,23 @@ impl EdgeTermApp {
             .py_1()
             .border_b_1()
             .border_color(rgb(theme.border));
-        let icon = |label: &'static str, action: ContextAction| {
-            small_button(label, theme).clickable(cx.listener(move |this, _, _, cx| {
-                this.perform_context_action(action.clone(), cx);
-            }))
+        let icon = |path: &'static str, label: &str, action: ContextAction| {
+            crate::ui::icon_button(path, theme)
+                .id(crate::ui::next_click_id())
+                .tooltip(tip(label.to_string(), theme))
+                .clickable(cx.listener(move |this, _, _, cx| {
+                    this.perform_context_action(action.clone(), cx);
+                }))
         };
         bar = bar
-            .child(icon("↑", ContextAction::FileUp(side.clone())))
-            .child(icon("⌂", ContextAction::FileHome(side.clone())))
+            .child(icon("ui/up.svg", self.tr("Up"), ContextAction::FileUp(side.clone())))
+            .child(icon(
+                "ui/home.svg",
+                self.tr("Home"),
+                ContextAction::FileHome(side.clone()),
+            ))
             .child(
-                small_button("⌘", theme)
+                crate::ui::icon_button("ui/terminal.svg", theme)
                     .id(crate::ui::next_click_id())
                     .tooltip(crate::ui::tip(
                         format!(
@@ -264,14 +271,42 @@ impl EdgeTermApp {
                     ))
                     .clickable(cx.listener(|this, _, _, cx| this.reveal_cwd(cx))),
             )
-            .child(icon("⟳", ContextAction::FileRefresh(side.clone())))
-            .child(icon("＋▣", ContextAction::FileMkdir(side.clone())));
-        bar = bar.child(icon("＋▤", ContextAction::FileNewFile(side.clone())));
-        bar = bar.child(icon("✎", ContextAction::FileRename(side.clone())));
-        bar = bar.child(icon("🗑", ContextAction::FileDelete(side.clone())));
+            .child(icon(
+                "ui/refresh.svg",
+                self.tr("Refresh"),
+                ContextAction::FileRefresh(side.clone()),
+            ))
+            .child(icon(
+                "ui/folder-plus.svg",
+                self.tr("New Folder"),
+                ContextAction::FileMkdir(side.clone()),
+            ));
+        bar = bar.child(icon(
+            "ui/file-plus.svg",
+            self.tr("New File"),
+            ContextAction::FileNewFile(side.clone()),
+        ));
+        bar = bar.child(icon(
+            "ui/pencil.svg",
+            self.tr("Rename"),
+            ContextAction::FileRename(side.clone()),
+        ));
+        bar = bar.child(icon(
+            "ui/trash.svg",
+            self.tr("Delete"),
+            ContextAction::FileDelete(side.clone()),
+        ));
         if remote {
-            bar = bar.child(icon("⇧", ContextAction::FileUpload(side.clone())));
-            bar = bar.child(icon("⇩", ContextAction::FileDownload(side.clone())));
+            bar = bar.child(icon(
+                "ui/upload.svg",
+                self.tr("Upload"),
+                ContextAction::FileUpload(side.clone()),
+            ));
+            bar = bar.child(icon(
+                "ui/download.svg",
+                self.tr("Download"),
+                ContextAction::FileDownload(side.clone()),
+            ));
         }
         let path_side = side.clone();
         let editing_path = self.focus_kind == FocusKind::FilerPath(side.clone());
@@ -315,7 +350,11 @@ impl EdgeTermApp {
             );
         }
         if compact {
-            bar = bar.child(icon("⇅", ContextAction::FileToggleSort(side.clone())));
+            bar = bar.child(icon(
+                "ui/sort.svg",
+                self.tr("Sort by"),
+                ContextAction::FileToggleSort(side.clone()),
+            ));
         }
         bar.into_any_element()
     }
@@ -983,14 +1022,24 @@ impl EdgeTermApp {
                 .gap_2()
                 .px_1()
                 .child(
-                    small_button("⇧", theme).clickable(cx.listener(move |this, _, _, cx| {
-                        this.upload_selected(local_for_upload.clone(), upload_side.clone(), cx);
-                    })),
+                    crate::ui::icon_button("ui/upload.svg", theme)
+                        .id(crate::ui::next_click_id())
+                        .tooltip(tip(self.tr("Upload").to_string(), theme))
+                        .clickable(cx.listener(move |this, _, _, cx| {
+                            this.upload_selected(
+                                local_for_upload.clone(),
+                                upload_side.clone(),
+                                cx,
+                            );
+                        })),
                 )
                 .child(
-                    small_button("⇩", theme).clickable(cx.listener(move |this, _, _, cx| {
-                        this.download_selected(download_side.clone(), cx);
-                    })),
+                    crate::ui::icon_button("ui/download.svg", theme)
+                        .id(crate::ui::next_click_id())
+                        .tooltip(tip(self.tr("Download").to_string(), theme))
+                        .clickable(cx.listener(move |this, _, _, cx| {
+                            this.download_selected(download_side.clone(), cx);
+                        })),
                 )
         } else {
             div()

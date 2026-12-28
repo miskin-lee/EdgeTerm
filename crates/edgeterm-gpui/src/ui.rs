@@ -109,6 +109,24 @@ pub fn small_button(label: impl Into<SharedString>, theme: Theme) -> Div {
         .child(label.into())
 }
 
+pub fn icon_button(path: &'static str, theme: Theme) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(22.0))
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(move |style| style.bg(rgb(theme.bg_hover)))
+        .child(
+            gpui::svg()
+                .path(path)
+                .size(px(14.0))
+                .text_color(rgb(theme.fg_dim)),
+        )
+}
+
 pub fn dot(color: u32) -> Div {
     div()
         .flex_shrink_0()
@@ -1679,10 +1697,11 @@ impl EdgeTermApp {
             )
     }
 
-    fn render_toast(&self, theme: Theme) -> Option<Div> {
+    fn render_toast(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
         Some(
             div()
+                .id(next_click_id())
                 .absolute()
                 .right(px(18.0))
                 .bottom(px(12.0))
@@ -1696,7 +1715,19 @@ impl EdgeTermApp {
                 .shadow_lg()
                 .text_color(rgb(theme.fg))
                 .text_size(px(12.0))
-                .child(self.error_text(toast)),
+                .cursor_pointer()
+                .tooltip(tip(self.tr("Click to dismiss").to_string(), theme))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toast = None;
+                        this.toast_until = None;
+                        cx.notify();
+                    }),
+                )
+                .child(self.error_text(toast))
+                .into_any_element(),
         )
     }
 
@@ -2419,7 +2450,7 @@ impl Render for EdgeTermApp {
         if let Some(ghost) = self.render_tab_drag_ghost(theme) {
             root = root.child(ghost);
         }
-        if let Some(toast) = self.render_toast(theme) {
+        if let Some(toast) = self.render_toast(theme, cx) {
             root = root.child(toast);
         }
         if let Some(menu) = self.render_context_menu(theme, cx) {

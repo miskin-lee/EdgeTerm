@@ -6667,6 +6667,26 @@ const LIGHT_FOLDER_NAMES: &[(&str, &str)] = &[
 ];
 
 static ICON_FILES: &[(&str, &[u8])] = &[
+    ("ui/up.svg", include_bytes!("../assets/ui/up.svg")),
+    ("ui/home.svg", include_bytes!("../assets/ui/home.svg")),
+    ("ui/terminal.svg", include_bytes!("../assets/ui/terminal.svg")),
+    ("ui/refresh.svg", include_bytes!("../assets/ui/refresh.svg")),
+    (
+        "ui/folder-plus.svg",
+        include_bytes!("../assets/ui/folder-plus.svg"),
+    ),
+    (
+        "ui/file-plus.svg",
+        include_bytes!("../assets/ui/file-plus.svg"),
+    ),
+    ("ui/pencil.svg", include_bytes!("../assets/ui/pencil.svg")),
+    ("ui/trash.svg", include_bytes!("../assets/ui/trash.svg")),
+    ("ui/upload.svg", include_bytes!("../assets/ui/upload.svg")),
+    (
+        "ui/download.svg",
+        include_bytes!("../assets/ui/download.svg"),
+    ),
+    ("ui/sort.svg", include_bytes!("../assets/ui/sort.svg")),
     (
         "icons/adonis.png",
         include_bytes!("../assets/icons/adonis.png"),

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use gpui::{
@@ -1433,6 +1433,7 @@ pub struct EdgeTermApp {
     pub update_state: UpdateState,
     pub update_checking: bool,
     pub toast: Option<String>,
+    pub toast_until: Option<Instant>,
     pub selecting: Option<String>,
     /// A mouse button is held and the program receives the events.
     pub mouse_button_down: bool,
@@ -1599,6 +1600,9 @@ impl EdgeTermApp {
             update_state: UpdateState::Idle,
             update_checking: false,
             toast: recovery.first().cloned(),
+            toast_until: recovery
+                .first()
+                .map(|_| Instant::now() + Duration::from_secs(4)),
             selecting: None,
             mouse_button_down: false,
             mouse_button: 0,
@@ -1631,6 +1635,7 @@ impl EdgeTermApp {
         app.start_crash_watch(cx);
         app.start_cursor_blink(cx);
         app.start_activity_animation(cx);
+        app.start_toast_expiry(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
@@ -1920,6 +1925,36 @@ impl EdgeTermApp {
         let message = message.into();
         let language = self.lang();
         self.toast = Some(crate::i18n::localize_diagnostic_text(language, &message));
+        self.toast_until = Some(Instant::now() + Duration::from_secs(4));
+    }
+
+    fn start_toast_expiry(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let interval = this
+                    .update(cx, |app, _| {
+                        if app.toast.is_some() { 50 } else { 1000 }
+                    })
+                    .unwrap_or(1000);
+                cx.background_executor()
+                    .timer(Duration::from_millis(interval))
+                    .await;
+                let ok = this.update(cx, |app, cx| {
+                    let Some(until) = app.toast_until else {
+                        return;
+                    };
+                    if app.toast.is_some() && Instant::now() >= until {
+                        app.toast = None;
+                        app.toast_until = None;
+                        cx.notify();
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     // --- workspace helpers --------------------------------------------------
