@@ -159,7 +159,7 @@ jobs:
             platform: windows-2022
             bundle_args: --bundles nsis
           - name: macOS Apple Silicon
-            platform: macos-15
+            platform: macos-26
             bundle_args: --bundles app,dmg
 
     steps:
