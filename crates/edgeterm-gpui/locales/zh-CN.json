@@ -1434,6 +1434,7 @@
     "Send TX": "发送 TX",
     "Interface rates ({count})": "各网卡速率（{count}）",
     "Interface": "网卡",
-    "No interfaces available": "暂无可用网卡"
+    "No interfaces available": "暂无可用网卡",
+    "Available": "可用"
   }
 }

@@ -438,14 +438,18 @@ impl EdgeTermApp {
         if let (Some((prev, latest, _)), true) = (pair, !networks.is_empty()) {
             let mut rx = 0.0f64;
             let mut tx = 0.0f64;
+            let mut found = false;
             for nic in networks {
                 if let Some(rate) = interface_rate(prev, latest, &nic.nic, interval) {
                     rx += rate.0;
                     tx += rate.1;
+                    found = true;
                 }
             }
-            rx_total = Some(rx);
-            tx_total = Some(tx);
+            if found {
+                rx_total = Some(rx);
+                tx_total = Some(tx);
+            }
         }
 
         let count = networks.len();
