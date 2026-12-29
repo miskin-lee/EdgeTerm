@@ -583,6 +583,7 @@ fn new_profile(entry: &SshConfigEntry, group_id: Option<String>) -> SessionProfi
         backspace: None,
         record: false,
         record_dir: None,
+        record_format: None,
         shell: None,
         cwd: None,
         host: Some(entry.host.clone()),

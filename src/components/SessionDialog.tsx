@@ -32,6 +32,7 @@ import {
   randomSessionColor,
   SESSION_COLORS,
   type BackspaceKey,
+  type RecordingFormat,
   type SerialPortDesc,
   type SessionGroup,
   type SessionKind,
@@ -343,6 +344,12 @@ export function SessionDialog({
     recordDir: isFileSession(profile.kind)
       ? null
       : profile.recordDir?.trim() || null,
+    // Plain text is the default and stored as nothing so existing profiles
+    // omit the field unless raw stream capture was chosen.
+    recordFormat:
+      !isFileSession(profile.kind) && profile.recordFormat === "raw"
+        ? "raw"
+        : null,
     };
   };
 
@@ -471,6 +478,24 @@ export function SessionDialog({
         </label>
         {profile.record === true && (
           <>
+            <label className="session-field is-wide">
+              <span className="session-field-label">Format</span>
+              <select
+                value={profile.recordFormat ?? "text"}
+                onChange={(event) =>
+                  patch({
+                    recordFormat: event.target.value as RecordingFormat,
+                  })
+                }
+              >
+                <option value="text">
+                  Plain text (UTF-8, strip escape sequences)
+                </option>
+                <option value="raw">
+                  Raw stream (original bytes for terminal replay)
+                </option>
+              </select>
+            </label>
             <div className="session-field is-wide">
               <span className="session-field-label">Folder</span>
               <div className="serial-port-row">
@@ -498,10 +523,17 @@ export function SessionDialog({
             <div className="session-note is-wide">
               <Icon name="info" />
               <span>
-                The file is the raw output the terminal received, escape
-                sequences included, so it replays in a terminal with cat. What
-                you type appears only as the far end echoes it, so a password
-                entered without echo is not recorded.
+                {profile.recordFormat === "raw"
+                  ? "The file stores the raw byte stream the terminal received, " +
+                    "escape sequences and original encoding included, so it " +
+                    "replays in a terminal with cat. What you type appears only " +
+                    "as the far end echoes it, so a password entered without " +
+                    "echo is not recorded."
+                  : "Terminal output is decoded with the session's character " +
+                    "encoding, stripped of ANSI/VT escape sequences, and saved " +
+                    "as clean UTF-8 plain text ready to open in any editor. What " +
+                    "you type appears only as the far end echoes it, so a " +
+                    "password entered without echo is not recorded."}
               </span>
             </div>
           </>

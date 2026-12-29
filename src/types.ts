@@ -3,6 +3,8 @@ export type SessionKind =
 export type AuthKind = "password" | "publicKey" | "agent";
 /** What the Backspace key sends; see `SessionProfile.backspace`. */
 export type BackspaceKey = "delete" | "controlH";
+/** Format of a session recording file; see `SessionProfile.recordFormat`. */
+export type RecordingFormat = "text" | "raw";
 
 /**
  * File-transfer sessions with no interactive terminal: they open the dual-pane
@@ -112,6 +114,12 @@ export interface SessionProfile {
   record?: boolean;
   /** Folder the recordings go to; null / empty means the app's default. */
   recordDir?: string | null;
+  /**
+   * Recording output format: "text" (or null / omitted) decodes terminal
+   * bytes to UTF-8 plain text and strips escape sequences; "raw" writes the
+   * unmodified byte stream for terminal replay (issue #142).
+   */
+  recordFormat?: RecordingFormat | null;
 
   // local
   shell?: string | null;

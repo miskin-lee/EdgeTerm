@@ -8,9 +8,9 @@ use crate::commands::{
 };
 use crate::fs_local;
 use crate::model::{
-    split_command_line, AppData, AuthKind, CommandScope, FileEntry, LineEnding, SavedCommand,
-    SessionGroup, SessionKind, SessionProfile, Theme, APP_DATA_APP, APP_DATA_EXTENSION,
-    APP_DATA_FORMAT,
+    split_command_line, AppData, AuthKind, CommandScope, FileEntry, LineEnding, RecordingFormat,
+    SavedCommand, SessionGroup, SessionKind, SessionProfile, Theme, APP_DATA_APP,
+    APP_DATA_EXTENSION, APP_DATA_FORMAT,
 };
 use crate::session::{join_remote, sort_entries, TransferProgress};
 use crate::ssh_config::{self, SshConfigEntry};
@@ -169,6 +169,7 @@ pub(crate) fn profile(kind: SessionKind) -> SessionProfile {
         backspace: None,
         record: false,
         record_dir: None,
+        record_format: None,
         shell: None,
         cwd: None,
         host: None,
@@ -598,6 +599,7 @@ fn recording_settings_round_trip_and_default_to_off() {
     let mut recorded = profile(SessionKind::Ssh);
     recorded.record = true;
     recorded.record_dir = Some("/tmp/rec".into());
+    recorded.record_format = Some(RecordingFormat::Raw);
     let recorded = store.save(recorded).expect("save");
     let back = Store::load_from(path.clone())
         .get(&recorded.id)
@@ -605,21 +607,25 @@ fn recording_settings_round_trip_and_default_to_off() {
         .expect("saved profile");
     assert!(back.record);
     assert_eq!(back.record_dir.as_deref(), Some("/tmp/rec"));
+    assert_eq!(back.record_format, Some(RecordingFormat::Raw));
 
-    // An untouched profile writes neither field, so a file an older build
-    // reads back is exactly what it wrote; missing fields mean "off".
+    // An untouched profile writes none of the recording fields, so a file an
+    // older build reads back is exactly what it wrote; missing fields mean
+    // "off" and plain-text format.
     let mut plain = profile(SessionKind::Local);
     plain.name = "plain".into();
     let plain = store.save(plain).expect("save plain");
     let json = std::fs::read_to_string(&path).expect("read sessions.json");
     assert_eq!(json.matches("\"record\"").count(), 1, "{json}");
     assert_eq!(json.matches("\"recordDir\"").count(), 1, "{json}");
+    assert_eq!(json.matches("\"recordFormat\"").count(), 1, "{json}");
     let plain = Store::load_from(path)
         .get(&plain.id)
         .expect("get")
         .expect("plain profile");
     assert!(!plain.record);
     assert!(plain.record_dir.is_none());
+    assert!(plain.record_format.is_none());
 
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -40,6 +40,20 @@ pub enum AuthKind {
     Agent,
 }
 
+/// How a session recording writes terminal output to disk (issue #142).
+///
+/// `Text` decodes the session's byte stream with the profile's character
+/// encoding, strips terminal escape sequences, resolves in-line backspace /
+/// carriage-return edits, and writes clean UTF-8 plain text. `Raw` writes the
+/// original byte stream untouched for terminal replay (`cat`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingFormat {
+    #[default]
+    Text,
+    Raw,
+}
+
 /// A saved connection. One profile can be opened many times; each open produces
 /// a separate live session with its own id.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,6 +100,10 @@ pub struct SessionProfile {
     /// `session::recording::default_dir`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record_dir: Option<String>,
+    /// Format of recorded `.log` files; absent means `RecordingFormat::Text`
+    /// (UTF-8 plain text with escape sequences stripped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_format: Option<RecordingFormat>,
 
     // --- local ---
     #[serde(default)]
