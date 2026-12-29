@@ -1298,47 +1298,21 @@ impl TerminalView {
                     bg = theme.term_cursor;
                     fg = theme.term_bg;
                 }
-                let style = {
-                    let last = runs.last_mut();
-                    if let Some(last) = last {
-                        if last.fg == fg
-                            && last.bg == bg
-                            && last.bold == bold
-                            && last.italic == italic
-                            && last.underline == underline
-                            && last.cursor == cursor_here
-                        {
-                            if contents.is_empty() {
-                                last.text.push(' ');
-                            } else {
-                                last.text.push_str(contents);
-                            }
-                            last.cols += cell_cols;
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    }
+                let text = if contents.is_empty() {
+                    " ".to_string()
+                } else {
+                    contents.to_string()
                 };
-                if !style {
-                    let text = if contents.is_empty() {
-                        " ".to_string()
-                    } else {
-                        contents.to_string()
-                    };
-                    runs.push(Run {
-                        text,
-                        cols: cell_cols,
-                        fg,
-                        bg,
-                        bold,
-                        italic,
-                        underline,
-                        cursor: cursor_here,
-                    });
-                }
+                runs.push(Run {
+                    text,
+                    cols: cell_cols,
+                    fg,
+                    bg,
+                    bold,
+                    italic,
+                    underline,
+                    cursor: cursor_here,
+                });
             }
             if runs.is_empty() {
                 runs.push(Run {
