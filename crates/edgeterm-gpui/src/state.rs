@@ -2042,23 +2042,6 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn monitor_target_label(&self) -> String {
-        match &self.monitor.target {
-            crate::monitor::MonitorTarget::Local => self.tr("Local System").to_string(),
-            crate::monitor::MonitorTarget::Session(id) => self
-                .sessions
-                .get(id)
-                .map(|session| {
-                    format!(
-                        "{} · {}",
-                        session.profile.protocol().to_uppercase(),
-                        session.title()
-                    )
-                })
-                .unwrap_or_else(|| "Remote".into()),
-        }
-    }
-
     /// Periodically samples the host of the active session while the Monitor
     /// panel is visible, switching targets as soon as the active tab changes.
     fn start_monitor_loop(&self, cx: &mut Context<Self>) {

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use gpui::Styled;
 use gpui::{
-    Bounds, Canvas, ClipboardItem, Context, EntityInputHandler, Global, Pixels, Point,
+    App, Bounds, Canvas, ClipboardItem, Context, EntityInputHandler, Global, Pixels, Point,
     UTF16Selection, Window, canvas,
 };
 
@@ -22,6 +22,13 @@ use crate::state::{ConnState, Dialog, EdgeTermApp, FocusKind};
 struct ImeFieldCaret(Option<Bounds<Pixels>>);
 
 impl Global for ImeFieldCaret {}
+
+/// Screen bounds of the composing terminal's preedit overlay, recorded while
+/// painting for the same purpose in the terminal path.
+#[derive(Default)]
+struct ImeTerminalCaret(Option<Bounds<Pixels>>);
+
+impl Global for ImeTerminalCaret {}
 
 impl EdgeTermApp {
     pub fn clear_ime_preedit(&mut self, cx: &mut Context<Self>) {
@@ -110,12 +117,19 @@ impl EdgeTermApp {
     /// the caret's screen bounds while painting, so XIM can place the
     /// candidate window next to the caret instead of at the window corner.
     pub(crate) fn ime_caret_probe(&self) -> Canvas<()> {
-        canvas(
-            |_, _, _| (),
-            |bounds, _, _, cx| cx.set_global(ImeFieldCaret(Some(bounds))),
-        )
-        .absolute()
-        .size_full()
+        Self::caret_probe(|bounds, cx| cx.set_global(ImeFieldCaret(Some(bounds))))
+    }
+
+    /// Same as `ime_caret_probe` for the terminal's preedit overlay, which is
+    /// positioned at the terminal cursor cell while the IME is composing.
+    pub(crate) fn ime_terminal_caret_probe(&self) -> Canvas<()> {
+        Self::caret_probe(|bounds, cx| cx.set_global(ImeTerminalCaret(Some(bounds))))
+    }
+
+    fn caret_probe(record: fn(Bounds<Pixels>, &mut App)) -> Canvas<()> {
+        canvas(|_, _, _| (), move |bounds, _, _, cx| record(bounds, cx))
+            .absolute()
+            .size_full()
     }
 
     fn ime_commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -165,9 +179,19 @@ impl EntityInputHandler for EdgeTermApp {
         // The X11 IME asks for the selection to compute the SpotLocation that
         // anchors the candidate window; returning the caret offset lets it
         // proceed to `bounds_for_range`.
-        let caret = self.ime_field_caret_utf16()?;
+        if let Some(caret) = self.ime_field_caret_utf16() {
+            return Some(UTF16Selection {
+                range: caret,
+                reversed: false,
+            });
+        }
+        // Terminal: the caret sits at the end of the input line. A non-None
+        // selection lets the platform query the terminal caret bounds below.
+        let session_id = self.ime_target()?;
+        let session = self.sessions.get(&session_id)?;
+        let end = session.input_buffer.encode_utf16().count();
         Some(UTF16Selection {
-            range: caret.clone(),
+            range: end..end,
             reversed: false,
         })
     }
@@ -252,10 +276,21 @@ impl EntityInputHandler for EdgeTermApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        // Prefer the focused field caret bounds recorded while painting;
-        // fall back to the whole element for the terminal and other targets.
+        // Prefer the focused field caret bounds recorded while painting; fall
+        // back to the whole element for other targets.
         if self.ime_field_target()
             && let Some(bounds) = cx.try_global::<ImeFieldCaret>().and_then(|caret| caret.0)
+        {
+            return Some(bounds);
+        }
+        // Terminal: trust the probe only while an IME composition is showing,
+        // since the preedit overlay carrying the probe renders in exactly
+        // those frames and otherwise a stale value could leak in.
+        if self.ime_target().is_some()
+            && self.sessions.values().any(|s| !s.ime_preedit.is_empty())
+            && let Some(bounds) = cx
+                .try_global::<ImeTerminalCaret>()
+                .and_then(|caret| caret.0)
         {
             return Some(bounds);
         }

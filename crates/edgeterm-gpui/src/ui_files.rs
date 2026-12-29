@@ -12,7 +12,7 @@ use crate::state::{
 };
 use crate::theme::Theme;
 use crate::transfer::format_bytes;
-use crate::ui::{ClickExt, muted, small_button, tip, ui_button};
+use crate::ui::{ClickExt, small_button, tip, ui_button};
 
 fn file_icon_glyph(entry: &FileEntry, theme: &Theme) -> (&'static str, u32) {
     if entry.is_dir {
@@ -627,7 +627,6 @@ impl EdgeTermApp {
         let Some(browser) = self.browser_ref(side) else {
             return div().into_any_element();
         };
-        let title = self.side_title(side);
         let selected = browser.selected.len();
         let footer = if let Some(error) = &browser.error {
             self.error_text(error)
@@ -660,35 +659,6 @@ impl EdgeTermApp {
             .bg(theme.surface(theme.bg_panel, self.background_image_path.is_some()))
             .border_1()
             .border_color(rgb(theme.border))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .bg(rgb(theme.bg_panel_alt))
-                    .border_b_1()
-                    .border_color(rgb(theme.border))
-                    .child(
-                        div()
-                            .flex_grow(1.0)
-                            .text_color(rgb(theme.fg))
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(muted(
-                        if matches!(side, SideRef::FilerRemote | SideRef::SessionRemote(_)) {
-                            "remote"
-                        } else {
-                            "local"
-                        },
-                        theme,
-                    )),
-            )
             .child(self.render_browser_toolbar(side, browser, theme, compact, cx))
             .child(self.render_browser_entries(side, browser, theme, compact, cx))
             .child(

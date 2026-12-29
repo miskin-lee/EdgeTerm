@@ -262,6 +262,7 @@ pub fn get_ime_area(&self) -> Option<Bounds<ScaledPixels>> {
    - 新增渲染期探针 `ime_caret_probe`（`ime.rs`）：在焦点字段的光标竖线内放置不可见 canvas，绘制时把光标屏幕 bounds 写入 `ImeFieldCaret` Global；`bounds_for_range` 优先返回该 bounds，终端与无探针目标仍回退整窗 bounds。挂载点：`ui_sender.rs`（`render_text_field` 空值/正文两处光标）、`ui_dialogs.rs`、`ui_settings.rs`（数值/字体两处）、`ui_terminal.rs` 查找框、`ui.rs` 会话过滤。
    - `character_index_for_point` 返回焦点字段光标索引。
 3. **注释修正**：`ime.rs` `replace_and_mark_text_in_range` 中“自定义字段没有内联 preedit”的过时注释已更新（preedit 现经 `field_parts` 内联绘制）。
+4. **终端锚点**（对应 §9.4 遗留事项，同日追加）：`selected_text_range` 对终端目标返回 `input_buffer` 末端的 UTF-16 空选区；终端 preedit 覆盖层（`ui_terminal.rs`，仅活动面板渲染）内挂载 `ime_terminal_caret_probe`，绘制时把覆盖层 bounds 写入独立的 `ImeTerminalCaret` Global；`bounds_for_range` 在终端目标且组字中（任一会话 `ime_preedit` 非空）时返回该 bounds，避免陈值泄漏。平台侧 `xim_handle_preedit`（`x11/client.rs:1577-1610`）在每次 preedit 事件后会立即重新查询 `get_ime_area()` 并 `set_ic_values` 更新 SpotLocation，因此组字期间锚点会持续跟随光标；首个 preedit 事件查询时探针尚未绘制（回退整窗 bounds），后续事件即锚定光标。
 
 ### 9.3 验证
 
@@ -271,5 +272,5 @@ pub fn get_ime_area(&self) -> Option<Bounds<ScaledPixels>> {
 
 ### 9.4 遗留事项
 
-- 终端路径的 IME 锚点仍为整窗 bounds（终端 preedit 走 `session.ime_preedit` 独立渲染），如需终端内候选窗跟随光标，需在终端渲染中另行记录光标 cell bounds。
+- ~~终端路径的 IME 锚点仍为整窗 bounds~~ 已于同日按 §9.2 第 4 项修复；终端内候选窗跟随光标的最终效果同样待真实输入法实测。
 - §四的字体回退链风险未在本次处理（属跨平台潜在问题，非当前缺陷）。

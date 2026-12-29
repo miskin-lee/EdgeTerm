@@ -2085,6 +2085,7 @@ impl EdgeTermApp {
                     .text_color(rgb(theme.fg))
                     .text_size(px(font_size))
                     .whitespace_nowrap()
+                    .when(is_active, |el| el.child(self.ime_terminal_caret_probe()))
                     .child(session.ime_preedit.clone()),
             );
         }
