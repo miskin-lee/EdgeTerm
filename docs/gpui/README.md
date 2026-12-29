@@ -7,6 +7,7 @@
 | [01-architecture.md](01-architecture.md) | 总体架构：技术栈、分层与模块地图、启动流程、线程与事件模型、数据流、持久化与安全、构建测试、设计要点与限制 |
 | [02-core-analysis.md](02-core-analysis.md) | `crates/edgeterm-core` 逐模块分析：`AppService`、事件边界、结构化错误、数据模型、`Store`/凭据保险库、各协议会话（SSH/SFTP、FTP、Telnet、串口、本地 PTY）、文件与访问控制、SSH 配置导入、平台辅助 |
 | [03-gpui-analysis.md](03-gpui-analysis.md) | `crates/edgeterm-gpui` 逐模块分析：`EdgeTermApp` 状态中心、动作与渲染层、终端视图与查找/语义高亮、tmux 控制模式、Filer 与文件工作区、X/YMODEM、Sender、对话框与显示设置、快捷键/布局（测量驱动网格、停靠夹取、左右独立宽度）/主题/IME/i18n、更新器与崩溃页 |
+| [05-input-ime-duplication-cjk-preview-analysis.md](05-input-ime-duplication-cjk-preview-analysis.md) | 非终端输入框叠字与中文 IME 预览不显示问题分析（KeyDown 二次投递、XIM SpotLocation 取位链路） |
 
 ## 文档基线
 

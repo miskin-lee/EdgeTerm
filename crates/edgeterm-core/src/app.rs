@@ -531,6 +531,17 @@ impl AppService {
         self.sessions.query_cwd(id).await
     }
 
+    /// Runs a read-only POSIX `sh` script on the SSH transport of `id`.
+    /// The resource monitor uses it to sample the host the active session is
+    /// connected to; shell and SFTP sessions both keep a transport here.
+    pub async fn session_exec(&self, id: &str, script: &str) -> Result<String> {
+        let transport = self
+            .ssh_transports
+            .get(id)
+            .ok_or_else(|| AppError::new(format!("session {id} has no SSH connection")))?;
+        session::ssh::exec_capture(&transport, script, std::time::Duration::from_secs(5)).await
+    }
+
     pub fn default_recording_dir(&self) -> String {
         recording::default_dir().display().to_string()
     }

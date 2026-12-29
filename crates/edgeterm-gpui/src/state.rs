@@ -1068,6 +1068,9 @@ pub struct FilerUi {
     pub remote: BrowserState,
     pub remote_session: Option<String>,
     pub show_local: bool,
+    /// Bumped each time the Filer is asked to follow a session, so a slow
+    /// working-directory lookup cannot overwrite a newer follow.
+    pub follow_token: u64,
 }
 
 pub struct FileWorkspace {
@@ -1735,6 +1738,7 @@ impl EdgeTermApp {
         app.start_activity_animation(cx);
         app.start_toast_expiry(cx);
         app.start_monitor_loop(cx);
+        app.start_follow_loop(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
@@ -2011,41 +2015,126 @@ impl EdgeTermApp {
         .detach();
     }
 
-    /// Periodically collects local system stats when the Monitor panel is visible.
+    /// The monitor target the active session window implies: an SSH or
+    /// SFTP-over-SSH tab samples its remote host, everything else this one.
+    pub fn monitor_target_for_active(&self) -> crate::monitor::MonitorTarget {
+        let Some(session) = self.active_session() else {
+            return crate::monitor::MonitorTarget::Local;
+        };
+        if session.state != ConnState::Connected {
+            return crate::monitor::MonitorTarget::Local;
+        }
+        match session.profile.kind {
+            SessionKind::Ssh | SessionKind::Sftp => {
+                crate::monitor::MonitorTarget::Session(session.id.clone())
+            }
+            _ => crate::monitor::MonitorTarget::Local,
+        }
+    }
+
+    pub fn sync_monitor_target(&mut self, cx: &mut Context<Self>) {
+        let target = self.monitor_target_for_active();
+        if self.monitor.set_target(target) {
+            cx.notify();
+        }
+    }
+
+    pub fn monitor_target_label(&self) -> String {
+        match &self.monitor.target {
+            crate::monitor::MonitorTarget::Local => self.tr("Local System").to_string(),
+            crate::monitor::MonitorTarget::Session(id) => self
+                .sessions
+                .get(id)
+                .map(|session| {
+                    format!(
+                        "{} · {}",
+                        session.profile.protocol().to_uppercase(),
+                        session.title()
+                    )
+                })
+                .unwrap_or_else(|| "Remote".into()),
+        }
+    }
+
+    /// Periodically samples the host of the active session while the Monitor
+    /// panel is visible, switching targets as soon as the active tab changes.
     fn start_monitor_loop(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut last_target: Option<crate::monitor::MonitorTarget> = None;
+            let mut last_at = Instant::now();
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(2000))
+                    .timer(Duration::from_millis(250))
                     .await;
-                let Ok(collector) = this.update(cx, |app, _| {
-                    // Only collect when the Monitor panel is actually shown.
-                    app.settings
-                        .panel_visible(PanelName::Monitor)
-                        .then(|| app.monitor.collector_handle())
-                }) else {
-                    break;
+                let work = match this.update(cx, |app, cx| {
+                    if !app.settings.panel_visible(PanelName::Monitor) {
+                        return None;
+                    }
+                    let target = app.monitor_target_for_active();
+                    if app.monitor.set_target(target.clone()) {
+                        cx.notify();
+                    }
+                    let changed = last_target.as_ref() != Some(&target);
+                    if !changed && last_at.elapsed() < Duration::from_millis(2000) {
+                        return None;
+                    }
+                    last_target = Some(target.clone());
+                    last_at = Instant::now();
+                    Some((target, app.monitor.collector_handle(), app.service.clone()))
+                }) {
+                    Ok(work) => work,
+                    Err(_) => break,
                 };
-                let Some(collector) = collector else {
+                let Some((target, collector, service)) = work else {
                     continue;
                 };
-                // sysinfo enumerates disks and network interfaces; run the
-                // refresh off the UI thread so a slow device cannot stall it.
-                let handle = runtime().spawn_blocking(move || {
-                    let mut guard = collector.lock().expect("monitor collector lock poisoned");
-                    guard
-                        .get_or_insert_with(crate::monitor::LocalStatsCollector::new)
-                        .refresh()
-                });
-                let ok = match handle.await {
-                    Ok(snapshot) => this.update(cx, |app, cx| {
-                        app.monitor.apply(snapshot);
-                        cx.notify();
-                    }),
-                    Err(_) => Ok(()),
-                };
-                if ok.is_err() {
-                    break;
+                match target.clone() {
+                    crate::monitor::MonitorTarget::Local => {
+                        // sysinfo enumerates disks and network interfaces; run the
+                        // refresh off the UI thread so a slow device cannot stall it.
+                        let handle = runtime().spawn_blocking(move || {
+                            let mut guard =
+                                collector.lock().expect("monitor collector lock poisoned");
+                            guard
+                                .get_or_insert_with(crate::monitor::LocalStatsCollector::new)
+                                .refresh()
+                        });
+                        if let Ok(snapshot) = handle.await {
+                            let ok = this.update(cx, |app, cx| {
+                                app.monitor.apply_for(&target, snapshot);
+                                cx.notify();
+                            });
+                            if ok.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    crate::monitor::MonitorTarget::Session(id) => {
+                        let handle = runtime().spawn(async move {
+                            service
+                                .session_exec(&id, crate::monitor::remote::REMOTE_STATS_SCRIPT)
+                                .await
+                        });
+                        let result = match handle.await {
+                            Ok(result) => result.map_err(|error| error.to_string()),
+                            Err(error) => Err(format!("monitor task failed: {error}")),
+                        };
+                        let ok = this.update(cx, |app, cx| {
+                            match result {
+                                Ok(stdout) => {
+                                    match crate::monitor::remote::parse_remote_stats(&stdout) {
+                                        Ok(snapshot) => app.monitor.apply_for(&target, snapshot),
+                                        Err(error) => app.monitor.set_error(&target, error),
+                                    }
+                                }
+                                Err(error) => app.monitor.set_error(&target, error),
+                            }
+                            cx.notify();
+                        });
+                        if ok.is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         })
@@ -2214,33 +2303,11 @@ impl EdgeTermApp {
     }
 
     pub fn on_active_session_changed(&mut self, cx: &mut Context<Self>) {
-        let remote = self
-            .active_session()
-            .filter(|s| {
-                s.profile.kind == SessionKind::Ssh
-                    && s.state == ConnState::Connected
-                    && s.profile.auto_sftp_enabled()
-                    && s.supports_remote_files()
-            })
-            .map(|s| s.id.clone());
-        if remote != self.filer.remote_session {
-            self.filer.remote_session = remote.clone();
-            // The Filer follows the active tab: without a remote session the
-            // panel must show local files, never a stale remote listing that
-            // local writes would then be sent to.
-            self.filer.local.selected.clear();
-            self.filer.remote.selected.clear();
-            self.filer.local.anchor = None;
-            self.filer.remote.anchor = None;
-            if remote.is_some() {
-                self.filer.remote = BrowserState::default();
-                if !self.filer.show_local {
-                    self.load_remote_browser(SideRef::FilerRemote, None, cx);
-                }
-            } else {
-                self.filer.show_local = true;
-            }
-        }
+        // Both panels follow the active session window: the Filer switches to
+        // that session's files and working directory, the resource monitor
+        // switches to that session's host.
+        self.follow_active_session(cx);
+        self.sync_monitor_target(cx);
         cx.notify();
     }
 
@@ -3520,6 +3587,7 @@ impl EdgeTermApp {
             .sessions
             .get(id)
             .is_some_and(|session| session.is_transfer_active());
+        let mut reported_cwd = false;
         if let Some(session) = self.sessions.get_mut(id) {
             let mut tmux_chunks: Vec<Vec<u8>> = Vec::new();
             let mut joined = Vec::new();
@@ -3573,6 +3641,7 @@ impl EdgeTermApp {
             }
             if let Some(cwd) = new_cwd {
                 session.reported_cwd = Some(cwd);
+                reported_cwd = true;
             }
             let mut started = false;
             let mut finished = false;
@@ -3589,6 +3658,9 @@ impl EdgeTermApp {
             if finished || prompt_returned {
                 session.finish_command(is_active);
             }
+        }
+        if reported_cwd && is_active {
+            self.note_active_cwd_report(id, cx);
         }
         if !removed_panes.is_empty() {
             let mut bounds = self.tmux_pane_bounds.lock();

@@ -21,6 +21,8 @@ const FS_RING_LABEL: f32 = 13.0;
 impl EdgeTermApp {
     pub fn render_monitor_panel(&self, theme: Theme) -> AnyElement {
         let snapshot = self.monitor.snapshot.clone();
+        let target_label = self.monitor_target_label();
+        let error = self.monitor.error.clone();
         let mut cards = div()
             .id("monitor-scroll")
             .flex_grow(1.0)
@@ -57,7 +59,7 @@ impl EdgeTermApp {
             }
         }
 
-        div()
+        let mut panel = div()
             .size_full()
             .flex()
             .flex_col()
@@ -66,8 +68,42 @@ impl EdgeTermApp {
             .text_color(rgb(theme.fg))
             .text_size(px(FS_COMPACT))
             .p(px(10.0))
-            .child(cards)
-            .into_any_element()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .pb_1()
+                    .child(
+                        div()
+                            .text_size(px(FS_MICRO))
+                            .text_color(rgb(theme.fg_dim))
+                            .child(self.tr("Following active session")),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(FS_MICRO))
+                            .text_color(rgb(theme.fg_dim))
+                            .child(target_label),
+                    ),
+            );
+        if let Some(error) = error {
+            panel = panel.child(
+                div()
+                    .pb_1()
+                    .text_size(px(FS_MICRO))
+                    .text_color(rgb(theme.red))
+                    .child(
+                        self.tr_args("Monitoring unavailable: {error}", &[("error", &error)])
+                            .to_string(),
+                    ),
+            );
+        }
+        panel.child(cards).into_any_element()
     }
 
     // --- system overview (2-col info grid) ---------------------------------

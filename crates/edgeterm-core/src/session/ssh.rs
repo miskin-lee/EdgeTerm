@@ -2281,6 +2281,63 @@ async fn remote_cwd(handle: Arc<Handle<Client>>) -> Result<String> {
     )
 }
 
+/// Maximum stdout accepted from a one-shot exec script. Monitor samples are a
+/// few kilobytes; the cap keeps a misbehaving command from growing memory.
+const EXEC_OUTPUT_LIMIT: usize = 512 * 1024;
+
+/// Runs a POSIX `sh` script on the server over a fresh exec channel of the
+/// transport and returns its stdout. Used by the resource monitor for the
+/// active SSH session without touching the interactive shell channel.
+pub async fn exec_capture(
+    transport: &Arc<SharedTransport>,
+    script: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let handle = transport.handle.clone();
+    let run = async {
+        let mut channel = handle.channel_open_session().await?;
+        channel.exec(true, "sh").await?;
+        channel.data_bytes(script.as_bytes().to_vec()).await?;
+        channel.eof().await?;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut status = None;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => {
+                    if stdout.len() + data.len() > EXEC_OUTPUT_LIMIT {
+                        return Err(AppError::new("the remote command produced too much output"));
+                    }
+                    stdout.extend_from_slice(&data);
+                }
+                ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
+                ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        if status.is_some_and(|code| code != 0) {
+            let detail = String::from_utf8_lossy(&stderr);
+            let detail = detail.trim();
+            return Err(AppError::new(if detail.is_empty() {
+                format!(
+                    "the remote command exited with status {}",
+                    status.unwrap_or(1)
+                )
+            } else {
+                format!("the remote command failed: {detail}")
+            }));
+        }
+        Ok(String::from_utf8_lossy(&stdout).into_owned())
+    };
+    tokio::time::timeout(timeout, run).await.map_err(|_| {
+        AppError::new(format!(
+            "the remote command did not answer within {}s",
+            timeout.as_secs()
+        ))
+    })?
+}
+
 async fn ensure_sftp(
     handle: &Handle<Client>,
     slot: &mut Option<Arc<SftpSession>>,

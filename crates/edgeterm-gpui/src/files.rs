@@ -6,7 +6,7 @@ use std::path::Path;
 use gpui::{Context, MouseButton, MouseDownEvent};
 
 use edgeterm_core::app::AppService;
-use edgeterm_core::model::{DirListing, FileEntry};
+use edgeterm_core::model::{DirListing, FileEntry, SessionKind};
 use edgeterm_core::transfer_access::TransferKind;
 
 use crate::file_selection::{
@@ -14,10 +14,17 @@ use crate::file_selection::{
 };
 use crate::i18n;
 use crate::state::{
-    BrowserState, Dialog, EdgeTermApp, FileItem, FileWorkspace, FocusKind, InputAction,
+    BrowserState, ConnState, Dialog, EdgeTermApp, FileItem, FileWorkspace, FocusKind, InputAction,
     InputDialog, InputField, SideRef, SortKey, TransferUi, join_path, join_remote, local_parent,
-    remote_parent,
+    local_path_from_url_path, remote_parent,
 };
+
+fn tmux_request_cwd(
+    session: &crate::state::SessionUi,
+    pane: &str,
+) -> Option<tokio::sync::oneshot::Receiver<Option<String>>> {
+    session.tmux.as_ref()?.request_pane_cwd(pane)
+}
 
 /// Last path segment, used to name items dropped in from the desktop.
 fn local_entry_name(path: &str) -> String {
@@ -159,6 +166,281 @@ impl EdgeTermApp {
                 })
                 .unwrap_or_else(|| "Remote".into()),
         }
+    }
+
+    /// Makes the Filer follow the active session window: its host, its
+    /// local/remote side and the shell's working directory.
+    pub fn follow_active_session(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        let session_id = session.id.clone();
+        let kind = session.profile.kind;
+        let connected = session.state == ConnState::Connected;
+        let remote = kind == SessionKind::Ssh
+            && connected
+            && session.profile.auto_sftp_enabled()
+            && session.supports_remote_files();
+        if kind != SessionKind::Local && !remote {
+            if self.filer.remote_session.take().is_some() {
+                self.filer.remote = BrowserState::default();
+            }
+            self.filer.show_local = true;
+            return;
+        }
+        if kind == SessionKind::Local && !connected {
+            return;
+        }
+        let reported = session.reported_cwd.as_ref().map(|cwd| {
+            if remote {
+                cwd.path.clone()
+            } else {
+                local_path_from_url_path(&cwd.path)
+            }
+        });
+        let tmux_cwd = if remote {
+            session
+                .tmux
+                .as_ref()
+                .filter(|tmux| tmux.visible && tmux.connected)
+                .and_then(|tmux| tmux.active_pane.as_deref())
+                .and_then(|pane| tmux_request_cwd(session, pane))
+        } else {
+            None
+        };
+        let fallback = session
+            .last_cwd
+            .clone()
+            .or_else(|| (!remote).then(|| self.service.local_home()));
+
+        if remote {
+            if self.filer.remote_session.as_deref() != Some(session_id.as_str()) {
+                self.filer.remote_session = Some(session_id.clone());
+                self.filer.remote = BrowserState::default();
+            }
+            self.filer.show_local = false;
+        } else {
+            if self.filer.remote_session.take().is_some() {
+                self.filer.remote = BrowserState::default();
+            }
+            self.filer.show_local = true;
+        }
+        self.filer.follow_token = self.filer.follow_token.wrapping_add(1);
+        let token = self.filer.follow_token;
+
+        if let Some(path) = reported {
+            self.apply_follow_cwd(&session_id, path, remote, token, true, cx);
+            return;
+        }
+        if let Some(rx) = tmux_cwd {
+            let sid = session_id.clone();
+            cx.spawn(async move |this, cx| {
+                let path = rx.await.ok().flatten();
+                let _ = this.update(cx, |app, cx| {
+                    if let Some(path) = path {
+                        app.apply_follow_cwd(&sid, path, true, token, true, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        let service = self.service.clone();
+        let sid_for_query = session_id.clone();
+        let sid = session_id.clone();
+        let handle =
+            crate::state::runtime().spawn(async move { service.session_cwd(&sid_for_query).await });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |app, cx| {
+                let path = match result {
+                    Ok(Ok(path)) => Some(path),
+                    _ => fallback,
+                };
+                let Some(path) = path else {
+                    if app.filer.follow_token == token
+                        && app.active_session_id_ref() == Some(sid.as_str())
+                        && remote
+                    {
+                        app.load_remote_browser(SideRef::FilerRemote, None, cx);
+                    }
+                    return;
+                };
+                let path = if remote {
+                    path
+                } else {
+                    local_path_from_url_path(&path)
+                };
+                app.apply_follow_cwd(&sid, path, remote, token, true, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Reacts to a fresh OSC 7 / 1337 / 9 directory report from the active
+    /// shell. Repeated reports of the same directory do not pull a user who
+    /// browsed elsewhere back; an actual `cd` does.
+    pub fn note_active_cwd_report(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.active_session_id_ref() != Some(session_id) {
+            return;
+        }
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        let kind = session.profile.kind;
+        let remote = kind == SessionKind::Ssh
+            && session.profile.auto_sftp_enabled()
+            && session.supports_remote_files();
+        if kind != SessionKind::Local && !remote {
+            return;
+        }
+        let Some(reported) = session.reported_cwd.as_ref() else {
+            return;
+        };
+        let path = if remote {
+            reported.path.clone()
+        } else {
+            local_path_from_url_path(&reported.path)
+        };
+        if session.last_cwd.as_deref() == Some(path.as_str()) {
+            return;
+        }
+        self.filer.follow_token = self.filer.follow_token.wrapping_add(1);
+        let token = self.filer.follow_token;
+        self.apply_follow_cwd(session_id, path, remote, token, true, cx);
+    }
+
+    /// Applies a resolved working directory to the Filer when the request is
+    /// still current and still belongs to the active session.
+    pub(crate) fn apply_follow_cwd(
+        &mut self,
+        session_id: &str,
+        path: String,
+        remote: bool,
+        token: u64,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.filer.follow_token != token || path.is_empty() {
+            return;
+        }
+        if self.active_session_id_ref() != Some(session_id) {
+            return;
+        }
+        let kind_matches = self.sessions.get(session_id).is_some_and(|session| {
+            if remote {
+                session.profile.kind == SessionKind::Ssh
+                    && session.profile.auto_sftp_enabled()
+                    && session.supports_remote_files()
+            } else {
+                session.profile.kind == SessionKind::Local
+            }
+        });
+        if !kind_matches {
+            return;
+        }
+        let previous = self
+            .sessions
+            .get(session_id)
+            .and_then(|session| session.last_cwd.clone());
+        if !force && previous.as_deref() == Some(path.as_str()) {
+            return;
+        }
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.last_cwd = Some(path.clone());
+        }
+        if remote {
+            if self.filer.remote_session.as_deref() != Some(session_id) {
+                self.filer.remote_session = Some(session_id.to_string());
+                self.filer.remote = BrowserState::default();
+            }
+            if force || self.filer.remote.path != path {
+                self.load_remote_browser(SideRef::FilerRemote, Some(path), cx);
+            }
+        } else {
+            if self.filer.remote_session.take().is_some() {
+                self.filer.remote = BrowserState::default();
+            }
+            if force || self.filer.local.path != path {
+                self.load_local_browser(SideRef::FilerLocal, path, cx);
+            }
+        }
+    }
+
+    /// Polls the active shell's working directory for shells without OSC
+    /// integration, so a `cd` is still followed automatically.
+    pub fn start_follow_loop(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(2500))
+                    .await;
+                let work = match this.update(cx, |app, _| {
+                    if !app
+                        .settings
+                        .panel_visible(crate::panel_dock::PanelName::Filer)
+                    {
+                        return None;
+                    }
+                    let session = app.active_session()?;
+                    if session.state != ConnState::Connected || session.reported_cwd.is_some() {
+                        return None;
+                    }
+                    if session
+                        .tmux
+                        .as_ref()
+                        .is_some_and(|tmux| tmux.visible && tmux.connected)
+                    {
+                        return None;
+                    }
+                    let kind = session.profile.kind;
+                    let remote = kind == SessionKind::Ssh
+                        && session.profile.auto_sftp_enabled()
+                        && session.supports_remote_files();
+                    if kind != SessionKind::Local && !remote {
+                        return None;
+                    }
+                    Some((session.id.clone(), remote, app.service.clone()))
+                }) {
+                    Ok(work) => work,
+                    Err(_) => break,
+                };
+                let Some((sid, remote, service)) = work else {
+                    continue;
+                };
+                let sid_for_query = sid.clone();
+                let handle = crate::state::runtime()
+                    .spawn(async move { service.session_cwd(&sid_for_query).await });
+                let Ok(Ok(path)) = handle.await else {
+                    continue;
+                };
+                let ok = this.update(cx, |app, cx| {
+                    if app.active_session_id_ref() != Some(sid.as_str()) {
+                        return;
+                    }
+                    let path = if remote {
+                        path
+                    } else {
+                        local_path_from_url_path(&path)
+                    };
+                    let previous = app
+                        .sessions
+                        .get(&sid)
+                        .and_then(|session| session.last_cwd.clone());
+                    if previous.as_deref() == Some(path.as_str()) {
+                        return;
+                    }
+                    app.filer.follow_token = app.filer.follow_token.wrapping_add(1);
+                    let token = app.filer.follow_token;
+                    app.apply_follow_cwd(&sid, path, remote, token, true, cx);
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn ensure_file_workspace(&mut self, session_id: &str, cx: &mut Context<Self>) {
