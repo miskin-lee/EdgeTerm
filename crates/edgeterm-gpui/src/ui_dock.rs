@@ -12,13 +12,14 @@ impl EdgeTermApp {
     pub fn render_panel(
         &self,
         panel: PanelName,
+        side: bool,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match panel {
             PanelName::Sessions => self.render_session_panel(theme, cx).into_any_element(),
             PanelName::Filer => self.render_filer_panel(theme, cx),
-            PanelName::Sender => self.render_sender_panel(theme, cx),
+            PanelName::Sender => self.render_sender_panel(side, theme, cx),
             PanelName::Monitor => self.render_monitor_panel(theme),
         }
     }
@@ -89,7 +90,7 @@ impl EdgeTermApp {
                     .left_0()
                     .size_full(),
                 )
-                .child(self.render_panel(panel, theme, cx));
+                .child(self.render_panel(panel, side, theme, cx));
             container = container.child(wrapper);
             offset += weight * extent;
         }

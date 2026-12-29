@@ -277,7 +277,6 @@ impl EdgeTermApp {
             InputAction::FilerMkdir(_)
             | InputAction::FilerNewFile(_)
             | InputAction::FilerRename { .. } => self.submit_file_input(action, cx),
-            InputAction::SenderRepeat => self.apply_sender_repeat(cx),
             InputAction::XmodemSend {
                 session_id,
                 block_size,

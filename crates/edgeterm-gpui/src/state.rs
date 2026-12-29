@@ -477,7 +477,6 @@ pub enum InputAction {
         side: SideRef,
         from: String,
     },
-    SenderRepeat,
     XmodemSend {
         session_id: String,
         block_size: usize,
@@ -842,7 +841,6 @@ pub enum ContextAction {
     SenderSaveWithScope(CommandScope),
     SenderSetEnding(LineEnding),
     SenderSetTarget(bool),
-    SenderToggleRepeat,
     OpenLocalShell,
     ProfileConnect(String),
     ProfileEdit(String),
@@ -1245,20 +1243,11 @@ pub struct ScheduleState {
     pub next_at: Option<Instant>,
 }
 
-#[derive(Clone)]
-pub struct SenderTooltip {
-    pub text: String,
-    pub details: String,
-    pub x: f32,
-    pub y: f32,
-}
-
 pub struct SenderUi {
     pub input: EditableText,
     pub name: EditableText,
     pub search: EditableText,
     pub ending: LineEnding,
-    pub color: Option<String>,
     pub scope: CommandScope,
     pub target_all: bool,
     pub editing_id: Option<String>,
@@ -1281,9 +1270,6 @@ pub struct SenderUi {
     /// Scope picker hanging off Save / Update, at its bottom-right anchor.
     pub save_picker: Option<(f32, f32)>,
     pub save_anchor: (f32, f32),
-    pub tooltip: Option<SenderTooltip>,
-    pub tooltip_pending: Option<(String, f32, f32)>,
-    pub tooltip_token: u64,
     /// What the editor held before "Edit" started, restored on cancel.
     pub draft: Option<SenderDraft>,
 }
@@ -1304,7 +1290,6 @@ impl Default for SenderUi {
             name: EditableText::default(),
             search: EditableText::default(),
             ending: LineEnding::Lf,
-            color: None,
             scope: CommandScope::Global,
             target_all: false,
             editing_id: None,
@@ -1325,9 +1310,6 @@ impl Default for SenderUi {
             repeat_times: EditableText::new("0"),
             save_picker: None,
             save_anchor: (0.0, 0.0),
-            tooltip: None,
-            tooltip_pending: None,
-            tooltip_token: 0,
             draft: None,
         }
     }
@@ -4054,11 +4036,10 @@ impl EdgeTermApp {
                 | FocusKind::SenderSearch
                 | FocusKind::SenderEvery
                 | FocusKind::SenderTimes
-        ) {
-            if self.handle_sender_key(event, cx) {
-                cx.notify();
-                return;
-            }
+        ) && self.handle_sender_key(event, cx)
+        {
+            cx.notify();
+            return;
         }
 
         // Application shortcuts.
@@ -5839,8 +5820,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.1,
                     shortcut: Some(paste_key),
@@ -5852,8 +5833,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.2,
                     shortcut: Some(self.settings.shortcuts.label("selectAll")),
@@ -5865,8 +5846,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.3,
                     shortcut: Some(self.settings.shortcuts.label("clear")),
@@ -5878,8 +5859,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.4,
                     shortcut: Some(self.settings.shortcuts.label("revealCwd")),
@@ -5891,8 +5872,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.5,
                     shortcut: Some(self.settings.shortcuts.label("closeSession")),
@@ -5904,8 +5885,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.6,
                     shortcut: Some(self.settings.shortcuts.label("splitRight")),
@@ -5917,8 +5898,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
                 ContextItem {
                     label: labels.7,
                     shortcut: Some(self.settings.shortcuts.label("splitDown")),
@@ -5930,8 +5911,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        },
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                },
             ],
             align_right: false,
         });
@@ -5987,9 +5968,6 @@ impl EdgeTermApp {
             }
             ContextAction::SenderSetTarget(target_all) => {
                 self.set_sender_target(target_all, cx);
-            }
-            ContextAction::SenderToggleRepeat => {
-                self.toggle_sender_repeat(cx);
             }
             ContextAction::OpenLocalShell => self.open_quick_local_shell(cx),
             ContextAction::ProfileConnect(id) => self.open_profile_by_id(&id, cx),

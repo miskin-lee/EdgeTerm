@@ -188,9 +188,9 @@ fn context_item(label: impl Into<String>, action: ContextAction) -> ContextItem 
         mark: None,
         children: Vec::new(),
         indent: 0,
+        ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
     }
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        }
+}
 
 fn context_radio(
     label: impl Into<String>,
@@ -208,9 +208,9 @@ fn context_radio(
         mark: Some(ContextMark::Radio),
         children: Vec::new(),
         indent,
+        ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
     }
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        }
+}
 
 fn menu_button(
     label: SharedString,
@@ -1096,7 +1096,7 @@ impl EdgeTermApp {
             mark: None,
             children: choices,
             indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
         };
         let delete = context_item(
             self.tr("Delete…").to_string(),
@@ -1142,7 +1142,12 @@ impl EdgeTermApp {
                 ContextAction::GroupDelete(id),
             ),
         ];
-        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
+        self.context_menu = Some(ContextMenu {
+            x,
+            y,
+            items,
+            align_right: false,
+        });
         self.context_submenu = None;
         cx.notify();
     }
@@ -1159,7 +1164,12 @@ impl EdgeTermApp {
                 ContextAction::KindImportSshConfig,
             ));
         }
-        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
+        self.context_menu = Some(ContextMenu {
+            x,
+            y,
+            items,
+            align_right: false,
+        });
         self.context_submenu = None;
         cx.notify();
     }
@@ -1933,22 +1943,41 @@ impl EdgeTermApp {
                 MouseButton::Right,
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             );
-        let show_check = items.iter().any(|item| item.checked.is_some());
+        let show_check = items
+            .iter()
+            .any(|item| !item.heading && !item.separator && item.checked.is_some());
+        let show_icons = items
+            .iter()
+            .any(|item| !item.heading && !item.separator && item.icon.is_some());
         for (index, item) in items.iter().enumerate() {
             if item.separator {
                 panel = panel.child(div().h(px(1.0)).my_1().mx_2().bg(rgb(theme.border)));
                 continue;
             }
+            if item.heading {
+                panel = panel.child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .pb(px(2.0))
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.fg_faint))
+                        .child(self.tr(&item.label).to_string()),
+                );
+                continue;
+            }
             let disabled = item.disabled;
             // Destructive entries read in red like the baseline's `danger: true` items.
             let danger = !disabled
-                && matches!(
-                    &item.action,
-                    crate::state::ContextAction::SenderDelete(_)
-                        | crate::state::ContextAction::ProfileDelete(_)
-                        | crate::state::ContextAction::GroupDelete(_)
-                        | crate::state::ContextAction::FileDelete(_)
-                );
+                && (item.danger
+                    || matches!(
+                        &item.action,
+                        crate::state::ContextAction::SenderDelete(_)
+                            | crate::state::ContextAction::ProfileDelete(_)
+                            | crate::state::ContextAction::GroupDelete(_)
+                            | crate::state::ContextAction::FileDelete(_)
+                    ));
             let fg = if disabled {
                 theme.fg_faint
             } else if danger {
@@ -1975,6 +2004,35 @@ impl EdgeTermApp {
                     _ => "",
                 };
                 row = row.child(div().w(px(14.0)).text_color(rgb(theme.accent)).child(mark));
+            }
+            if show_icons {
+                let icon_color = if disabled { theme.fg_faint } else { fg };
+                let icon = match item.icon {
+                    Some(path) => div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(14.0))
+                        .child(
+                            gpui::svg()
+                                .path(path)
+                                .size(px(13.0))
+                                .text_color(rgb(icon_color)),
+                        ),
+                    None => div().size(px(14.0)),
+                };
+                row = row.child(icon);
+            }
+            if let Some(swatch) = item.swatch {
+                let dot = match swatch {
+                    Some(color) => div().size(px(10.0)).rounded_full().bg(rgb(color)),
+                    None => div()
+                        .size(px(10.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(theme.fg_faint)),
+                };
+                row = row.child(dot);
             }
             row = row.child(div().flex_grow(1.0).child(self.tr(&item.label).to_string()));
             if let Some(shortcut) = &item.shortcut {
@@ -2054,8 +2112,12 @@ impl EdgeTermApp {
         const CONTEXT_MENU_WIDTH: f32 = 202.0;
         const CONTEXT_SUBMENU_WIDTH: f32 = 202.0;
         let menu_height = context_menu_height(&menu.items);
-        let menu_left = menu
-            .x
+        let raw_left = if menu.align_right {
+            menu.x - CONTEXT_MENU_WIDTH
+        } else {
+            menu.x
+        };
+        let menu_left = raw_left
             .min((self.window_size.0 - CONTEXT_MENU_WIDTH).max(4.0))
             .max(4.0);
         let menu_top = menu
@@ -2096,13 +2158,20 @@ impl EdgeTermApp {
     }
 }
 
+fn context_menu_row_height(item: &ContextItem) -> f32 {
+    if item.separator {
+        9.0
+    } else if item.heading {
+        22.0
+    } else {
+        24.0
+    }
+}
+
 fn context_menu_height(items: &[ContextItem]) -> f32 {
     // Panel top padding (4px) plus each row: rows are py_1 + a 12px text line,
     // separators are a 1px rule with my_1.
-    8.0 + items
-        .iter()
-        .map(|item| if item.separator { 9.0 } else { 24.0 })
-        .sum::<f32>()
+    8.0 + items.iter().map(context_menu_row_height).sum::<f32>()
 }
 
 /// Approximate width of a menu bar dropdown panel, used to keep submenus on
@@ -2127,7 +2196,7 @@ fn menu_submenu_offset(entries: &[MenuEntry], index: usize) -> f32 {
 fn context_submenu_offset(items: &[ContextItem], index: usize) -> f32 {
     4.0 + items[..index]
         .iter()
-        .map(|item| if item.separator { 9.0 } else { 24.0 })
+        .map(context_menu_row_height)
         .sum::<f32>()
 }
 

@@ -32,9 +32,9 @@ fn tab_menu_item(
         mark: None,
         children: Vec::new(),
         indent: 0,
+        ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
     }
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        }
+}
 
 fn shortcut_or_none(label: String) -> Option<String> {
     (!label.is_empty()).then_some(label)
@@ -733,11 +733,16 @@ impl EdgeTermApp {
                     mark: Some(crate::state::ContextMark::Radio),
                     children: Vec::new(),
                     indent: 0,
-            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
-        })
+                    ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy)
+                })
             })
             .collect();
-        self.context_menu = Some(crate::state::ContextMenu { x, y, items, align_right: false });
+        self.context_menu = Some(crate::state::ContextMenu {
+            x,
+            y,
+            items,
+            align_right: false,
+        });
         cx.notify();
     }
 
@@ -921,7 +926,12 @@ impl EdgeTermApp {
             false,
             crate::state::ContextAction::SplitTab(id.clone(), crate::state::SplitDir::Column),
         ));
-        self.context_menu = Some(crate::state::ContextMenu { x, y, items, align_right: false });
+        self.context_menu = Some(crate::state::ContextMenu {
+            x,
+            y,
+            items,
+            align_right: false,
+        });
         cx.notify();
     }
 

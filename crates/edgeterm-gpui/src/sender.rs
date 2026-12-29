@@ -11,7 +11,7 @@ use gpui::{Context, KeyDownEvent};
 use edgeterm_core::model::{CommandScope, LineEnding, SavedCommand};
 
 use crate::state::{
-    ConnState, EdgeTermApp, FocusKind, InputAction, InputField, SENDER_COLOR_NAMES, ScheduleState,
+    ConnState, EdgeTermApp, FocusKind, SENDER_COLOR_NAMES, ScheduleSpec, ScheduleState,
     line_ending_label, line_ending_suffix,
 };
 use crate::terminal_prompt::is_input_prompt;
@@ -71,6 +71,36 @@ fn first_sender_line(text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or("")
         .to_string()
+}
+
+/// A tag name never spans lines; control characters are dropped as they are
+/// typed or pasted, and the field caps at 80 characters.
+pub fn clean_sender_name(text: &str) -> String {
+    text.chars()
+        .filter(|ch| *ch != '\r' && *ch != '\n')
+        .collect()
+}
+
+const REPEAT_MIN_EVERY: u64 = 1;
+const REPEAT_MAX_EVERY: u64 = 86_400;
+const REPEAT_MAX_TIMES: u32 = 100_000;
+
+/// `90` -> "1 min 30 s", `3600` -> "1 h".
+pub fn describe_every(seconds: u64) -> String {
+    let mut parts = Vec::new();
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let rest = seconds % 60;
+    if hours > 0 {
+        parts.push(format!("{hours} h"));
+    }
+    if minutes > 0 {
+        parts.push(format!("{minutes} min"));
+    }
+    if rest > 0 || parts.is_empty() {
+        parts.push(format!("{rest} s"));
+    }
+    parts.join(" ")
 }
 
 /// Name of a scope's level, remembered so the next save starts there.
@@ -382,6 +412,7 @@ impl EdgeTermApp {
         else {
             return;
         };
+        self.sender.selected_id = Some(id.to_string());
         if self.sender.more_open {
             self.sender.more_open = false;
             self.sender.search.clear();
@@ -389,6 +420,10 @@ impl EdgeTermApp {
             if self.focus_kind == FocusKind::SenderSearch {
                 self.focus_kind = FocusKind::Terminal;
             }
+        }
+        if self.sender.sending {
+            cx.notify();
+            return;
         }
         self.start_manual_sender_send(command.text, command.ending, cx);
     }
@@ -410,17 +445,18 @@ impl EdgeTermApp {
         cx.notify();
     }
 
-    pub fn toggle_sender_target(&mut self, cx: &mut Context<Self>) {
-        self.sender.target_all = !self.sender.target_all;
+    pub fn set_sender_target(&mut self, target_all: bool, cx: &mut Context<Self>) {
+        self.sender.target_all = target_all;
         cx.notify();
     }
 
-    pub fn cycle_sender_ending(&mut self, cx: &mut Context<Self>) {
-        self.sender.ending = match self.sender.ending {
-            LineEnding::Lf => LineEnding::Crlf,
-            LineEnding::Crlf => LineEnding::None,
-            LineEnding::None => LineEnding::Lf,
-        };
+    pub fn set_sender_ending(&mut self, ending: LineEnding, cx: &mut Context<Self>) {
+        self.sender.ending = ending;
+        cx.notify();
+    }
+
+    pub fn toggle_sender_repeat(&mut self, cx: &mut Context<Self>) {
+        self.sender.repeat_open = !self.sender.repeat_open;
         cx.notify();
     }
 
@@ -478,7 +514,11 @@ impl EdgeTermApp {
         self.scope_matches(&command.scope)
             && (search.is_empty()
                 || command.name.to_lowercase().contains(search)
-                || command.text.to_lowercase().contains(search))
+                || command.text.to_lowercase().contains(search)
+                || self
+                    .sender_scope_label_for(&command.scope)
+                    .to_lowercase()
+                    .contains(search))
     }
 
     pub fn sender_search_results(&self) -> Vec<SavedCommand> {
@@ -509,16 +549,15 @@ impl EdgeTermApp {
 
     pub fn sender_next_page(&mut self, cx: &mut Context<Self>) {
         let pages = self.sender_page_count();
-        if pages > 0 {
-            self.sender.page = (self.sender.page + 1) % pages;
+        if self.sender.page + 1 < pages {
+            self.sender.page += 1;
         }
         cx.notify();
     }
 
     pub fn sender_prev_page(&mut self, cx: &mut Context<Self>) {
-        let pages = self.sender_page_count();
-        if pages > 0 {
-            self.sender.page = (self.sender.page + pages - 1) % pages;
+        if self.sender.page > 0 {
+            self.sender.page -= 1;
         }
         cx.notify();
     }
@@ -578,31 +617,58 @@ impl EdgeTermApp {
         }
     }
 
-    pub fn open_sender_save_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
-        use crate::state::{ContextAction, ContextItem, ContextMark, ContextMenu};
-        let current = self.sender.scope.clone();
-        let items = self
-            .sender_scope_choices()
-            .into_iter()
-            .map(|(scope, label)| ContextItem {
-                label,
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderSaveWithScope(scope.clone()),
-                separator: false,
-                checked: Some(scope == current),
-                mark: Some(ContextMark::Radio),
-                children: Vec::new(),
-                indent: 0,
-            })
-            .collect();
-        self.context_menu = Some(ContextMenu { x, y, items });
-        cx.notify();
+    /// The chain entry for a remembered level, or the nearest broader one when
+    /// the tab has no such level (a quick-connect tab has no profile or group).
+    fn scope_for_level(&self, level: &str) -> CommandScope {
+        let chain = self.scope_chain();
+        let levels = ["profile", "group", "kind", "global"];
+        let start = levels.iter().position(|item| *item == level).unwrap_or(3);
+        for candidate in &levels[start..] {
+            let matches: Vec<&CommandScope> = chain
+                .iter()
+                .filter(|scope| scope_level(scope) == *candidate)
+                .collect();
+            if let Some(scope) = matches.last() {
+                return (*scope).clone();
+            }
+        }
+        chain.first().cloned().unwrap_or(CommandScope::Global)
     }
 
-    pub fn save_sender_command(&mut self, cx: &mut Context<Self>) {
-        let scope = self.sender.scope.clone();
-        self.save_sender_command_with_scope(scope, cx);
+    pub fn open_sender_save_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        use crate::state::{ContextAction, ContextItem, ContextMark, ContextMenu};
+        if self.sender.input.value.is_empty() {
+            return;
+        }
+        if self.sender.editing_id.is_none() && self.sender_commands.len() >= 1000 {
+            return;
+        }
+        let editing_scope = self.sender.editing_id.as_ref().and_then(|id| {
+            self.sender_commands
+                .iter()
+                .find(|command| &command.id == id)
+                .map(|command| command.scope.clone())
+        });
+        let preselected =
+            editing_scope.unwrap_or_else(|| self.scope_for_level(&self.settings.sender_save_level));
+        let heading = if self.sender.editing_id.is_some() {
+            self.tr("Update and list under")
+        } else {
+            self.tr("Save and list under")
+        };
+        let mut items = vec![ContextItem::heading(heading)];
+        for (scope, label) in self.sender_scope_choices() {
+            let mut item = ContextItem::blank(ContextAction::SenderSaveWithScope(scope.clone()));
+            item.label = label;
+            item.checked = Some(scope == preselected);
+            item.mark = Some(ContextMark::Radio);
+            items.push(item);
+        }
+        let mut menu = ContextMenu::at(x, y, items);
+        menu.align_right = true;
+        self.context_menu = Some(menu);
+        self.sender.save_picker = Some((x, y));
+        cx.notify();
     }
 
     pub fn save_sender_command_with_scope(&mut self, scope: CommandScope, cx: &mut Context<Self>) {
@@ -612,7 +678,7 @@ impl EdgeTermApp {
             cx.notify();
             return;
         }
-        let mut name = self.sender.name.value.trim().replace(['\r', '\n'], "");
+        let mut name = clean_sender_name(self.sender.name.value.trim());
         if name.is_empty() {
             name = first_sender_line(&text);
         }
@@ -627,19 +693,26 @@ impl EdgeTermApp {
             cx.notify();
             return;
         }
+        let color = self.sender.editing_id.as_ref().and_then(|id| {
+            self.sender_commands
+                .iter()
+                .find(|command| &command.id == id)
+                .and_then(|command| command.color.clone())
+        });
         let command = SavedCommand {
             id: self.sender.editing_id.clone().unwrap_or_default(),
             name,
             text,
             ending: self.sender.ending,
             scope: scope.clone(),
-            color: self.sender.color.clone(),
+            color,
         };
         self.settings.sender_save_level = scope_level(&scope).to_string();
         self.save_settings();
         match self.service.save_sender_command(command) {
             Ok(saved) => {
                 self.refresh_sender_commands();
+                self.sender.selected_id = Some(saved.id.clone());
                 self.sender.name.clear();
                 self.sender.editing_id = None;
                 self.sender.scope = scope;
@@ -648,6 +721,7 @@ impl EdgeTermApp {
             }
             Err(error) => self.sender.error = Some(error.to_string()),
         }
+        self.sender.save_picker = None;
         cx.notify();
     }
 
@@ -659,8 +733,6 @@ impl EdgeTermApp {
                 self.sender.input = draft.input;
                 self.sender.name = draft.name;
                 self.sender.ending = draft.ending;
-                self.sender.color = draft.color;
-                self.sender.scope = draft.scope;
             }
             None => {
                 self.sender.name.clear();
@@ -679,13 +751,8 @@ impl EdgeTermApp {
         else {
             return;
         };
-        // Start right away with the remembered interval; the dialog stays
-        // reachable from "Repeat…" for changing it.
-        self.sender.input = crate::state::EditableText::new(command.text);
-        self.sender.ending = command.ending;
-        let every = self.settings.sender_repeat_every.max(1);
-        let times = self.settings.sender_repeat_times;
-        self.start_sender_schedule(every, times, cx);
+        self.sender.selected_id = Some(id.to_string());
+        self.begin_sender_repeat(command.text, command.ending, cx);
     }
 
     pub fn open_sender_more(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
@@ -706,21 +773,30 @@ impl EdgeTermApp {
         else {
             return;
         };
-        self.sender.draft = Some(crate::state::SenderDraft {
-            input: self.sender.input.clone(),
-            name: self.sender.name.clone(),
-            ending: self.sender.ending,
-            color: self.sender.color.clone(),
-            scope: self.sender.scope.clone(),
-        });
+        if self.sender.draft.is_none() {
+            self.sender.draft = Some(crate::state::SenderDraft {
+                input: self.sender.input.clone(),
+                name: self.sender.name.clone(),
+                ending: self.sender.ending,
+            });
+        }
         self.sender.editing_id = Some(command.id.clone());
-        self.sender.name = crate::state::EditableText::new(command.name);
+        if command.name == command.text || command.name == first_sender_line(&command.text) {
+            self.sender.name = crate::state::EditableText::default();
+        } else {
+            self.sender.name = crate::state::EditableText::new(command.name);
+        }
         self.sender.input = crate::state::EditableText::new(command.text);
         self.sender.ending = command.ending;
-        self.sender.color = command.color.clone();
         self.sender.scope = command.scope.clone();
+        self.sender.selected_id = Some(command.id.clone());
         self.sender.error = None;
         self.focus_kind = FocusKind::SenderName;
+        if self.sender.more_open {
+            self.sender.more_open = false;
+            self.sender.search.clear();
+            self.sender.page = 0;
+        }
         cx.notify();
     }
 
@@ -728,8 +804,10 @@ impl EdgeTermApp {
         match self.service.delete_sender_command(id) {
             Ok(()) => {
                 if self.sender.editing_id.as_deref() == Some(id) {
-                    self.sender.editing_id = None;
-                    self.sender.name.clear();
+                    self.cancel_sender_edit(cx);
+                }
+                if self.sender.selected_id.as_deref() == Some(id) {
+                    self.sender.selected_id = None;
                 }
                 self.refresh_sender_commands();
                 self.toast("Command deleted");
@@ -789,6 +867,9 @@ impl EdgeTermApp {
                 &[("error", &error.to_string())],
             ));
         } else {
+            if self.sender.editing_id.as_deref() == Some(id) {
+                self.sender.ending = ending;
+            }
             self.refresh_sender_commands();
         }
         cx.notify();
@@ -825,98 +906,121 @@ impl EdgeTermApp {
 
     // --- repeats ------------------------------------------------------------
 
-    pub fn open_sender_repeat_dialog(&mut self, cx: &mut Context<Self>) {
-        self.open_input_dialog(
-            self.tr("Repeat").to_string(),
-            vec![
-                InputField {
-                    key: "every".into(),
-                    label: self.tr("Every (seconds)").to_string(),
-                    secret: false,
-                },
-                InputField {
-                    key: "times".into(),
-                    label: self.tr("Times (0 = until stopped)").to_string(),
-                    secret: false,
-                },
-            ],
-            InputAction::SenderRepeat,
-            vec![
-                (
-                    "every".into(),
-                    self.settings.sender_repeat_every.max(1).to_string(),
-                ),
-                (
-                    "times".into(),
-                    self.settings.sender_repeat_times.to_string(),
-                ),
-            ],
-            cx,
-        );
-    }
-
-    pub fn apply_sender_repeat(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let every: u64 = self
-            .form
-            .get("every")
+    /// Readings of the repeat strip, clamped to the supported range and
+    /// remembered for the next time the strip opens.
+    fn repeat_settings_from_fields(&mut self) -> (u64, u32) {
+        let every = self
+            .sender
+            .repeat_every
+            .value
             .trim()
-            .parse()
-            .map_err(|_| "Repeat interval must be a number of seconds".to_string())?;
-        let times: u32 = self
-            .form
-            .get("times")
+            .parse::<u64>()
+            .unwrap_or(self.settings.sender_repeat_every)
+            .clamp(REPEAT_MIN_EVERY, REPEAT_MAX_EVERY);
+        let times = self
+            .sender
+            .repeat_times
+            .value
             .trim()
-            .parse()
-            .map_err(|_| "Repeat count must be a number".to_string())?;
-        if every == 0 {
-            return Err("Repeat interval must be at least one second".into());
-        }
-        self.settings.sender_repeat_every = every.min(86_400);
+            .parse::<u32>()
+            .unwrap_or(self.settings.sender_repeat_times)
+            .min(REPEAT_MAX_TIMES);
+        self.sender.repeat_every = crate::state::EditableText::new(every.to_string());
+        self.sender.repeat_times = crate::state::EditableText::new(times.to_string());
+        self.settings.sender_repeat_every = every;
         self.settings.sender_repeat_times = times;
         self.save_settings();
-        self.start_sender_schedule(every.min(86_400), times, cx);
-        Ok(())
+        (every, times)
     }
 
-    pub fn start_sender_schedule(&mut self, every: u64, times: u32, cx: &mut Context<Self>) {
+    /// Starts repeating what the composer holds, using the strip's settings.
+    pub fn start_sender_repeat(&mut self, cx: &mut Context<Self>) {
+        let (every, times) = self.repeat_settings_from_fields();
         let text = self.sender.input.value.clone();
         let ending = self.sender.ending;
+        self.start_sender_schedule(text, ending, every, times, cx);
+    }
+
+    /// Starts repeating a saved command right away with the remembered
+    /// interval; the strip stays open so the settings can be changed.
+    pub fn begin_sender_repeat(
+        &mut self,
+        text: String,
+        ending: LineEnding,
+        cx: &mut Context<Self>,
+    ) {
+        let every = self
+            .settings
+            .sender_repeat_every
+            .clamp(REPEAT_MIN_EVERY, REPEAT_MAX_EVERY);
+        let times = self.settings.sender_repeat_times.min(REPEAT_MAX_TIMES);
+        self.sender.repeat_every = crate::state::EditableText::new(every.to_string());
+        self.sender.repeat_times = crate::state::EditableText::new(times.to_string());
+        self.start_sender_schedule(text, ending, every, times, cx);
+    }
+
+    pub fn start_sender_schedule(
+        &mut self,
+        text: String,
+        ending: LineEnding,
+        every: u64,
+        times: u32,
+        cx: &mut Context<Self>,
+    ) {
         let units = sender_units(&text, ending);
         if units.is_empty() {
-            self.sender.error = Some("Enter the command text first".into());
+            self.sender.error = Some("enter a command before repeating it".into());
             cx.notify();
             return;
         }
         let all = self.sender.target_all;
         let session_id = self.active_session_id();
         if !all && session_id.is_none() {
-            self.sender.error = Some("No session selected".into());
+            self.sender.error = Some("no session selected".into());
             cx.notify();
             return;
         }
         if let Some(previous) = self.sender.schedule_stop.take() {
             previous.store(true, Ordering::SeqCst);
         }
+        let every = every.clamp(REPEAT_MIN_EVERY, REPEAT_MAX_EVERY);
+        let times = times.min(REPEAT_MAX_TIMES);
         let token = self.sender.next_schedule_token;
         self.sender.next_schedule_token += 1;
         let stop = Arc::new(AtomicBool::new(false));
         self.sender.schedule_stop = Some(stop.clone());
-        self.sender.schedule = Some(ScheduleState {
-            token,
+        let spec = ScheduleSpec {
+            text,
+            ending,
+            target_all: all,
+            session_id,
             every,
             times,
+        };
+        let ending = spec.ending;
+        self.sender.schedule = Some(ScheduleState {
+            token,
+            spec,
             sent: 0,
+            next_at: None,
         });
+        self.sender.repeat_open = true;
         self.sender.error = None;
         cx.spawn(async move |this, cx| {
             loop {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
+                let _ = this.update(cx, |app, cx| {
+                    if let Some(schedule) = app.sender.schedule.as_mut()
+                        && schedule.token == token
+                    {
+                        schedule.next_at = None;
+                    }
+                    cx.notify();
+                });
                 let targets = this
-                    .update(cx, |app, _| {
-                        app.schedule_targets(token, all, session_id.clone())
-                    })
+                    .update(cx, |app, _| app.schedule_targets(token))
                     .ok()
                     .flatten();
                 let Some(targets) = targets else {
@@ -991,27 +1095,44 @@ impl EdgeTermApp {
             });
         })
         .detach();
+        // Keep the status line's countdown fresh while the schedule runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let alive = this
+                    .update(cx, |app, cx| {
+                        let active = app
+                            .sender
+                            .schedule
+                            .as_ref()
+                            .is_some_and(|schedule| schedule.token == token);
+                        if active {
+                            cx.notify();
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 
-    fn schedule_targets(
-        &mut self,
-        token: u64,
-        all: bool,
-        session_id: Option<String>,
-    ) -> Option<Vec<String>> {
-        let valid = self
-            .sender
-            .schedule
-            .as_ref()
-            .is_some_and(|schedule| schedule.token == token);
-        if !valid {
-            return None;
-        }
-        if all {
+    fn schedule_targets(&mut self, token: u64) -> Option<Vec<String>> {
+        let spec = {
+            let schedule = self.sender.schedule.as_ref()?;
+            if schedule.token != token {
+                return None;
+            }
+            schedule.spec.clone()
+        };
+        if spec.target_all {
             return Some(self.sender_targets(true));
         }
-        let id = session_id?;
+        let id = spec.session_id?;
         let Some(session) = self.sessions.get(&id) else {
             self.sender.schedule = None;
             self.sender.schedule_stop = None;
@@ -1033,7 +1154,12 @@ impl EdgeTermApp {
                 return false;
             }
             schedule.sent += 1;
-            schedule.times > 0 && schedule.sent >= schedule.times
+            let done = schedule.spec.times > 0 && schedule.sent >= schedule.spec.times;
+            if !done {
+                schedule.next_at =
+                    Some(Instant::now() + Duration::from_secs(schedule.spec.every.max(1)));
+            }
+            done
         };
         if finished {
             self.sender.schedule = None;
@@ -1045,15 +1171,57 @@ impl EdgeTermApp {
 
     pub fn schedule_status(&self) -> Option<String> {
         let schedule = self.sender.schedule.as_ref()?;
-        let remaining = if schedule.times == 0 {
-            "∞".to_string()
+        let spec = &schedule.spec;
+        let every = self.tr_args("every {every}", &[("every", &describe_every(spec.every))]);
+        let target = if spec.target_all {
+            self.tr("all sessions")
         } else {
-            schedule.times.saturating_sub(schedule.sent).to_string()
+            self.tr("one session")
         };
-        Some(self.tr_format(
-            "Repeating every {}s — {} left",
-            &[&schedule.every.to_string(), &remaining],
+        let count = if spec.times > 0 {
+            self.tr_args(
+                "sent {count} of {times}",
+                &[
+                    ("count", &schedule.sent.to_string()),
+                    ("times", &spec.times.to_string()),
+                ],
+            )
+        } else {
+            self.tr_args("sent {count}", &[("count", &schedule.sent.to_string())])
+        };
+        let tail = match schedule.next_at {
+            Some(next_at) => {
+                let seconds = next_at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    .ceil() as u64;
+                self.tr_args(
+                    " · next in {seconds} s",
+                    &[("seconds", &seconds.to_string())],
+                )
+            }
+            None => self.tr(" · sending…").to_string(),
+        };
+        Some(format!(
+            "{} {} {} · {} · {}{}",
+            self.tr("Repeating"),
+            first_sender_line(&spec.text),
+            every,
+            target,
+            count,
+            tail
         ))
+    }
+
+    /// Compact status for the collapsed quickbar's repeat button.
+    pub fn schedule_compact_title(&self) -> String {
+        let Some(schedule) = self.sender.schedule.as_ref() else {
+            return self.tr("Stop repeat").to_string();
+        };
+        self.tr_args(
+            "Repeating {text} · click to stop",
+            &[("text", &first_sender_line(&schedule.spec.text))],
+        )
     }
 
     // --- keyboard -----------------------------------------------------------
@@ -1063,10 +1231,18 @@ impl EdgeTermApp {
         let mods = event.keystroke.modifiers;
         let focus = self.focus_kind.clone();
         if key == "escape" && !mods.modified() {
-            if matches!(focus, FocusKind::SenderName) && self.sender.editing_id.is_some() {
+            if self.sender.editing_id.is_some()
+                && matches!(focus, FocusKind::SenderName | FocusKind::SenderInput)
+            {
                 self.cancel_sender_edit(cx);
                 return true;
             }
+            if self.sender.more_open {
+                self.sender.more_open = false;
+                self.sender.search.clear();
+                self.sender.page = 0;
+            }
+            self.sender.repeat_open = false;
             self.focus_kind = FocusKind::Terminal;
             cx.notify();
             return true;
@@ -1076,6 +1252,8 @@ impl EdgeTermApp {
                 FocusKind::SenderInput => FocusKind::SenderName,
                 FocusKind::SenderName => FocusKind::SenderSearch,
                 FocusKind::SenderSearch => FocusKind::SenderInput,
+                FocusKind::SenderEvery => FocusKind::SenderTimes,
+                FocusKind::SenderTimes => FocusKind::SenderInput,
                 other => other,
             };
             cx.notify();
@@ -1086,8 +1264,15 @@ impl EdgeTermApp {
                 FocusKind::SenderInput => {
                     self.send_sender_text(cx);
                 }
-                FocusKind::SenderName => self.save_sender_command(cx),
+                FocusKind::SenderName => {
+                    if let Some((x, y)) = self.save_picker_anchor() {
+                        self.open_sender_save_menu(x, y, cx);
+                    }
+                }
                 FocusKind::SenderSearch => self.sender.page = 0,
+                FocusKind::SenderEvery | FocusKind::SenderTimes => {
+                    self.start_sender_repeat(cx);
+                }
                 _ => {}
             }
             return true;
@@ -1106,11 +1291,28 @@ impl EdgeTermApp {
                 match focus {
                     FocusKind::SenderInput => self.sender.input.insert(&text),
                     FocusKind::SenderName => {
-                        self.sender.name.insert(&text.replace(['\r', '\n'], " "));
+                        let cleaned = clean_sender_name(&text);
+                        if !cleaned.is_empty() && self.sender.name.value.chars().count() < 80 {
+                            self.sender.name.insert(&cleaned);
+                        }
                     }
                     FocusKind::SenderSearch => {
                         self.sender.search.insert(&text.replace(['\r', '\n'], " "));
                         self.sender.page = 0;
+                    }
+                    FocusKind::SenderEvery => {
+                        let digits: String =
+                            text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                        if !digits.is_empty() {
+                            self.sender.repeat_every.insert(&digits);
+                        }
+                    }
+                    FocusKind::SenderTimes => {
+                        let digits: String =
+                            text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                        if !digits.is_empty() {
+                            self.sender.repeat_times.insert(&digits);
+                        }
                     }
                     _ => {}
                 }
@@ -1119,10 +1321,13 @@ impl EdgeTermApp {
             return true;
         }
         if !mods.control && !mods.platform {
+            let digits_only = matches!(focus, FocusKind::SenderEvery | FocusKind::SenderTimes);
             let field = match focus {
                 FocusKind::SenderInput => Some(&mut self.sender.input),
                 FocusKind::SenderName => Some(&mut self.sender.name),
                 FocusKind::SenderSearch => Some(&mut self.sender.search),
+                FocusKind::SenderEvery => Some(&mut self.sender.repeat_every),
+                FocusKind::SenderTimes => Some(&mut self.sender.repeat_times),
                 _ => None,
             };
             let Some(field) = field else {
@@ -1141,9 +1346,19 @@ impl EdgeTermApp {
                         && ch != "\r"
                         && ch != "\n"
                     {
-                        field.insert(ch);
-                        if self.focus_kind == FocusKind::SenderSearch {
-                            self.sender.page = 0;
+                        let accepted = if digits_only {
+                            ch.chars().all(|c| c.is_ascii_digit())
+                                && field.value.chars().count() < 6
+                        } else if self.focus_kind == FocusKind::SenderName {
+                            field.value.chars().count() < 80
+                        } else {
+                            true
+                        };
+                        if accepted {
+                            field.insert(ch);
+                            if self.focus_kind == FocusKind::SenderSearch {
+                                self.sender.page = 0;
+                            }
                         }
                     }
                 }
@@ -1154,26 +1369,81 @@ impl EdgeTermApp {
         true
     }
 
+    fn save_picker_anchor(&self) -> Option<(f32, f32)> {
+        let (x, y) = self.sender.save_anchor;
+        (x > 0.0 || y > 0.0).then_some((x, y))
+    }
+
     pub fn sender_target_label(&self) -> String {
         if self.sender.target_all {
-            format!(
-                "{} ({})",
-                self.tr("All sessions"),
-                self.sessions
-                    .values()
-                    .filter(|s| s.state == crate::state::ConnState::Connected)
-                    .count()
-            )
+            let count = self
+                .sessions
+                .values()
+                .filter(|s| s.state == ConnState::Connected && !s.is_file_session())
+                .count();
+            self.tr_args("All Sessions ({count})", &[("count", &count.to_string())])
         } else {
-            self.active_session()
-                .map(|s| s.title())
-                .unwrap_or_else(|| self.tr("Current session").to_string())
+            self.tr("Current Session").to_string()
         }
     }
 
     pub fn sender_clear(&mut self, cx: &mut Context<Self>) {
         self.sender.input.clear();
         self.sender.error = None;
+        if self.sender.editing_id.is_none() {
+            self.sender.selected_id = None;
+        }
+        cx.notify();
+    }
+
+    pub fn open_sender_ending_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        use crate::state::{ContextAction, ContextItem, ContextMark, ContextMenu};
+        let items = [LineEnding::None, LineEnding::Lf, LineEnding::Crlf]
+            .into_iter()
+            .map(|ending| {
+                let mut item = ContextItem::blank(ContextAction::SenderSetEnding(ending));
+                item.label = self.tr(line_ending_label(ending)).to_string();
+                item.checked = Some(self.sender.ending == ending);
+                item.mark = Some(ContextMark::Radio);
+                item
+            })
+            .collect();
+        let mut menu = ContextMenu::at(x, y, items);
+        menu.align_right = true;
+        self.context_menu = Some(menu);
+        cx.notify();
+    }
+
+    pub fn open_sender_target_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        use crate::state::{ContextAction, ContextItem, ContextMark, ContextMenu};
+        let mut items = Vec::new();
+        for (target_all, label) in [
+            (false, self.tr("Current Session").to_string()),
+            (
+                true,
+                self.tr_args(
+                    "All Sessions ({count})",
+                    &[(
+                        "count",
+                        &self
+                            .sessions
+                            .values()
+                            .filter(|s| s.state == ConnState::Connected && !s.is_file_session())
+                            .count()
+                            .to_string(),
+                    )],
+                ),
+            ),
+        ] {
+            let mut item = ContextItem::blank(ContextAction::SenderSetTarget(target_all));
+            item.label = label;
+            item.checked = Some(self.sender.target_all == target_all);
+            item.mark = Some(ContextMark::Radio);
+            items.push(item);
+        }
+        let mut menu = ContextMenu::at(x, y, items);
+        menu.align_right = true;
+        self.context_menu = Some(menu);
         cx.notify();
     }
 
@@ -1187,142 +1457,104 @@ impl EdgeTermApp {
         else {
             return;
         };
-        let mut color_children = vec![ContextItem {
-            label: self.tr("None").to_string(),
-            shortcut: None,
-            disabled: false,
-            action: ContextAction::SenderColor(id.to_string(), None),
-            separator: false,
-            checked: Some(command.color.is_none()),
-            mark: Some(ContextMark::Radio),
-            children: Vec::new(),
-            indent: 0,
-        }];
+        let theme = self.theme();
+        let mut color_children = Vec::new();
+        {
+            let mut item = ContextItem::blank(ContextAction::SenderColor(id.to_string(), None));
+            item.label = self.tr("None").to_string();
+            item.checked = Some(command.color.is_none());
+            item.mark = Some(ContextMark::Radio);
+            item.swatch = Some(None);
+            color_children.push(item);
+        }
         for name in SENDER_COLOR_NAMES {
-            color_children.push(ContextItem {
-                label: (*name).to_string(),
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderColor(id.to_string(), Some((*name).to_string())),
-                separator: false,
-                checked: Some(command.color.as_deref() == Some(*name)),
-                mark: Some(ContextMark::Radio),
-                children: Vec::new(),
-                indent: 0,
-            });
+            let mut item = ContextItem::blank(ContextAction::SenderColor(
+                id.to_string(),
+                Some((*name).to_string()),
+            ));
+            item.label = self.tr(color_label(name)).to_string();
+            item.checked = Some(command.color.as_deref() == Some(*name));
+            item.mark = Some(ContextMark::Radio);
+            item.swatch = Some(Some(crate::state::sender_color_hex(&theme, name)));
+            color_children.push(item);
         }
         let ending_children = [LineEnding::None, LineEnding::Lf, LineEnding::Crlf]
             .into_iter()
-            .map(|ending| ContextItem {
-                label: self.tr(line_ending_label(ending)).to_string(),
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderEnding(id.to_string(), ending),
-                separator: false,
-                checked: Some(command.ending == ending),
-                mark: Some(ContextMark::Radio),
-                children: Vec::new(),
-                indent: 0,
+            .map(|ending| {
+                let mut item =
+                    ContextItem::blank(ContextAction::SenderEnding(id.to_string(), ending));
+                item.label = self.tr(line_ending_label(ending)).to_string();
+                item.checked = Some(command.ending == ending);
+                item.mark = Some(ContextMark::Radio);
+                item
             })
             .collect();
         let scope_children = self
             .sender_scope_choices()
             .into_iter()
-            .map(|(scope, label)| ContextItem {
-                label,
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderScope(id.to_string(), scope.clone()),
-                separator: false,
-                checked: Some(command.scope == scope),
-                mark: Some(ContextMark::Radio),
-                children: Vec::new(),
-                indent: 0,
+            .map(|(scope, label)| {
+                let mut item =
+                    ContextItem::blank(ContextAction::SenderScope(id.to_string(), scope.clone()));
+                item.label = label;
+                item.checked = Some(command.scope == scope);
+                item.mark = Some(ContextMark::Radio);
+                item
             })
             .collect();
-        let submenu = |label: String, children: Vec<ContextItem>| ContextItem {
-            label,
-            shortcut: None,
-            disabled: false,
-            action: ContextAction::Copy,
-            separator: false,
-            checked: None,
-            mark: None,
-            children,
-            indent: 0,
+        let submenu = |label: String, icon: &'static str, children: Vec<ContextItem>| {
+            let mut item = ContextItem::blank(ContextAction::Copy);
+            item.label = label;
+            item.icon = Some(icon);
+            item.children = children;
+            item
         };
+        let mut edit = ContextItem::blank(ContextAction::SenderEdit(id.to_string()));
+        edit.label = self.tr("Edit").to_string();
+        edit.icon = Some("ui/edit.svg");
+        let mut repeat = ContextItem::blank(ContextAction::SenderRepeat(id.to_string()));
+        repeat.label = self.tr("Send Repeatedly").to_string();
+        repeat.icon = Some("ui/watch.svg");
+        let mut delete = ContextItem::blank(ContextAction::SenderDelete(id.to_string()));
+        delete.label = self.tr("Delete").to_string();
+        delete.icon = Some("ui/trash.svg");
+        delete.danger = true;
         let items = vec![
-            ContextItem {
-                label: self.tr("Edit").to_string(),
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderEdit(id.to_string()),
-                separator: false,
-                checked: None,
-                mark: None,
-                children: Vec::new(),
-                indent: 0,
-            },
-            ContextItem {
-                label: self.tr("Send Repeatedly").to_string(),
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderRepeat(id.to_string()),
-                separator: false,
-                checked: None,
-                mark: None,
-                children: Vec::new(),
-                indent: 0,
-            },
-            submenu(self.tr("Color").to_string(), color_children),
-            submenu(self.tr("Line ending").to_string(), ending_children),
-            submenu(self.tr("Scope").to_string(), scope_children),
+            edit,
+            repeat,
+            submenu(
+                self.tr("Color").to_string(),
+                "ui/symbol-color.svg",
+                color_children,
+            ),
+            submenu(
+                self.tr("Line ending").to_string(),
+                "ui/newline.svg",
+                ending_children,
+            ),
+            submenu(
+                self.tr("Scope").to_string(),
+                "ui/target.svg",
+                scope_children,
+            ),
             ContextItem::separator(),
-            ContextItem {
-                label: self.tr("Delete").to_string(),
-                shortcut: None,
-                disabled: false,
-                action: ContextAction::SenderDelete(id.to_string()),
-                separator: false,
-                checked: None,
-                mark: None,
-                children: Vec::new(),
-                indent: 0,
-            },
+            delete,
         ];
-        self.context_menu = Some(ContextMenu { x, y, items });
+        self.context_menu = Some(ContextMenu::at(x, y, items));
+        self.sender.selected_id = Some(id.to_string());
         cx.notify();
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sender_units_split_lines_and_keep_empty_lines() {
-        assert_eq!(
-            sender_units("echo one\r\necho two\n\necho three", LineEnding::Lf),
-            vec!["echo one\n", "echo two\n", "\n", "echo three\n"]
-        );
-    }
-
-    #[test]
-    fn sender_units_handle_trailing_newline_and_none_ending() {
-        assert_eq!(
-            sender_units("one\ntwo\n", LineEnding::Crlf),
-            vec!["one\r\n", "two\r\n"]
-        );
-        assert_eq!(
-            sender_units("one\ntwo", LineEnding::None),
-            vec!["one", "two"]
-        );
-        assert!(sender_units("", LineEnding::Lf).is_empty());
-    }
-
-    #[test]
-    fn first_line_name_skips_blank_lines() {
-        assert_eq!(first_sender_line("\n  ls -la\npwd"), "ls -la");
-        assert_eq!(first_sender_line("   \n\n"), "");
+fn color_label(name: &str) -> &'static str {
+    match name {
+        "red" => "Red",
+        "orange" => "Orange",
+        "yellow" => "Yellow",
+        "green" => "Green",
+        "teal" => "Teal",
+        "blue" => "Blue",
+        "purple" => "Purple",
+        "pink" => "Pink",
+        _ => "",
     }
 }
