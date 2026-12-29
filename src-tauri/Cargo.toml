@@ -103,3 +103,10 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Patched russh 0.62.5 for Huawei VRP / legacy switch interoperability (issue
+# #143): tolerates trailing/empty commas in KEXINIT name-lists, decodes
+# non-UTF-8 (e.g. GBK) disconnect/banner/prompt strings lossily, and accepts
+# zero-padded ECDSA P-256/384/521 host-key signature mpints.
+[patch.crates-io]
+russh = { path = "patches/russh" }

@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use parking_lot::Mutex;
 use ring::hmac;
 use russh::client::{
-    self, AuthResult, GexParams, Handle, KeyboardInteractiveAuthResponse, Msg, Prompt,
+    self, AuthResult, DisconnectReason, GexParams, Handle, KeyboardInteractiveAuthResponse, Msg,
+    Prompt,
 };
 use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{parse_public_key_base64, Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey};
@@ -194,6 +196,10 @@ struct Client {
     /// gets the user's own `~/.ssh/known_hosts`; tests point it at a scratch
     /// file so a handshake can be run without touching that one.
     known_hosts: Option<PathBuf>,
+    /// Non-empty `SSH_MSG_DISCONNECT` description sent by the server so
+    /// `connect_hop` can surface the device's reason instead of bare
+    /// "Disconnected".
+    disconnect_message: Arc<Mutex<Option<String>>>,
 }
 
 /// Why the handshake failed. Carrying the host key verdict out of the russh
@@ -202,6 +208,9 @@ struct Client {
 #[derive(Debug)]
 enum HandshakeError {
     Ssh(russh::Error),
+    /// The server sent `SSH_MSG_DISCONNECT` with a human-readable reason
+    /// before the handshake completed.
+    RemoteDisconnect(String),
     /// `known_hosts` line `line` records a different key of the same
     /// algorithm for this host (and no matching line records the presented
     /// key), so the connection was refused.
@@ -238,6 +247,25 @@ impl client::Handler for Client {
             // Without a home directory there is nothing to check against or
             // to record into.
             None => Ok(true),
+        }
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> std::result::Result<(), Self::Error> {
+        match reason {
+            DisconnectReason::ReceivedDisconnect(info) => {
+                let message = info.message.trim();
+                if message.is_empty() {
+                    Ok(())
+                } else {
+                    let message = message.to_string();
+                    *self.disconnect_message.lock() = Some(message.clone());
+                    Err(HandshakeError::RemoteDisconnect(message))
+                }
+            }
+            DisconnectReason::Error(e) => Err(e),
         }
     }
 }
@@ -820,10 +848,12 @@ async fn connect_hop(
     let port = profile.port.unwrap_or(22);
 
     let config = Arc::new(client_config());
+    let disconnect_message = Arc::new(Mutex::new(None));
     let handler = Client {
         host: host.clone(),
         port,
         known_hosts: None,
+        disconnect_message: disconnect_message.clone(),
     };
 
     let connected = match via {
@@ -846,40 +876,77 @@ async fn connect_hop(
         }
     };
 
-    let mut handle = match connected {
-        Ok(handle) => handle,
-        Err(HandshakeError::HostKeyChanged {
-            known_hosts,
-            line,
-            key,
-        }) => {
-            return Ok(ConnectOutcome::HostKeyChanged(describe_host_key_change(
-                &host,
-                port,
-                &known_hosts,
-                line,
-                &key,
-            )?));
-        }
-        Err(HandshakeError::HostKeyRevoked { known_hosts, line }) => {
-            return Err(AppError::new(format!(
-                "host key for {host}:{port} is marked @revoked in {} line {line}",
-                known_hosts.display()
-            )));
-        }
-        Err(HandshakeError::Ssh(e)) => {
-            let reason = handshake_failure(&e);
-            return Err(AppError::new(match via {
-                None => format!("cannot reach {host}:{port}: {reason}"),
-                Some(via) => format!("cannot reach {host}:{port} via {}: {reason}", via.label),
-            }));
+    let mut handle = match map_handshake_outcome(
+        &host,
+        port,
+        via.map(|v| v.label.as_str()),
+        &disconnect_message,
+        connected,
+    )? {
+        ConnectOutcome::Ready(handle) => handle,
+        ConnectOutcome::HostKeyChanged(change) => {
+            return Ok(ConnectOutcome::HostKeyChanged(change));
         }
     };
 
     let address = format!("{host}:{port}");
     let username = resolve_username(profile, &address, prompter).await?;
-    authenticate(&mut handle, profile, &username, &address, prompter).await?;
+    if let Err(err) = authenticate(&mut handle, profile, &username, &address, prompter).await {
+        if let Some(reason) = disconnect_message.lock().clone() {
+            if !err.0.contains(&reason) {
+                return Err(AppError::new(format!(
+                    "{} (server disconnected: {reason})",
+                    err.0
+                )));
+            }
+        }
+        return Err(err);
+    }
     Ok(ConnectOutcome::Ready(handle))
+}
+
+fn map_handshake_outcome(
+    host: &str,
+    port: u16,
+    via_label: Option<&str>,
+    disconnect_message: &Mutex<Option<String>>,
+    connected: std::result::Result<Handle<Client>, HandshakeError>,
+) -> Result<ConnectOutcome<Handle<Client>>> {
+    match connected {
+        Ok(handle) => Ok(ConnectOutcome::Ready(handle)),
+        Err(HandshakeError::HostKeyChanged {
+            known_hosts,
+            line,
+            key,
+        }) => Ok(ConnectOutcome::HostKeyChanged(describe_host_key_change(
+            host,
+            port,
+            &known_hosts,
+            line,
+            &key,
+        )?)),
+        Err(HandshakeError::HostKeyRevoked { known_hosts, line }) => Err(AppError::new(format!(
+            "host key for {host}:{port} is marked @revoked in {} line {line}",
+            known_hosts.display()
+        ))),
+        Err(HandshakeError::RemoteDisconnect(reason)) => Err(AppError::new(match via_label {
+            None => format!("cannot reach {host}:{port}: server disconnected: {reason}"),
+            Some(label) => {
+                format!("cannot reach {host}:{port} via {label}: server disconnected: {reason}")
+            }
+        })),
+        Err(HandshakeError::Ssh(e)) => {
+            let reason = disconnect_message
+                .lock()
+                .clone()
+                .map(|msg| format!("server disconnected: {msg}"))
+                .unwrap_or_else(|| handshake_failure(&e));
+            Err(AppError::new(match via_label {
+                None => format!("cannot reach {host}:{port}: {reason}"),
+                Some(label) => format!("cannot reach {host}:{port} via {label}: {reason}"),
+            }))
+        }
+    }
 }
 
 /// Returns the profile's username, or asks the user for one over the
@@ -2118,10 +2185,10 @@ mod tests {
 
     use super::{
         add_host_key, auth_failure, authenticate, client_config, connect, connect_sftp,
-        copy_in_chunks, ensure_sftp, handshake_failure, known_host_token, open_shell,
-        replace_host_key, resolve_username, run_sftp, saved_answer, verify_host_key, AuthPrompter,
-        CancelFlag, Client, ConnectOutcome, Handle, HandshakeError, Hops, Prompt, SessionTransport,
-        SftpRequest, SftpResponse, LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS,
+        copy_in_chunks, ensure_sftp, handshake_failure, known_host_token, map_handshake_outcome,
+        open_shell, replace_host_key, resolve_username, run_sftp, saved_answer, verify_host_key,
+        AuthPrompter, CancelFlag, Client, ConnectOutcome, Handle, HandshakeError, Hops, Prompt,
+        SessionTransport, SftpRequest, SftpResponse, LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS,
         SAVED_PASSWORD_REJECTED, TRANSFER_CHUNK_SIZE,
     };
     use crate::model::{AuthKind, AuthPromptField, SessionKind, SessionProfile};
@@ -2774,6 +2841,7 @@ mod tests {
                 host: "127.0.0.1".into(),
                 port: address.port(),
                 known_hosts: Some(known_hosts.to_path_buf()),
+                disconnect_message: Arc::new(Mutex::new(None)),
             },
         )
         .await
@@ -4103,5 +4171,294 @@ mod tests {
         assert_eq!(updated.permissions, Some(0o104755));
         assert_eq!(updated.accessed, Some(1_700_001_000));
         assert_eq!(updated.modified, Some(1_700_002_000));
+    }
+
+    const ECDSA_P521_TEST_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\n\
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAArAAAABNlY2RzYS\n\
+1zaGEyLW5pc3RwNTIxAAAACG5pc3RwNTIxAAAAhQQAie7cosroOvIYqr0CJ973Gp+HgI/B\n\
+yoH4b05TlnnGpjD1D0MMVxoWUUhqjNFiSahtGql7HXyiyheRmwmQ10Na3uIBvstlQxrDzM\n\
+ZdJ9KW0WC+I5J3RNXrKZ8GXhJK1YUHdAs5hD/i6d/axBkz9/6wYaDTvNl+/DNDqaB3QnNE\n\
+1I3914IAAAEI7sDAGe7AwBkAAAATZWNkc2Etc2hhMi1uaXN0cDUyMQAAAAhuaXN0cDUyMQ\n\
+AAAIUEAInu3KLK6DryGKq9Aife9xqfh4CPwcqB+G9OU5Z5xqYw9Q9DDFcaFlFIaozRYkmo\n\
+bRqpex18osoXkZsJkNdDWt7iAb7LZUMaw8zGXSfSltFgviOSd0TV6ymfBl4SStWFB3QLOY\n\
+Q/4unf2sQZM/f+sGGg07zZfvwzQ6mgd0JzRNSN/deCAAAAQgHvCNgB7OxKbaXNVzuNzn+9\n\
+NYbQRVE/Ppx8y+RjNAdi98z3s7SDcrpztDcQfieXKACwF7RrZZc3CL5GcWQkWShaeQAAAA\n\
+l0ZXN0LXA1MjEB\n\
+-----END OPENSSH PRIVATE KEY-----\n";
+
+    fn put_ssh_string(buf: &mut Vec<u8>, data: &[u8]) {
+        buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        buf.extend_from_slice(data);
+    }
+
+    fn put_ssh_mpint(buf: &mut Vec<u8>, bytes: &[u8]) {
+        let first_non_zero = bytes.iter().position(|&b| b != 0);
+        let Some(idx) = first_non_zero else {
+            buf.extend_from_slice(&0_u32.to_be_bytes());
+            return;
+        };
+        let trimmed = &bytes[idx..];
+        if trimmed[0] & 0x80 != 0 {
+            buf.extend_from_slice(&((trimmed.len() + 1) as u32).to_be_bytes());
+            buf.push(0);
+        } else {
+            buf.extend_from_slice(&(trimmed.len() as u32).to_be_bytes());
+        }
+        buf.extend_from_slice(trimmed);
+    }
+
+    fn frame_plain_ssh_packet(payload: &[u8]) -> Vec<u8> {
+        // Unencrypted SSH binary packet (8-byte block alignment, >= 4 bytes padding).
+        let unpadded = 1 + payload.len();
+        let mut pad_len = 8 - ((4 + unpadded) % 8);
+        if pad_len < 4 {
+            pad_len += 8;
+        }
+        let packet_len = (unpadded + pad_len) as u32;
+        let mut frame = Vec::with_capacity(4 + packet_len as usize);
+        frame.extend_from_slice(&packet_len.to_be_bytes());
+        frame.push(pad_len as u8);
+        frame.extend_from_slice(payload);
+        frame.resize(4 + packet_len as usize, 0);
+        frame
+    }
+
+    async fn read_ssh_ident<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> Vec<u8> {
+        use tokio::io::AsyncReadExt as _;
+        let mut line = Vec::new();
+        let mut byte = [0_u8; 1];
+        loop {
+            stream.read_exact(&mut byte).await.expect("read ident byte");
+            line.push(byte[0]);
+            if line.ends_with(b"\r\n") {
+                line.truncate(line.len() - 2);
+                return line;
+            }
+        }
+    }
+
+    async fn read_plain_ssh_packet<R: tokio::io::AsyncRead + Unpin>(stream: &mut R) -> Vec<u8> {
+        use tokio::io::AsyncReadExt as _;
+        let mut len_buf = [0_u8; 4];
+        stream
+            .read_exact(&mut len_buf)
+            .await
+            .expect("read packet length");
+        let packet_len = u32::from_be_bytes(len_buf) as usize;
+        let mut body = vec![0_u8; packet_len];
+        stream
+            .read_exact(&mut body)
+            .await
+            .expect("read packet body");
+        let pad_len = body[0] as usize;
+        body[1..packet_len - pad_len].to_vec()
+    }
+
+    /// Regression test for issue #143 (Huawei S5735 VRP SSH stack):
+    /// 1. `SSH-2.0--` version banner.
+    /// 2. `SSH_MSG_KEXINIT` containing trailing/consecutive commas, trailing
+    ///    NUL in `name-list`s, and GBK bytes in `languages`.
+    /// 3. `ecdsa-sha2-nistp521` host-key signature whose `(r, s)` `mpint`
+    ///    scalars carry redundant leading `0x00` padding bytes.
+    #[tokio::test]
+    async fn huawei_s5735_quirky_kexinit_and_zero_padded_ecdsa_p521_connects() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (client_stream, mut stream) = tokio::io::duplex(64 * 1024);
+        let host_key =
+            PrivateKey::from_openssh(ECDSA_P521_TEST_KEY).expect("parse test ECDSA P-521 key");
+
+        let server_task = tokio::spawn(async move {
+            let server_id = b"SSH-2.0--";
+            stream.write_all(b"SSH-2.0--\r\n").await.expect("write id");
+            let client_id = read_ssh_ident(&mut stream).await;
+
+            let client_kex_init = read_plain_ssh_packet(&mut stream).await;
+            assert_eq!(client_kex_init.first(), Some(&20));
+
+            let (gbk_lang, _, _) = encoding_rs::GBK.encode("中文");
+            let mut server_kex_init = Vec::new();
+            server_kex_init.push(20); // SSH_MSG_KEXINIT
+            server_kex_init.extend_from_slice(&[0x42; 16]); // cookie
+                                                            // Huawei VRP quirks: trailing commas, consecutive commas, trailing NUL, GBK language tag.
+            put_ssh_string(
+                &mut server_kex_init,
+                b"curve25519-sha256,diffie-hellman-group14-sha1,",
+            );
+            put_ssh_string(&mut server_kex_init, b"ecdsa-sha2-nistp521,ssh-rsa,");
+            put_ssh_string(&mut server_kex_init, b"aes128-ctr,,aes256-ctr,");
+            put_ssh_string(&mut server_kex_init, b"aes128-ctr,,aes256-ctr,");
+            put_ssh_string(&mut server_kex_init, b"hmac-sha2-256,hmac-sha1,\0");
+            put_ssh_string(&mut server_kex_init, b"hmac-sha2-256,hmac-sha1,\0");
+            put_ssh_string(&mut server_kex_init, b"none,");
+            put_ssh_string(&mut server_kex_init, b"none,");
+            put_ssh_string(&mut server_kex_init, &gbk_lang);
+            put_ssh_string(&mut server_kex_init, &gbk_lang);
+            server_kex_init.push(0); // first_kex_packet_follows = false
+            server_kex_init.extend_from_slice(&0_u32.to_be_bytes());
+
+            stream
+                .write_all(&frame_plain_ssh_packet(&server_kex_init))
+                .await
+                .expect("write server KEXINIT");
+
+            let ecdh_init = read_plain_ssh_packet(&mut stream).await;
+            assert_eq!(ecdh_init.first(), Some(&30)); // SSH_MSG_KEX_ECDH_INIT
+            let q_c_len = u32::from_be_bytes(ecdh_init[1..5].try_into().unwrap()) as usize;
+            let client_ephemeral = &ecdh_init[5..5 + q_c_len];
+
+            let rng = ring::rand::SystemRandom::new();
+            let server_priv =
+                ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::X25519, &rng)
+                    .expect("generate X25519 key");
+            let server_pub = server_priv.compute_public_key().expect("X25519 pubkey");
+            let peer_pub =
+                ring::agreement::UnparsedPublicKey::new(&ring::agreement::X25519, client_ephemeral);
+            let shared_secret = ring::agreement::agree_ephemeral(server_priv, &peer_pub, |k| {
+                let mut out = [0_u8; 32];
+                out.copy_from_slice(k);
+                out
+            })
+            .expect("X25519 agreement");
+
+            let host_key_blob = host_key.public_key().to_bytes().expect("host pubkey blob");
+            let mut h_input = Vec::new();
+            put_ssh_string(&mut h_input, &client_id);
+            put_ssh_string(&mut h_input, server_id);
+            put_ssh_string(&mut h_input, &client_kex_init);
+            put_ssh_string(&mut h_input, &server_kex_init);
+            put_ssh_string(&mut h_input, &host_key_blob);
+            put_ssh_string(&mut h_input, client_ephemeral);
+            put_ssh_string(&mut h_input, server_pub.as_ref());
+            put_ssh_mpint(&mut h_input, &shared_secret);
+            let exchange_hash = ring::digest::digest(&ring::digest::SHA256, &h_input);
+
+            let canonical_sig = russh::keys::signature::Signer::try_sign(
+                host_key.key_data(),
+                exchange_hash.as_ref(),
+            )
+            .expect("sign exchange hash");
+            let sig_inner = canonical_sig.as_bytes();
+            let r_len = u32::from_be_bytes(sig_inner[0..4].try_into().unwrap()) as usize;
+            let r_bytes = &sig_inner[4..4 + r_len];
+            let s_off = 4 + r_len;
+            let s_len =
+                u32::from_be_bytes(sig_inner[s_off..s_off + 4].try_into().unwrap()) as usize;
+            let s_bytes = &sig_inner[s_off + 4..s_off + 4 + s_len];
+
+            // Prepend extra leading 0x00 bytes to both r and s mpints to match
+            // Huawei VRP's non-canonical fixed-width P-521 scalar encoding.
+            let mut non_canonical_rs = Vec::new();
+            let mut padded_r = vec![0_u8, 0_u8];
+            padded_r.extend_from_slice(r_bytes);
+            let mut padded_s = vec![0_u8];
+            padded_s.extend_from_slice(s_bytes);
+            put_ssh_string(&mut non_canonical_rs, &padded_r);
+            put_ssh_string(&mut non_canonical_rs, &padded_s);
+
+            let mut sig_blob = Vec::new();
+            put_ssh_string(&mut sig_blob, b"ecdsa-sha2-nistp521");
+            put_ssh_string(&mut sig_blob, &non_canonical_rs);
+
+            let mut reply = Vec::new();
+            reply.push(31); // SSH_MSG_KEX_ECDH_REPLY
+            put_ssh_string(&mut reply, &host_key_blob);
+            put_ssh_string(&mut reply, server_pub.as_ref());
+            put_ssh_string(&mut reply, &sig_blob);
+            stream
+                .write_all(&frame_plain_ssh_packet(&reply))
+                .await
+                .expect("write KEX_ECDH_REPLY");
+
+            stream
+                .write_all(&frame_plain_ssh_packet(&[21])) // SSH_MSG_NEWKEYS
+                .await
+                .expect("write NEWKEYS");
+
+            let client_newkeys = read_plain_ssh_packet(&mut stream).await;
+            assert_eq!(client_newkeys, vec![21]);
+            // Keep the socket alive briefly until the client finishes handshake.
+            let mut drain = [0_u8; 64];
+            let _ = tokio::time::timeout(
+                Duration::from_millis(200),
+                tokio::io::AsyncReadExt::read(&mut stream, &mut drain),
+            )
+            .await;
+        });
+
+        let known_hosts = KnownHosts::new();
+        let handle = client::connect_stream(
+            Arc::new(client_config()),
+            client_stream,
+            Client {
+                host: "10.131.1.253".into(),
+                port: 22,
+                known_hosts: Some(known_hosts.path().to_path_buf()),
+                disconnect_message: Arc::new(Mutex::new(None)),
+            },
+        )
+        .await
+        .expect("Huawei S5735 handshake succeeds");
+        drop(handle);
+        server_task.await.expect("mock Huawei server task");
+
+        let recorded = known_hosts.read();
+        assert!(
+            recorded.contains("10.131.1.253 ecdsa-sha2-nistp521 "),
+            "expected recorded P-521 host key, got: {recorded}"
+        );
+    }
+
+    /// Regression test for issue #143: when a switch rejects a connection
+    /// before or during KEX with a GBK-encoded `SSH_MSG_DISCONNECT` reason,
+    /// EdgeTerm decodes the GBK message and surfaces it instead of failing
+    /// with `SshEncoding: character encoding invalid`.
+    #[tokio::test]
+    async fn gbk_pre_auth_disconnect_reports_decoded_reason() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (client_stream, mut stream) = tokio::io::duplex(64 * 1024);
+        let server_task = tokio::spawn(async move {
+            stream.write_all(b"SSH-2.0--\r\n").await.expect("write id");
+            let _ = read_ssh_ident(&mut stream).await;
+            let _ = read_plain_ssh_packet(&mut stream).await; // client KEXINIT
+
+            let (gbk_reason, _, _) = encoding_rs::GBK.encode("超过最大连接数");
+            let mut disconnect = Vec::new();
+            disconnect.push(1); // SSH_MSG_DISCONNECT
+            disconnect.extend_from_slice(&2_u32.to_be_bytes()); // SSH_DISCONNECT_PROTOCOL_ERROR
+            put_ssh_string(&mut disconnect, &gbk_reason);
+            put_ssh_string(&mut disconnect, b"zh-CN");
+            stream
+                .write_all(&frame_plain_ssh_packet(&disconnect))
+                .await
+                .expect("write GBK SSH_MSG_DISCONNECT");
+        });
+
+        let known_hosts = KnownHosts::new();
+        let disconnect_message = Arc::new(Mutex::new(None));
+        let connected = client::connect_stream(
+            Arc::new(client_config()),
+            client_stream,
+            Client {
+                host: "10.131.1.253".into(),
+                port: 22,
+                known_hosts: Some(known_hosts.path().to_path_buf()),
+                disconnect_message: disconnect_message.clone(),
+            },
+        )
+        .await;
+        let err =
+            match map_handshake_outcome("10.131.1.253", 22, None, &disconnect_message, connected) {
+                Ok(_) => panic!("expected disconnect error"),
+                Err(err) => err,
+            };
+        server_task.await.expect("mock disconnect server task");
+
+        assert!(
+            err.0 == "cannot reach 10.131.1.253:22: server disconnected: 超过最大连接数",
+            "expected decoded GBK disconnect reason, got: {}",
+            err.0
+        );
     }
 }
