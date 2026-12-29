@@ -83,19 +83,34 @@ impl LocalStatsCollector {
             .iter()
             .map(|c| c.cpu_usage().clamp(0.0, 100.0))
             .collect();
+        let load = System::load_average();
         CpuSnapshot {
             cores: cpus.len() as u32,
             usage_percent: overall,
             per_core,
+            load_avg: (load.one as f32, load.five as f32, load.fifteen as f32),
         }
     }
 
     fn collect_memory(&self) -> MemorySnapshot {
         let mem = &self.system;
-        MemorySnapshot {
+        let mut snapshot = MemorySnapshot {
             used_mb: mem.used_memory() / 1024 / 1024,
             total_mb: mem.total_memory() / 1024 / 1024,
+            available_mb: Some(mem.available_memory() / 1024 / 1024),
+            free_mb: Some(mem.free_memory() / 1024 / 1024),
+            swap_used_mb: Some(mem.used_swap() / 1024 / 1024),
+            swap_total_mb: Some(mem.total_swap() / 1024 / 1024),
+            ..Default::default()
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let details = linux_memory_details();
+            snapshot.cached_mb = details.cached_mb;
+            snapshot.buffers_mb = details.buffers_mb;
+            snapshot.shared_mb = details.shared_mb;
         }
+        snapshot
     }
 
     fn collect_disks(&self) -> Vec<DiskSnapshot> {
@@ -108,6 +123,7 @@ impl LocalStatsCollector {
                     mount: disk.mount_point().to_string_lossy().into_owned(),
                     used_gb: (total - available).max(0.0),
                     total_gb: total,
+                    available_gb: available,
                 }
             })
             .collect()
@@ -132,4 +148,41 @@ impl LocalStatsCollector {
             uptime_sec: System::uptime(),
         }
     }
+}
+
+/// Linux-only memory breakdown from `/proc/meminfo`. sysinfo exposes total /
+/// free / available / swap but not cached, buffers or shared memory.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct LinuxMemoryDetails {
+    cached_mb: Option<u64>,
+    buffers_mb: Option<u64>,
+    shared_mb: Option<u64>,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_memory_details() -> LinuxMemoryDetails {
+    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
+        return LinuxMemoryDetails::default();
+    };
+    let mut details = LinuxMemoryDetails::default();
+    for line in text.lines() {
+        let Some((key, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let kb = rest
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse::<u64>().ok());
+        let Some(mb) = kb.map(|kb| kb / 1024) else {
+            continue;
+        };
+        match key {
+            "Cached" => details.cached_mb = Some(mb),
+            "Buffers" => details.buffers_mb = Some(mb),
+            "Shmem" => details.shared_mb = Some(mb),
+            _ => {}
+        }
+    }
+    details
 }

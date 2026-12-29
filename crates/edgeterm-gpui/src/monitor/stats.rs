@@ -24,6 +24,8 @@ pub struct CpuSnapshot {
     /// Overall CPU usage in percent (0–100). `None` while warming up.
     pub usage_percent: Option<f32>,
     pub per_core: Vec<f32>,
+    /// 1 / 5 / 15 minute load averages.
+    pub load_avg: (f32, f32, f32),
 }
 
 impl CpuSnapshot {
@@ -37,14 +39,32 @@ impl CpuSnapshot {
 pub struct MemorySnapshot {
     pub used_mb: u64,
     pub total_mb: u64,
+    pub available_mb: Option<u64>,
+    pub free_mb: Option<u64>,
+    pub cached_mb: Option<u64>,
+    pub buffers_mb: Option<u64>,
+    pub shared_mb: Option<u64>,
+    pub swap_used_mb: Option<u64>,
+    pub swap_total_mb: Option<u64>,
 }
 
 impl MemorySnapshot {
+    /// Total the usage ratio is measured against. When the kernel reports
+    /// available memory, used + available is the meaningful total (same
+    /// convention as the reference implementation).
+    pub fn memory_total_mb(&self) -> u64 {
+        match self.available_mb {
+            Some(available) => self.used_mb.saturating_add(available),
+            None => self.total_mb,
+        }
+    }
+
     pub fn usage_percent(&self) -> f32 {
-        if self.total_mb == 0 {
+        let total = self.memory_total_mb();
+        if total == 0 {
             return 0.0;
         }
-        (self.used_mb as f32 / self.total_mb as f32) * 100.0
+        (self.used_mb as f32 / total as f32) * 100.0
     }
 }
 
@@ -53,6 +73,7 @@ pub struct DiskSnapshot {
     pub mount: String,
     pub used_gb: f64,
     pub total_gb: f64,
+    pub available_gb: f64,
 }
 
 impl DiskSnapshot {
@@ -147,6 +168,7 @@ mod tests {
         let mem = MemorySnapshot {
             used_mb: 8192,
             total_mb: 16384,
+            ..Default::default()
         };
         assert!((mem.usage_percent() - 50.0).abs() < 0.01);
     }
@@ -157,6 +179,7 @@ mod tests {
             mount: "/".into(),
             used_gb: 100.0,
             total_gb: 0.0,
+            available_gb: 0.0,
         };
         assert_eq!(disk.usage_percent(), 0.0);
     }
@@ -185,5 +208,17 @@ mod tests {
             .map(|s| s.cpu.usage_percent)
             .collect();
         assert_eq!(samples, vec![None, Some(42.0)]);
+    }
+
+    #[test]
+    fn memory_usage_uses_available_as_total_when_reported() {
+        let mem = MemorySnapshot {
+            used_mb: 4000,
+            total_mb: 16000,
+            available_mb: Some(6000),
+            ..Default::default()
+        };
+        assert_eq!(mem.memory_total_mb(), 10_000);
+        assert!((mem.usage_percent() - 40.0).abs() < 0.01);
     }
 }

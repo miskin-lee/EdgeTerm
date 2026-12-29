@@ -57,7 +57,8 @@ EdgeTerm 的 `monitor/ui.rs` 已经移植了参考实现的骨架（section card
 | 负载徽标 | `rounded_md`、`border_1`、`bg input`、`px_2 py(6)`、居中；值 `13px` 代码字体 `MEDIUM`；标签 `11px` `text_dimmed`、`mt(2)` |
 | 指标 chip | `flex row gap_1`：标签 `11px text_dimmed` + 值 `12px` 代码字体 `text_muted` |
 | 磁盘行 | 行间 `pt_2/pb_2` + 底部分隔线 `border`；挂载点 `13px` 代码 `600` 截断 42；百分比 `13px` 代码 `MEDIUM` 阈值色；底部 `总容量（11px dimmed） + Available chip` |
-| 网络指标 tile | `rounded_md`、无边框、`bg surface`、`p_2`、`gap_1`；标签行 = `11px` 箭头图标（RX `#3b82f6` / TX `#22c55e`）+ `11px text_muted`；值 `12px` 代码 `MEDIUM` 同色 |
+| 网络指标 tile | `rounded_md`、无边框、`bg surface`、`p_2`、`gap_1`；标签行 = `11px` 箭头图标（RX `#3b82f6` / TX `#22c55e`）+ `11px text_muted`；值 `13px`（`UI_COMPACT`）代码 `MEDIUM` 同色 |
+| 圆环旁标签（Avg Usage / RAM） | `12px`（`UI_CAPTION`）、`text_muted`；对应值 `13px` 代码 `MEDIUM`、阈值色 |
 | 网络接口表 | 表头 `11px text_muted`（接口 `flex_1` / `↓ RX 72px` / `↑ TX 72px`）；行高 `24px`、`12px`；选中行 `bg surface` + `600`；名称 `ellipsis` + tooltip；速率右对齐代码字体着色；超过 5 行限高滚动 |
 | 折叠开关 | 幽灵按钮：高 `24px`、`12px`、`text_muted`、chevron 图标（展开 `chevron-down`，折叠 `chevron-right`） |
 | 空/加载面板 | 铺满居中、`gap_2`、`px_4`：`24px` 图标（`text_dimmed`）+ `14px` 文案（`text_muted`） |
@@ -119,11 +120,12 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
 | P0-5 | 卡片底色 | `bg_panel_alt`（`theme.surface(bg_panel_alt, has_backdrop)`） | `palette.bg`（EdgeTerm 对应 `bg_panel`） | `ui.rs:476` |
 | P0-6 | 圆环无外圈底色 | 只有 SVG 与标签 | `rounded_full` + `bg surface`（EdgeTerm 对应 `bg_panel_alt`） | `ui.rs:511-537` |
 | P0-7 | 圆环几何 | `r=24, stroke=4` | 中心半径 25、环宽 5（外 27.5 / 内 22.5） | `ui.rs:539-580` |
-| P0-8 | 网络 tile 式样 | 带边框、`bg_field`、`px_2 py(6)`、纯文本 `↓ Receive` | 无边框 `surface`（`bg_panel_alt`）、`p_2`、`11px` 箭头图标 + 标签 `text_muted`、值 `12px` caption | `ui.rs:621-655` |
+| P0-8 | 网络 tile 式样 | 带边框、`bg_field`、`px_2 py(6)`、纯文本 `↓ Receive` | 无边框 `surface`（`bg_panel_alt`）、`p_2`、`11px` 箭头图标 + 标签 `text_muted`、值 `13px` compact | `ui.rs:621-655` |
 | P0-9 | 卡片顺序 | system→cpu→memory→disk→network | system→cpu→memory→network→disk | `ui.rs:44-56` |
 | P0-10 | 空/加载态 | 居中 `12px` 文本 `fg_faint` | 24px 图标 + `14px` `text_muted`、`gap_2`、`px_4`、`line_height 1.25rem` | `ui.rs:33-42` |
 | P0-11 | 信息单元未截断 | 仅 `overflow_hidden` | 42 字符截断（长 OS 串/主机名防撑破） | `ui.rs:600-619` |
 | P0-12 | 错误/提示文案 | `theme.red`、无固定位置 | 滚动区顶部一行 `12px` `text_muted` | `ui.rs:78-97` |
+| P0-13 | 圆环旁标签字号偏小 | CPU「Avg Usage」、内存「RAM」用 `FS_MICRO`（10px） | 参考用 `UI_CAPTION`（12px）、`text_muted`（`cpu.rs:92-99`、`memory.rs:86-92`） | `ui.rs:168-175, 251-258` |
 
 #### P1 — 结构与交互对齐（现有数据可完成）
 
@@ -133,7 +135,7 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
 | P1-2 | CPU 无逐核折叠列表 | 折叠开关 + 逐核行（dot + bar + percent） | 现有 `per_core` 可直接用；替换现在常驻的迷你条带 |
 | P1-3 | CPU 无 load 徽标 | 三列网格 1/5/15 负载 | 依赖 P2 数据字段（`load_average`） |
 | P1-4 | 磁盘底部格式 | `总容量 + Available chip` | 由 `total_gb - used_gb` 可算出 available，无需等 P2 |
-| P1-5 | 磁盘 `N mounts` 非折叠开关 | 折叠 + 列表 | 空列表时显示 `-`（`resource_empty_value`）而非整卡隐藏 |
+| P1-5 | 磁盘卡 action 成了纯文本 `N mounts`；空列表整卡被隐藏 | 非趋势模式下参考**没有**卡片 action，直接平铺磁盘行（`disk.rs:28-31`）；空列表行内显示 `-`（`resource_empty_value`）；折叠开关与选择器只在趋势模式出现（属 P3） | 去掉磁盘卡 action；空列表时渲染 `-` 占位 |
 | P1-6 | 网络接口为平铺拼接行 | 表头 + 24px 行 + 列宽 72px + 选中态 + tooltip + 5 行限高滚动 | 速率由历史采样计算，现有逻辑可复用；折叠开关复用 P1-1 |
 | P1-7 | 系统卡回落值/uptime 格式 | 主机名回落 `remote`；天数用「N days」；<1 天用 h/m | 调整 `format_duration` 与文案 |
 | P1-8 | 缺少 tooltip | 接口名、登录会话等悬停说明 | 复用 `src/ui.rs:166` 的 `tip()` |
@@ -144,11 +146,11 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
 
 | # | 缺口 | 需新增字段 | 数据来源 |
 | --- | --- | --- | --- |
-| P2-1 | 无 load 1/5/15 | `CpuSnapshot.load_avg: (f32, f32, f32)` | 本地 `sysinfo::System::load_average()`；远程 `/proc/loadavg` |
-| P2-2 | 内存只有 used/total | `available_mb / cached_mb / buffers_mb / shared_mb / swap_used_mb / swap_total_mb`（Option 或哨兵） | 本地 `System::available_memory()/cached()/buffers()/shared()/total_swap()/used_swap()`；远程 `/proc/meminfo` 的 `MemAvailable/Cached/Buffers/Shmem/SwapTotal/SwapFree` |
+| P2-1 | 无 load 1/5/15 | `CpuSnapshot.load_avg: (f32, f32, f32)` | 本地 `sysinfo::System::load_average()`（返回 `LoadAvg { one, five, fifteen }`）；远程 `/proc/loadavg` 前三列 |
+| P2-2 | 内存只有 used/total | `available_mb / cached_mb / buffers_mb / shared_mb / swap_used_mb / swap_total_mb`（`Option<u64>`，未知为 `None`） | 本地 sysinfo 0.39 **只提供** `available_memory()/free_memory()/total_swap()/used_swap()`，没有 `cached()/buffers()/shared()`；Linux 需直接解析 `/proc/meminfo` 的 `MemAvailable/Cached/Buffers/Shmem/SwapTotal/SwapFree`，其它平台保持 `None`；远程脚本同样读 `/proc/meminfo` |
 | P2-3 | 磁盘只有 used/total | `available_gb`（可由 `total-used` 推导，建议显式保存以匹配 df 口径） | 本地 `available_space()`；远程 `df -kP` 第 4 列 |
 | P2-4 | 网络无速率状态/历史 | 速率从 `MonitorHistory` 推导即可，不强制落库；若要对齐「采样中 / 计数器重置 / 中断」，需在快照保留计数器状态 | 现有历史已足够渲染速率；状态提示可选 |
-| P2-5 | 内存 chips / 明细 / swap 条、CPU 负载徽标 | 依赖 P2-1、P2-2 | 完成后在 UI 补齐 |
+| P2-5 | 内存 chips / 明细 / swap 条、CPU 负载徽标 | 依赖 P2-1、P2-2 | 完成后在 UI 补齐；另注意参考的内存占用率口径是 `used / (used + available)`（`nyaterm-remote-ops/src/stats.rs:124-127`），EdgeTerm 目前是 `used / total`，要对齐需统一口径 |
 
 #### P3 — 可选（与本轮「样式对齐」解耦）
 
@@ -165,7 +167,7 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
 ### Phase 0：统一视觉 token 与原语（`monitor/ui.rs`）
 
 1. **字号阶梯**：`FS_MICRO 10→11`、`FS_COMPACT 11→13`；`FS_CAPTION=12`、`FS_RING_LABEL=13` 保持不变。
-2. **字符串/字体**：`mono_font()` 改为与参考一致的平台分支（Unix `"JetBrains Mono"`，Windows `"Consolas"`）。
+2. **字符串/字体**：`mono_font()` 按参考的意图改为「优先使用已配置的等宽字体」；不要硬编码 `"JetBrains Mono"`（EdgeTerm 未内置该字体，缺失时会静默回退）。建议复用 `EdgeTermApp::terminal_font_family()` 或保留多级 fallback，仅把顺序调成与参考相近（见 6.3 风险）。
 3. **阈值着色**：统一定义 `const CRITICAL: u32 = 0xfb7185;`，`usage_color()` 与进度条填充共用同一函数：`ratio >= 0.9 → CRITICAL; >= 0.7 → theme.yellow; else theme.accent`。删除 `resource_progress_bar` 里单独传 `color` 的分支，改为内部按 ratio 计算，避免「圆环与进度条不同色」。
 4. **`mono_icon` 原语**：新增
    ```rust
@@ -179,7 +181,8 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
    标题行固定：可选 14px 图标（`fg_dim`）+ 标题（12px MEDIUM `fg`）+ action；底色从 `bg_panel_alt` 改为 `theme.surface(theme.bg_panel, has_backdrop)`。
 6. **圆环**：外层补 `rounded_full` + `theme.surface(theme.bg_panel_alt, has_backdrop)`；SVG 参数改为 `cx=cy=28, r=25, stroke=5`；同步修改 `ring_svg_*` 三个测试（半圆断言改为 `A 25 25 0 0 1`）。
 7. **信息单元**：新增 `truncate_chars(s, 42)`，文案超长截断并保留 `overflow_hidden`；标签色保持 `fg_faint`（对应参考 `text_dimmed`）。
-8. **网络 tile**：去掉边框与 `bg_field`，改 `rounded_md + bg_panel_alt + p_2 + gap_1`；标签行改为 `mono_icon("ui/arrow-down.svg" / "ui/up.svg", color, 11.0) + 11px fg_dim 标签`；值 `12px` 代码 `MEDIUM` + 对应色。
+8. **网络 tile**：去掉边框与 `bg_field`，改 `rounded_md + bg_panel_alt + p_2 + gap_1`；标签行改为 `mono_icon("ui/arrow-down.svg" / "ui/up.svg", color, 11.0) + 11px fg_dim 标签`；值 `13px` 代码 `MEDIUM` + 对应色。
+   同时把 CPU「Avg Usage」/内存「RAM」标签从 `FS_MICRO` 调到 `FS_CAPTION`（12px）。
 9. **面板根布局**：卡片顺序调整为 network 在 disk 之前；加载态改为居中空面板（24px 图标 + 14px `fg_dim`）；错误文案改为 `12px` `fg_dim`，置于滚动区顶部（保留 `theme.red` 仅用于致命错误，普通刷新失败用 muted）。
 10. **i18n**：新增 key 同步写入 `locales/zh-CN.json`。
 
@@ -205,7 +208,7 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
    ```
 3. **CPU 卡片**：action 换成折叠开关 `"{n} cores"`（`per_core` 非空才显示）；展开后渲染逐核行列表（行高 22px；`cpu{i}` 宽 44px 右对齐 11px 代码 `fg_dim`；6px 彩色圆点；`flex_1` 进度条；百分比宽 48px 右对齐 11px 代码 `fg_dim`），移除现有常驻迷你条带；底部说明按参考改成 `"{cores}C"` 或 `"sampling"`。
 4. **磁盘卡片**：`render_monitor_panel` 不再因 `disks.is_empty()` 跳过磁盘卡，空列表用 `-`（`fg_faint`）占位；action 改为折叠开关 `"{n} mounts"`；每行底部改为 `总容量（11px 代码 fg_faint）+ 指标 chip（Available / 可用容量）`。
-5. **网络卡片**：接口区改为折叠开关 `"{n} interfaces"` + 表格表头 + 24px 行；行内 `↓ RX / ↑ TX` 各 `72px` 右对齐着色代码字体；名称 `flex_1 ellipsis` + `tip()` 悬停；接口数 > 5 时限高 `120px` 滚动；保留聚合 RX/TX 的两张 tile（P0-8 后）。
+5. **网络卡片**：接口区改为折叠开关（文案对齐参考：`Interface rates ({count})`）+ 表格表头 + 24px 行；行内 `↓ RX / ↑ TX` 各 `72px` 右对齐着色代码字体；名称 `flex_1 ellipsis` + `tip()` 悬停；接口数 > 5 时限高 `120px` 滚动；保留聚合 RX/TX 的两张 tile（P0-8 后）。
 6. **系统卡片**：主机名兜底 `remote`（新增 i18n）；uptime 按参考：`>=1 天` 显示 `N days`，否则 `Xh Ym`。
 7. **共享格式化**：`format_bytes / format_bps` 与参考逐字一致，保留；新增 `format_optional_percent_decimal`（已有 `format_optional_percent` 即 1 位小数，可直接复用）。
 
@@ -214,7 +217,7 @@ nyaterm 的架构约定（`nyaterm-main/AGENTS.md:155,294-295`）是：业务 cr
 ### Phase 2：数据模型扩展与完整内容
 
 1. `monitor/stats.rs`：`CpuSnapshot` 增加 `load_avg: (f32, f32, f32)`；`MemorySnapshot` 增加 `available_mb / cached_mb / buffers_mb / shared_mb / swap_used_mb / swap_total_mb`（`Option<u64>`，表示未知）；`DiskSnapshot` 增加 `available_gb: f64`。
-2. `monitor/collector.rs`：补齐上述字段（sysinfo 0.39 API，注意 `load_average` 与内存细分方法的实际签名）。
+2. `monitor/collector.rs`：补齐上述字段。`load_average()` 用 `sysinfo::System::load_average()`（返回 `LoadAvg`）；内存细分在 Linux 上解析 `/proc/meminfo`（sysinfo 0.39 无 `cached()/buffers()/shared()`），其它平台置 `None`。
 3. `monitor/remote.rs`：脚本追加 `loadavg` 读取（`/proc/loadavg` 前三个字段）与 `/proc/meminfo` 的 `MemAvailable/Cached/Buffers/Shmem/SwapTotal/SwapFree`；`df -kP` 取第 4 列可用空间；解析器与单测同步更新。
 4. UI：
    - CPU 卡片：非趋势部分的负载徽标 `grid cols 3`（1/5/15）。
@@ -282,10 +285,15 @@ python3 scripts/check-i18n.py        # 若新增字符串在扫描范围内，�
 - 有背景图时半透明 `Rgba` 与不透明 `rgb` 的调用点要统一走 `theme.surface(...)`，避免局部不透。
 - 远程脚本必须保持 POSIX `sh` + `awk`，新增字段在缺失时允许回落为未知，不阻塞其余字段。
 - 若未来尝试引入 gpui-kit：先确认它可基于 EdgeTerm 的 crates.io `gpui 0.3` 编译；当前 pin 面向 nyaterm 的 GPUI fork，不建议直接替换。
+- 字体：EdgeTerm 没有内置 JetBrains Mono，硬编码该字体会导致无字体机器上回退到系统默认。实现时应使用 `terminal_font_family()`（用户已配置的等宽字体）或在 CSS 风格的 fallback 链里保留多级后备；验收时在未装该字体的机器上确认布局不塌。
+- 图标资产：新增 5 个卡片图标需确认来源与许可（不要无出处地复制 nyaterm 的 SVG）；如不便新增，可先用现有 `assets/ui/` 图标中语义最接近的一个，并接受与参考的图标差异。
+- 圆环/界面与参考存在实现差：参考用 gpui-kit 的 `PlotArc`（贝塞尔圆弧，可能带圆角端帽），EdgeTerm 用内联 SVG 的 `A` 弧；允许亚像素级差异，不要求逐像素一致。
 
 ---
 
 ## 附录 A：参考 token → EdgeTerm token 映射
+
+> 说明：参考默认深色主题是 `github-dark`（`bg #0d1117`、`primary #3b82f6`），EdgeTerm 默认深色是 `#181818` / `#0078d4`。下表对齐的是**语义角色**，不是逐位 hex；除高负载阈值 `#fb7185` 这类写死的强调色外，其余都应取各自主题 token。
 
 | 语义 | 参考 `ThemePalette` | EdgeTerm `Theme` | 备注 |
 | --- | --- | --- | --- |
@@ -312,14 +320,27 @@ python3 scripts/check-i18n.py        # 若新增字符串在扫描范围内，�
 | 权重 | `MEDIUM` / `SEMIBOLD` | 500 / 600 | 同 |
 | 行高（逐核行） | `rems(1.375)` | 22px | 同 |
 
-## 附录 C：需新增的本地化 key（参考 key 明确，可合并同类）
+## 附录 C：需新增的本地化 key（文案直接取参考的 en.json）
 
-- `Available` / `Cached` / `Memory details` / `Free` / `Buffers` / `Shared` / `Swap` / `swap disabled`
-- `Mount points ({count})` / `Interfaces ({count})` / `Interface` / `No network interfaces`
-- `Load 1` / `Load 5` / `Load 15` / `Sampling` / `remote`
-- `Peak` / `Recent {count} s` 等趋势文案（P3 时再补）
+| 参考 key（`resourceMonitor.*`） | 英文文案 | 中文（zh-CN） |
+| --- | --- | --- |
+| `available` | Available | 可用 |
+| `cached` | Cache | 缓存 |
+| `memoryDetails` | Details | 详情 |
+| `memoryFree` | Free | 空闲 |
+| `memoryBuffers` | Buffers | 缓冲区 |
+| `memoryShared` | Shared | 共享 |
+| `memorySwap` | Swap (used / total) | 交换（已用 / 总计） |
+| `swapDisabled` | Not enabled | 未启用 |
+| `mountPoints` | Mount points (%{count}) | 挂载点（%{count}） |
+| `interfaceRates` | Interface rates (%{count}) | 各网卡速率（%{count}） |
+| `networkInterface` | Interface | 网卡 |
+| `noNetworkInterfaces` | No interfaces available | 暂无可用网卡 |
+| `Load1` / `Load5` / `Load15` | 1 min / 5 mins / 15 mins | 1 分钟 / 5 分钟 / 15 分钟 |
+| `day` / `days` | %{count} day / %{count} days | %{count} 天 |
+| `system` / `hostname` / `arch` / `os` / `uptime` | System / Hostname / Architecture / OS / Uptime | 与现有 EdgeTerm 文案对齐 |
 
-> 所有 key 需同时写入 `crates/edgeterm-gpui/locales/zh-CN.json`，占位符 `{count}` 与英文保持一致。
+> EdgeTerm 的 `scripts/check-i18n.py` 只扫描 `src/*.rs`（非递归），`src/monitor/ui.rs` 中的字符串不在门禁内；新增 key 仍需手工补 `crates/edgeterm-gpui/locales/zh-CN.json`，占位符保持与英文一致。
 
 ## 附录 D：关键原语示意（可直接落地）
 
@@ -377,3 +398,16 @@ fn usage_color(ratio: f32, theme: Theme) -> u32 {
 ```
 
 > 折叠开关、metric chip、逐核行等原语的规格见 2.2；实现时保持与 `section_card` 同层放在 `monitor/ui.rs` 底部（现有宏/辅助函数旁），不引入新依赖。
+
+---
+
+## 修订记录（审计）
+
+本方案已按源码二次核对，修正了初稿中的以下不准确处：
+
+1. 网络指标 tile 的值字号由 `12px` 修正为 `13px`（参考 `network.rs:126` 用 `UI_COMPACT_REMS`）；同时补入此前遗漏的「CPU Avg Usage / 内存 RAM 标签为 12px `UI_CAPTION`」（`cpu.rs:97`、`memory.rs:90`），Plan 0 新增对应项 P0-13。
+2. 磁盘卡片：参考的非趋势模式（EdgeTerm 当前形态）**没有** `N mounts` 折叠开关，只有趋势模式才有 `NyaCollapsible` + 选择器；整改改为「删除纯文本 action，平铺磁盘行」，折叠留给 P3。
+3. sysinfo 0.39 不提供 `cached()/buffers()/shared()`（已核对 registry 源码）；本地方案改为解析 `/proc/meminfo`，其它平台置 `None`，并明确 `LoadAvg` 的 `one/five/fifteen` 字段。
+4. 内存占用率口径差异（参考 `used / (used + available)` vs EdgeTerm `used / total`）列入 P2 说明。
+5. 字体与图标补充风险说明；附录 C 换成参考的真实英文/中文文案；附录 A 增加「对齐语义而非 hex」说明。
+6. 网络接口折叠文案对齐参考的 `Interface rates (N)`，而非初稿的 `N interfaces`。

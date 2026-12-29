@@ -29,8 +29,12 @@ if [ -r /proc/uptime ]; then
   read up _ < /proc/uptime
   printf 'uptime\t%s\n' "${up%%.*}"
 fi
+if [ -r /proc/loadavg ]; then
+  read l1 l5 l15 _ < /proc/loadavg
+  printf 'loadavg\t%s\t%s\t%s\n' "$l1" "$l5" "$l15"
+fi
 if [ -r /proc/meminfo ]; then
-  awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} /^MemFree:/ {f=$2} /^Buffers:/ {b=$2} /^Cached:/ {c=$2} END { if (a == "") a=f+b+c; printf "mem\t%s\t%s\n", t, t-a }' /proc/meminfo
+  awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} /^MemFree:/ {f=$2} /^Buffers:/ {b=$2} /^Cached:/ {c=$2} /^Shmem:/ {s=$2} /^SwapTotal:/ {st=$2} /^SwapFree:/ {sf=$2} END { if (a == "") a=f+b+c; printf "mem\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, t-a, a, f, b, c, s, st, sf }' /proc/meminfo
 fi
 if [ -r /proc/stat ]; then
   sample() {
@@ -44,7 +48,7 @@ df -kP 2>/dev/null | awk 'NR > 1 && NF >= 6 {
   if ($1 ~ /^(tmpfs|devtmpfs|udev|none|shm)$/) next
   mount=""
   for (i=6; i<=NF; i++) mount = (mount == "" ? $i : mount " " $i)
-  printf "disk\t%s\t%s\t%s\n", mount, $3, $2
+  printf "disk\t%s\t%s\t%s\t%s\n", mount, $3, $2, $4
 }' || true
 if [ -r /proc/net/dev ]; then
   awk 'NR > 2 {
@@ -69,6 +73,7 @@ pub fn parse_remote_stats(stdout: &str) -> Result<MonitorSnapshot, String> {
     let mut cpu_a: Vec<(String, f64, f64)> = Vec::new();
     let mut cpu_b: Vec<(String, f64, f64)> = Vec::new();
     let mut memory = MemorySnapshot::default();
+    let mut load_avg = (0.0f32, 0.0f32, 0.0f32);
     let mut disks = Vec::new();
     let mut networks = Vec::new();
 
@@ -86,18 +91,42 @@ pub fn parse_remote_stats(stdout: &str) -> Result<MonitorSnapshot, String> {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0)
             }
+            "loadavg" => {
+                let one = fields.next().and_then(|v| v.parse::<f32>().ok());
+                let five = fields.next().and_then(|v| v.parse::<f32>().ok());
+                let fifteen = fields.next().and_then(|v| v.parse::<f32>().ok());
+                if let (Some(one), Some(five), Some(fifteen)) = (one, five, fifteen) {
+                    load_avg = (one, five, fifteen);
+                }
+            }
             "mem" => {
-                let total = fields
-                    .next()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(0);
-                let used = fields
-                    .next()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(0);
+                let kb = |value: Option<&str>| -> Option<u64> {
+                    value
+                        .filter(|value| !value.is_empty())
+                        .and_then(|value| value.parse::<u64>().ok())
+                };
+                let total = kb(fields.next()).unwrap_or(0);
+                let used = kb(fields.next()).unwrap_or(0);
+                let available = kb(fields.next());
+                let free = kb(fields.next());
+                let buffers = kb(fields.next());
+                let cached = kb(fields.next());
+                let shared = kb(fields.next());
+                let swap_total = kb(fields.next());
+                let swap_free = kb(fields.next());
+                let swap_used = swap_total
+                    .zip(swap_free)
+                    .map(|(total, free)| total.saturating_sub(free));
                 memory = MemorySnapshot {
                     used_mb: used / 1024,
                     total_mb: total / 1024,
+                    available_mb: available.map(|kb| kb / 1024),
+                    free_mb: free.map(|kb| kb / 1024),
+                    cached_mb: cached.map(|kb| kb / 1024),
+                    buffers_mb: buffers.map(|kb| kb / 1024),
+                    shared_mb: shared.map(|kb| kb / 1024),
+                    swap_used_mb: swap_used.map(|kb| kb / 1024),
+                    swap_total_mb: swap_total.map(|kb| kb / 1024),
                 };
             }
             "cpu_a" | "cpu_b" => {
@@ -117,13 +146,19 @@ pub fn parse_remote_stats(stdout: &str) -> Result<MonitorSnapshot, String> {
                 let mount = fields.next().unwrap_or_default().to_string();
                 let used_kb = fields.next().and_then(|v| v.parse::<f64>().ok());
                 let total_kb = fields.next().and_then(|v| v.parse::<f64>().ok());
+                let available_kb = fields
+                    .next()
+                    .filter(|v| !v.is_empty())
+                    .and_then(|v| v.parse::<f64>().ok());
                 if let (Some(used_kb), Some(total_kb)) = (used_kb, total_kb)
                     && total_kb > 0.0
                 {
+                    let available_kb = available_kb.unwrap_or((total_kb - used_kb).max(0.0));
                     disks.push(DiskSnapshot {
                         mount,
                         used_gb: used_kb / 1_048_576.0,
                         total_gb: total_kb / 1_048_576.0,
+                        available_gb: available_kb / 1_048_576.0,
                     });
                 }
             }
@@ -147,9 +182,11 @@ pub fn parse_remote_stats(stdout: &str) -> Result<MonitorSnapshot, String> {
         return Err("the remote host did not answer the monitor query".into());
     }
 
+    let mut cpu = combine_cpu(&cpu_a, &cpu_b);
+    cpu.load_avg = load_avg;
     Ok(MonitorSnapshot {
         system,
-        cpu: combine_cpu(&cpu_a, &cpu_b),
+        cpu,
         memory,
         disks,
         networks,
@@ -190,6 +227,7 @@ fn combine_cpu(a: &[(String, f64, f64)], b: &[(String, f64, f64)]) -> CpuSnapsho
         cores,
         usage_percent,
         per_core,
+        ..Default::default()
     }
 }
 
@@ -198,6 +236,21 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "EDGETERM-MON\t1\nhostname\tbox\nos\tLinux\narch\tx86_64\nuptime\t42\nmem\t2048000\t1024000\ncpu_a\tcpu\t100\t40\ncpu_a\tcpu0\t50\t20\ncpu_a\tcpu1\t50\t20\ncpu_b\tcpu\t200\t80\ncpu_b\tcpu0\t100\t40\ncpu_b\tcpu1\t100\t40\ndisk\t/\t1024\t4096\nnet\teth0\t123\t456\n";
+
+    #[test]
+    fn parses_load_memory_details_and_disk_available() {
+        let sample = "EDGETERM-MON\t1\nloadavg\t0.50\t0.25\t0.10\nmem\t8000000\t4000000\t3000000\t1000000\t500000\t1200000\t200000\t2048000\t1024000\ndisk\t/\t1024\t4096\t3072\n";
+        let snapshot = parse_remote_stats(sample).expect("sample parses");
+        assert_eq!(snapshot.cpu.load_avg, (0.5, 0.25, 0.1));
+        assert_eq!(snapshot.memory.available_mb, Some(3000000 / 1024));
+        assert_eq!(snapshot.memory.free_mb, Some(1000000 / 1024));
+        assert_eq!(snapshot.memory.buffers_mb, Some(500000 / 1024));
+        assert_eq!(snapshot.memory.cached_mb, Some(1200000 / 1024));
+        assert_eq!(snapshot.memory.shared_mb, Some(200000 / 1024));
+        assert_eq!(snapshot.memory.swap_total_mb, Some(2048000 / 1024));
+        assert_eq!(snapshot.memory.swap_used_mb, Some(1024000 / 1024));
+        assert!((snapshot.disks[0].available_gb - 3072.0 / 1_048_576.0).abs() < 1e-6);
+    }
 
     #[test]
     fn parses_remote_sample() {

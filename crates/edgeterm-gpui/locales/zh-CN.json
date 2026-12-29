@@ -1416,6 +1416,24 @@
     "saved command limit is {limit}": "已保存命令的上限为 {limit}",
     "this data file was written by a newer EdgeTerm (format {found} > {supported})": "此数据文件由更新版本的 EdgeTerm 写入（format {found} > {supported}）",
     "credentials.json is corrupt: bad {field}": "credentials.json 已损坏：{field} 无效",
-    "{path} needs manual recovery before EdgeTerm can save; move or repair the unreadable file first": "{path} 需要手动恢复后 EdgeTerm 才能保存；请先移动或修复无法读取的文件"
+    "{path} needs manual recovery before EdgeTerm can save; move or repair the unreadable file first": "{path} 需要手动恢复后 EdgeTerm 才能保存；请先移动或修复无法读取的文件",
+    "remote": "远程",
+    "1 min": "1 分钟",
+    "5 mins": "5 分钟",
+    "15 mins": "15 分钟",
+    "{count} day": "{count} 天",
+    "{count} days": "{count} 天",
+    "Details": "详情",
+    "Cache": "缓存",
+    "Free": "空闲",
+    "Buffers": "缓冲区",
+    "Shared": "共享",
+    "Swap (used / total)": "交换（已用 / 总计）",
+    "Not enabled": "未启用",
+    "Receive RX": "接收 RX",
+    "Send TX": "发送 TX",
+    "Interface rates ({count})": "各网卡速率（{count}）",
+    "Interface": "网卡",
+    "No interfaces available": "暂无可用网卡"
   }
 }

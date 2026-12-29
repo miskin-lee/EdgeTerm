@@ -10,10 +10,7 @@ pub mod ui;
 use std::sync::{Arc, Mutex};
 
 pub use collector::LocalStatsCollector;
-pub use stats::{
-    CpuSnapshot, DiskSnapshot, MemorySnapshot, MonitorHistory, MonitorSnapshot, NetworkSnapshot,
-    SystemSnapshot,
-};
+pub use stats::{MonitorHistory, MonitorSnapshot};
 
 /// State owned by `EdgeTermApp` for the resource monitor panel.
 ///
@@ -31,12 +28,21 @@ pub enum MonitorTarget {
     Session(String),
 }
 
+/// Which collapsible sections of the monitor panel are open.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MonitorExpanded {
+    pub cpu_cores: bool,
+    pub memory_details: bool,
+    pub network_interfaces: bool,
+}
+
 #[derive(Default)]
 pub struct MonitorState {
     pub target: MonitorTarget,
     pub snapshot: Option<MonitorSnapshot>,
     pub history: MonitorHistory,
     pub error: Option<String>,
+    pub expanded: MonitorExpanded,
     histories: BTreeMap<MonitorTarget, MonitorHistory>,
     collector: Option<Arc<Mutex<Option<LocalStatsCollector>>>>,
 }
@@ -65,6 +71,7 @@ impl MonitorState {
             .unwrap_or_default();
         self.snapshot = self.history.samples().back().cloned();
         self.error = None;
+        self.expanded = MonitorExpanded::default();
         true
     }
 
@@ -103,6 +110,7 @@ impl MonitorState {
 #[cfg(test)]
 mod state_tests {
     use super::*;
+    use crate::monitor::stats::CpuSnapshot;
 
     fn snapshot(cores: u32) -> MonitorSnapshot {
         MonitorSnapshot {

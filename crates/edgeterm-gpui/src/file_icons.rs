@@ -6668,6 +6668,26 @@ const LIGHT_FOLDER_NAMES: &[(&str, &str)] = &[
 
 static ICON_FILES: &[(&str, &[u8])] = &[
     ("ui/up.svg", include_bytes!("../assets/ui/up.svg")),
+    (
+        "ui/monitor-system.svg",
+        include_bytes!("../assets/ui/monitor-system.svg"),
+    ),
+    (
+        "ui/monitor-cpu.svg",
+        include_bytes!("../assets/ui/monitor-cpu.svg"),
+    ),
+    (
+        "ui/monitor-memory.svg",
+        include_bytes!("../assets/ui/monitor-memory.svg"),
+    ),
+    (
+        "ui/monitor-disk.svg",
+        include_bytes!("../assets/ui/monitor-disk.svg"),
+    ),
+    (
+        "ui/monitor-network.svg",
+        include_bytes!("../assets/ui/monitor-network.svg"),
+    ),
     ("ui/home.svg", include_bytes!("../assets/ui/home.svg")),
     (
         "ui/terminal.svg",

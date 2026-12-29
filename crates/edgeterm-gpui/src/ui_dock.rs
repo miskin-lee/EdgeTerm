@@ -20,7 +20,7 @@ impl EdgeTermApp {
             PanelName::Sessions => self.render_session_panel(theme, cx).into_any_element(),
             PanelName::Filer => self.render_filer_panel(theme, cx),
             PanelName::Sender => self.render_sender_panel(side, theme, cx),
-            PanelName::Monitor => self.render_monitor_panel(theme),
+            PanelName::Monitor => self.render_monitor_panel(theme, cx),
         }
     }
 
