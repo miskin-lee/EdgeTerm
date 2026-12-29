@@ -2425,6 +2425,7 @@ impl EdgeTermApp {
                             .w(px(1.0))
                             .h(px(14.0))
                             .bg(rgb(theme.accent))
+                            .when(query_focused, |el| el.child(self.ime_caret_probe()))
                             .child(" "),
                     )
                     .child(after)

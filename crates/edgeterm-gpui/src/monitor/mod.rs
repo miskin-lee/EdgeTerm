@@ -88,6 +88,16 @@ impl MonitorState {
             self.error = Some(message);
         }
     }
+
+    /// Drops the history of a closed session so it cannot linger in memory.
+    pub fn forget(&mut self, target: &MonitorTarget) {
+        self.histories.remove(target);
+        if &self.target == target {
+            self.snapshot = None;
+            self.history = MonitorHistory::default();
+            self.error = None;
+        }
+    }
 }
 
 #[cfg(test)]

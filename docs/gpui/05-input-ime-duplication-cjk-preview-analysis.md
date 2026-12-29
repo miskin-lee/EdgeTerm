@@ -236,4 +236,40 @@ pub fn get_ime_area(&self) -> Option<Bounds<ScaledPixels>> {
 ### 8.3 行号基线
 
 - 本文行号按审计时的当前工作树（含 `monitor`/±70 行未提交改动，`state.rs` 已较 `68e30af` 偏移约 +72 行）更新。
-- 工作树仍在变动，后续请以函数名定位：`on_key_down`（`state.rs:3931`）、`handle_dialog_key`（`dialogs.rs:1057`）、`handle_sender_key`（`sender.rs:1229`）、`handle_find_key`（`state.rs:4635`）、`handle_terminal_key`（`state.rs:4947`）、`ime_commit_focused`（`state.rs:1810`）、`terminal_font`/`panel_font_family`（`state.rs:3271/3279`）。
+- 工作树仍在变动，后续请以函数名定位：`on_key_down`（`state.rs:3969`）、`handle_dialog_key`（`dialogs.rs:1057`）、`handle_sender_key`（`sender.rs:1229`）、`handle_find_key`（`state.rs:4673`）、`handle_terminal_key`（`state.rs:4985`）、`ime_commit_focused`（`state.rs:1813`）、`terminal_font`/`panel_font_family`（`state.rs`）。
+
+---
+
+## 九、修复记录（2026-12-29）
+
+### 9.1 第二轮审计结论
+
+对第一节全部结论做了代码级复核，均成立：
+
+- `gpui_platform_linux-0.3.0/src/linux/x11/window.rs:1217-1240`：`handle_input` 在应用监听器返回 `propagate == true` 时，对 `modifiers.is_subset_of(&Modifiers::shift())` 且带 `key_char` 的 KeyDown 再次调用 `replace_text_in_range`。`handle_ime_commit`（同文件 1245 行起）独立于按键传播，`stop_propagation()` 不影响真正的 IME 提交。
+- `x11/client.rs:305-315、849-858、1597-1608`：XIM IC 创建与更新均以 `get_ime_area()`（`x11/window.rs:1299-1311`，依赖 `selected_text_range`）提供 `SpotLocation`。
+- `ime.rs` 原 `selected_text_range`/`character_index_for_point` 恒 `None`、`bounds_for_range` 返回整窗，均已确认。
+- 正文行号较当前工作树偏移约 +38（`on_key_down` 现位于 `state.rs:3969`），函数名定位仍有效。
+- 应用未使用 gpui `actions!`/`KeyBinding`，全部按键由根节点 `on_key_down` 手工分发，因此在各分支停止传播不会影响任何动作派发。
+
+### 9.2 已实施的修复
+
+1. **叠字**（对应 §2.4 建议 1/2）：
+   - `on_key_down` 中对话框、查找、FilerPath、SessionFilter、Sender 各分支在消费按键后调用 `cx.stop_propagation()`；剪贴板提示与快捷键录制两个模态分支同样补充，避免按键经 IME 路径漏进终端。
+   - 新增组字期守卫：`ime_marked` 非空且 `ime_field_target()` 命中时，除 Enter/Escape/Tab 外的未修饰按键一律 `stop_propagation()` 并丢弃，不再把拼音字母写进字段。
+2. **IME 定位**（对应 §3.4 建议 1-3）：
+   - `selected_text_range` 返回焦点字段光标的 UTF-16 空选区（新增 `ime_field_caret_utf16`，覆盖对话框表单、显示设置编辑、Sender 五字段、查找、会话过滤、Filer 路径）；顺带把 `ime_field_target` 原先遗漏的 `SenderEvery`/`SenderTimes` 补入目标集合。
+   - 新增渲染期探针 `ime_caret_probe`（`ime.rs`）：在焦点字段的光标竖线内放置不可见 canvas，绘制时把光标屏幕 bounds 写入 `ImeFieldCaret` Global；`bounds_for_range` 优先返回该 bounds，终端与无探针目标仍回退整窗 bounds。挂载点：`ui_sender.rs`（`render_text_field` 空值/正文两处光标）、`ui_dialogs.rs`、`ui_settings.rs`（数值/字体两处）、`ui_terminal.rs` 查找框、`ui.rs` 会话过滤。
+   - `character_index_for_point` 返回焦点字段光标索引。
+3. **注释修正**：`ime.rs` `replace_and_mark_text_in_range` 中“自定义字段没有内联 preedit”的过时注释已更新（preedit 现经 `field_parts` 内联绘制）。
+
+### 9.3 验证
+
+- `cargo fmt --all --check` 无输出；`cargo clippy --workspace --all-targets --locked` 无新增告警（`state.rs:2334` 的 `if_same_then_else` 来自工作树中既有未提交的 monitor 改动，与本次无关）。
+- `cargo test --workspace --locked` 全部通过（edgeterm-core 149、edgeterm-gpui 144）。
+- 未做真实中文输入法实测：候选窗锚定效果的最终确认仍需按 §六清单在搜狗/ibus/fcitx 下人工验证。
+
+### 9.4 遗留事项
+
+- 终端路径的 IME 锚点仍为整窗 bounds（终端 preedit 走 `session.ime_preedit` 独立渲染），如需终端内候选窗跟随光标，需在终端渲染中另行记录光标 cell bounds。
+- §四的字体回退链风险未在本次处理（属跨平台潜在问题，非当前缺陷）。

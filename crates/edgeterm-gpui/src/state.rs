@@ -1071,6 +1071,9 @@ pub struct FilerUi {
     /// Bumped each time the Filer is asked to follow a session, so a slow
     /// working-directory lookup cannot overwrite a newer follow.
     pub follow_token: u64,
+    /// The session the Filer last followed, so unrelated session events do
+    /// not re-run the follow and pull a manually browsed Filer away.
+    pub followed_session: Option<String>,
 }
 
 pub struct FileWorkspace {
@@ -2305,8 +2308,40 @@ impl EdgeTermApp {
     pub fn on_active_session_changed(&mut self, cx: &mut Context<Self>) {
         // Both panels follow the active session window: the Filer switches to
         // that session's files and working directory, the resource monitor
-        // switches to that session's host.
-        self.follow_active_session(cx);
+        // switches to that session's host. Background state events must not
+        // re-run the Filer follow and yank a manually browsed listing.
+        let should_follow = match self.active_session() {
+            None => {
+                if self.filer.remote_session.take().is_some() {
+                    self.filer.remote = BrowserState::default();
+                }
+                self.filer.show_local = true;
+                self.filer.followed_session = None;
+                false
+            }
+            Some(session) => {
+                let remote = session.profile.kind == SessionKind::Ssh
+                    && session.state == ConnState::Connected
+                    && session.profile.auto_sftp_enabled()
+                    && session.supports_remote_files();
+                let id_changed =
+                    self.filer.followed_session.as_deref() != Some(session.id.as_str());
+                let target_stale = if remote {
+                    self.filer.remote_session.as_deref() != Some(session.id.as_str())
+                        || self.filer.show_local
+                } else if session.profile.kind == SessionKind::Local
+                    && session.state == ConnState::Connected
+                {
+                    self.filer.remote_session.is_some() || !self.filer.show_local
+                } else {
+                    self.filer.remote_session.is_some() || !self.filer.show_local
+                };
+                id_changed || target_stale
+            }
+        };
+        if should_follow {
+            self.follow_active_session(cx);
+        }
         self.sync_monitor_target(cx);
         cx.notify();
     }
@@ -2626,6 +2661,9 @@ impl EdgeTermApp {
         session.xmodem.dispose();
         session.zmodem.dispose();
         self.file_browsers.remove(session_id);
+        self.monitor.forget(&crate::monitor::MonitorTarget::Session(
+            session_id.to_string(),
+        ));
         self.remote_edits.stop_session(session_id);
         self.terminal_bounds.lock().remove(session_id);
         self.terminal_scrollbar_bounds.lock().remove(session_id);
@@ -3942,6 +3980,20 @@ impl EdgeTermApp {
             return;
         }
 
+        // While an IME is composing in a non-terminal text field it owns the
+        // keyboard: keys forwarded during composition would insert raw
+        // pinyin letters on top of the inline preedit.
+        if !self.ime_marked.is_empty()
+            && !mods.modified()
+            && key != "enter"
+            && key != "escape"
+            && key != "tab"
+            && self.ime_field_target()
+        {
+            cx.stop_propagation();
+            return;
+        }
+
         // Escape abandons a panel/divider or tab drag before anything else sees it.
         if key == "escape" && !mods.modified() {
             if self.drag.is_some() {
@@ -3961,6 +4013,7 @@ impl EdgeTermApp {
             } else if key == "enter" && !mods.modified() {
                 self.allow_clipboard_prompt(cx);
             }
+            cx.stop_propagation();
             cx.notify();
             return;
         }
@@ -3976,13 +4029,16 @@ impl EdgeTermApp {
             } else if let Some(chord) = chord_from_key(key, mods) {
                 self.record_shortcut(chord, cx);
             }
+            cx.stop_propagation();
             cx.notify();
             return;
         }
 
-        // Dialogs take all keys.
+        // Dialogs take all keys. Stopping propagation also keeps the platform
+        // from re-delivering the same key as text through the IME handler.
         if self.dialog.is_some() {
             self.handle_dialog_key(event, cx);
+            cx.stop_propagation();
             cx.notify();
             return;
         }
@@ -3990,6 +4046,7 @@ impl EdgeTermApp {
         // Find overlay.
         if self.find.open && self.focus_kind == FocusKind::Find {
             self.handle_find_key(event, cx);
+            cx.stop_propagation();
             cx.notify();
             return;
         }
@@ -4004,6 +4061,9 @@ impl EdgeTermApp {
 
         // Inline path editing in a file browser toolbar.
         if let FocusKind::FilerPath(side) = self.focus_kind.clone() {
+            // The path field owns the keyboard while it has focus; stopping
+            // propagation keeps the platform from inserting the key again.
+            cx.stop_propagation();
             if key == "escape" && !mods.modified() {
                 self.filer_path_edit = None;
                 self.focus_kind = FocusKind::FileList(side);
@@ -4062,6 +4122,9 @@ impl EdgeTermApp {
 
         // Session panel filter input.
         if self.focus_kind == FocusKind::SessionFilter {
+            // The filter owns the keyboard while it has focus; stopping
+            // propagation keeps the platform from inserting the key again.
+            cx.stop_propagation();
             if key == "escape" && !mods.modified() {
                 self.session_filter.clear();
                 self.focus_kind = FocusKind::Terminal;
@@ -4110,6 +4173,9 @@ impl EdgeTermApp {
                 | FocusKind::SenderTimes
         ) && self.handle_sender_key(event, cx)
         {
+            // Sender fields own the keyboard; stopping propagation keeps the
+            // platform from inserting the same key twice.
+            cx.stop_propagation();
             cx.notify();
             return;
         }

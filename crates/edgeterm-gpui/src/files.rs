@@ -168,6 +168,24 @@ impl EdgeTermApp {
         }
     }
 
+    /// Whether an OSC 7 host belongs to this machine. Empty hosts and the
+    /// local short/FQDN hostname count; a host reported by `ssh`ing onward
+    /// from a local shell does not, so its remote path is not loaded locally.
+    fn reported_host_is_local(&self, host: &str) -> bool {
+        let host = host.trim();
+        if host.is_empty() {
+            return true;
+        }
+        let local = self.service.local_hostname();
+        if host.eq_ignore_ascii_case(&local) {
+            return true;
+        }
+        match (host.split('.').next(), local.split('.').next()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        }
+    }
+
     /// Makes the Filer follow the active session window: its host, its
     /// local/remote side and the shell's working directory.
     pub fn follow_active_session(&mut self, cx: &mut Context<Self>) {
@@ -186,16 +204,19 @@ impl EdgeTermApp {
                 self.filer.remote = BrowserState::default();
             }
             self.filer.show_local = true;
+            self.filer.followed_session = Some(session_id);
             return;
         }
         if kind == SessionKind::Local && !connected {
             return;
         }
-        let reported = session.reported_cwd.as_ref().map(|cwd| {
+        let reported = session.reported_cwd.as_ref().and_then(|cwd| {
             if remote {
-                cwd.path.clone()
+                Some(cwd.path.clone())
+            } else if self.reported_host_is_local(&cwd.host) {
+                Some(local_path_from_url_path(&cwd.path))
             } else {
-                local_path_from_url_path(&cwd.path)
+                None
             }
         });
         let tmux_cwd = if remote {
@@ -225,6 +246,7 @@ impl EdgeTermApp {
             }
             self.filer.show_local = true;
         }
+        self.filer.followed_session = Some(session_id.clone());
         self.filer.follow_token = self.filer.follow_token.wrapping_add(1);
         let token = self.filer.follow_token;
 
@@ -299,8 +321,10 @@ impl EdgeTermApp {
         };
         let path = if remote {
             reported.path.clone()
-        } else {
+        } else if self.reported_host_is_local(&reported.host) {
             local_path_from_url_path(&reported.path)
+        } else {
+            return;
         };
         if session.last_cwd.as_deref() == Some(path.as_str()) {
             return;

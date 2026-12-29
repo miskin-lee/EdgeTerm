@@ -152,7 +152,13 @@ impl EdgeTermApp {
                     );
                 }
                 content
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(rgb(theme.accent))
+                            .child(self.ime_caret_probe()),
+                    )
                     .child(after)
             }
             None => boxed.child(value),
@@ -241,7 +247,13 @@ impl EdgeTermApp {
                     );
                 }
                 label_box = label_box
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(rgb(theme.accent))
+                            .child(self.ime_caret_probe()),
+                    )
                     .child(after);
             }
         } else if current.is_empty() {

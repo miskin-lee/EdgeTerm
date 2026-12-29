@@ -55,7 +55,8 @@ impl EdgeTermApp {
                         .flex_shrink_0()
                         .w(px(1.0))
                         .h(px(14.0))
-                        .bg(rgb(theme.accent)),
+                        .bg(rgb(theme.accent))
+                        .child(self.ime_caret_probe()),
                 );
             }
             row = row.child(placeholder.to_string());
@@ -118,7 +119,8 @@ impl EdgeTermApp {
                             .flex_shrink_0()
                             .w(px(1.0))
                             .h(px(14.0))
-                            .bg(rgb(theme.accent)),
+                            .bg(rgb(theme.accent))
+                            .child(self.ime_caret_probe()),
                     )
                     .child(div().child(after));
             } else {

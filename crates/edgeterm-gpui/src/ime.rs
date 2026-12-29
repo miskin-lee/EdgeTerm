@@ -8,11 +8,20 @@
 
 use std::ops::Range;
 
+use gpui::Styled;
 use gpui::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window,
+    Bounds, Canvas, ClipboardItem, Context, EntityInputHandler, Global, Pixels, Point,
+    UTF16Selection, Window, canvas,
 };
 
-use crate::state::{ConnState, EdgeTermApp, FocusKind};
+use crate::state::{ConnState, Dialog, EdgeTermApp, FocusKind};
+
+/// Screen bounds of the focused non-terminal text field's caret, recorded
+/// while painting so the IME candidate window can anchor near the caret.
+#[derive(Default)]
+struct ImeFieldCaret(Option<Bounds<Pixels>>);
+
+impl Global for ImeFieldCaret {}
 
 impl EdgeTermApp {
     pub fn clear_ime_preedit(&mut self, cx: &mut Context<Self>) {
@@ -37,18 +46,76 @@ impl EdgeTermApp {
 
     /// Whether a non-terminal text field (or a dialog input) currently owns
     /// text input and can receive IME commits.
-    fn ime_field_target(&self) -> bool {
+    pub(crate) fn ime_field_target(&self) -> bool {
         if self.dialog.is_some() {
             return (matches!(self.dialog, Some(crate::state::Dialog::Display))
                 && self.display_edit.is_some())
                 || self.form.has_active_text();
         }
         match self.focus_kind {
-            FocusKind::SenderInput | FocusKind::SenderName | FocusKind::SenderSearch => true,
+            FocusKind::SenderInput
+            | FocusKind::SenderName
+            | FocusKind::SenderSearch
+            | FocusKind::SenderEvery
+            | FocusKind::SenderTimes => true,
             FocusKind::Find => self.find.open,
             FocusKind::SessionFilter | FocusKind::FilerPath(_) => true,
             _ => false,
         }
+    }
+
+    /// UTF-16 caret offset in the focused non-terminal text field, if one is
+    /// active. Mirrors `ime_field_target` so the platform can anchor the IME
+    /// candidate window at the caret.
+    fn ime_field_caret_utf16(&self) -> Option<Range<usize>> {
+        let (value, cursor) = if self.dialog.is_some() {
+            if matches!(self.dialog, Some(Dialog::Display)) {
+                let edit = self.display_edit.as_ref()?;
+                (&edit.text.value, edit.text.cursor)
+            } else {
+                let field = self.form.values.get(self.form.active.as_deref()?)?;
+                (&field.value, field.cursor)
+            }
+        } else {
+            match &self.focus_kind {
+                FocusKind::SenderInput => (&self.sender.input.value, self.sender.input.cursor),
+                FocusKind::SenderName => (&self.sender.name.value, self.sender.name.cursor),
+                FocusKind::SenderSearch => (&self.sender.search.value, self.sender.search.cursor),
+                FocusKind::SenderEvery => (
+                    &self.sender.repeat_every.value,
+                    self.sender.repeat_every.cursor,
+                ),
+                FocusKind::SenderTimes => (
+                    &self.sender.repeat_times.value,
+                    self.sender.repeat_times.cursor,
+                ),
+                FocusKind::Find if self.find.open => {
+                    (&self.find.query.value, self.find.query.cursor)
+                }
+                FocusKind::SessionFilter => {
+                    (&self.session_filter.value, self.session_filter.cursor)
+                }
+                FocusKind::FilerPath(_) => {
+                    let (_, edit) = self.filer_path_edit.as_ref()?;
+                    (&edit.value, edit.cursor)
+                }
+                _ => return None,
+            }
+        };
+        let offset: usize = value.chars().take(cursor).map(char::len_utf16).sum();
+        Some(offset..offset)
+    }
+
+    /// Invisible overlay child for a focused text field's caret that records
+    /// the caret's screen bounds while painting, so XIM can place the
+    /// candidate window next to the caret instead of at the window corner.
+    pub(crate) fn ime_caret_probe(&self) -> Canvas<()> {
+        canvas(
+            |_, _, _| (),
+            |bounds, _, _, cx| cx.set_global(ImeFieldCaret(Some(bounds))),
+        )
+        .absolute()
+        .size_full()
     }
 
     fn ime_commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -95,7 +162,14 @@ impl EntityInputHandler for EdgeTermApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        None
+        // The X11 IME asks for the selection to compute the SpotLocation that
+        // anchors the candidate window; returning the caret offset lets it
+        // proceed to `bounds_for_range`.
+        let caret = self.ime_field_caret_utf16()?;
+        Some(UTF16Selection {
+            range: caret.clone(),
+            reversed: false,
+        })
     }
 
     fn marked_text_range(
@@ -163,9 +237,9 @@ impl EntityInputHandler for EdgeTermApp {
             return;
         }
         if self.ime_field_target() {
-            // There is no inline preedit for custom fields, but remembering
-            // the mark keeps Enter/Escape from leaking to the app while the
-            // IME is composing.
+            // Remembering the mark keeps Enter/Escape from leaking to the app
+            // while the IME is composing; the focused field renders the mark
+            // inline as preedit via `field_parts`.
             self.ime_marked = new_text.to_string();
             cx.notify();
         }
@@ -176,8 +250,15 @@ impl EntityInputHandler for EdgeTermApp {
         _range_utf16: Range<usize>,
         element_bounds: Bounds<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        // Prefer the focused field caret bounds recorded while painting;
+        // fall back to the whole element for the terminal and other targets.
+        if self.ime_field_target()
+            && let Some(bounds) = cx.try_global::<ImeFieldCaret>().and_then(|caret| caret.0)
+        {
+            return Some(bounds);
+        }
         Some(element_bounds)
     }
 
@@ -187,7 +268,9 @@ impl EntityInputHandler for EdgeTermApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        None
+        // Without per-glyph hit testing the best available answer is the
+        // focused field's caret offset; `None` disables IME repositioning.
+        self.ime_field_caret_utf16().map(|range| range.end)
     }
 
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {

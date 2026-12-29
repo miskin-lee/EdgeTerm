@@ -1030,13 +1030,15 @@ impl EdgeTermApp {
                     .child(preedit),
             );
         }
-        input = input
-            .child(div().w(px(1.0)).h(px(14.0)).bg(rgb(if active {
-                theme.accent
-            } else {
-                theme.bg_field
-            })))
-            .child(after);
+        let mut caret = div().w(px(1.0)).h(px(14.0)).bg(rgb(if active {
+            theme.accent
+        } else {
+            theme.bg_field
+        }));
+        if active {
+            caret = caret.child(self.ime_caret_probe());
+        }
+        input = input.child(caret).child(after);
         if display.is_empty() && !showing_preedit && !placeholder.is_empty() {
             input = input.child(
                 div()

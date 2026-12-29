@@ -2306,6 +2306,7 @@ pub async fn exec_capture(
             match msg {
                 ChannelMsg::Data { data } => {
                     if stdout.len() + data.len() > EXEC_OUTPUT_LIMIT {
+                        let _ = channel.close().await;
                         return Err(AppError::new("the remote command produced too much output"));
                     }
                     stdout.extend_from_slice(&data);

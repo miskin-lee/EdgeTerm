@@ -1641,7 +1641,13 @@ impl EdgeTermApp {
                 );
             }
             if filter_focused {
-                row = row.child(div().w(px(1.0)).h(px(14.0)).bg(rgb(theme.accent)));
+                row = row.child(
+                    div()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(rgb(theme.accent))
+                        .child(self.ime_caret_probe()),
+                );
             }
             if !filter_after.is_empty() {
                 row = row.child(filter_after);
