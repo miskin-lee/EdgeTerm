@@ -189,7 +189,8 @@ fn context_item(label: impl Into<String>, action: ContextAction) -> ContextItem 
         children: Vec::new(),
         indent: 0,
     }
-}
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        }
 
 fn context_radio(
     label: impl Into<String>,
@@ -208,7 +209,8 @@ fn context_radio(
         children: Vec::new(),
         indent,
     }
-}
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        }
 
 fn menu_button(
     label: SharedString,
@@ -1030,6 +1032,7 @@ impl EdgeTermApp {
             x,
             y,
             items: vec![context_item(connect, ContextAction::OpenLocalShell)],
+            align_right: false,
         });
         self.context_submenu = None;
         cx.notify();
@@ -1093,6 +1096,7 @@ impl EdgeTermApp {
             mark: None,
             children: choices,
             indent: 0,
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
         };
         let delete = context_item(
             self.tr("Delete…").to_string(),
@@ -1109,6 +1113,7 @@ impl EdgeTermApp {
                 ContextItem::separator(),
                 delete,
             ],
+            align_right: false,
         });
         self.context_submenu = None;
         cx.notify();
@@ -1137,7 +1142,7 @@ impl EdgeTermApp {
                 ContextAction::GroupDelete(id),
             ),
         ];
-        self.context_menu = Some(ContextMenu { x, y, items });
+        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
         self.context_submenu = None;
         cx.notify();
     }
@@ -1154,7 +1159,7 @@ impl EdgeTermApp {
                 ContextAction::KindImportSshConfig,
             ));
         }
-        self.context_menu = Some(ContextMenu { x, y, items });
+        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
         self.context_submenu = None;
         cx.notify();
     }

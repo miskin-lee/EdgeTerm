@@ -63,6 +63,7 @@ impl EdgeTermApp {
             mark: None,
             children: Vec::new(),
             indent: 0,
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
         };
         match item {
             Some(entry) => {
@@ -102,8 +103,8 @@ impl EdgeTermApp {
                             String::new(),
                             ContextAction::FileOpenWithDialog(side.clone(), entry.clone()),
                             false,
-                        )
-                    });
+                        ),
+                });
                 }
                 items.push(plain(
                     "Rename...".into(),
@@ -121,7 +122,7 @@ impl EdgeTermApp {
                         String::new(),
                         ContextAction::FileRefresh(side.clone()),
                         false,
-                    )
+                    ),
                 });
                 let paths: Vec<String> = if selected.is_empty() {
                     vec![entry.path.clone()]
@@ -177,7 +178,8 @@ impl EdgeTermApp {
                     mark: Some(crate::state::ContextMark::Radio),
                     children: Vec::new(),
                     indent: 0,
-                };
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        };
                 items.push(ContextItem {
                     label: self.tr("Sort by").to_string(),
                     children: vec![
@@ -189,7 +191,7 @@ impl EdgeTermApp {
                         String::new(),
                         ContextAction::FileRefresh(side.clone()),
                         false,
-                    )
+                    ),
                 });
                 items.push(plain(
                     "New File...".into(),
@@ -220,7 +222,7 @@ impl EdgeTermApp {
                 ));
             }
         }
-        self.context_menu = Some(ContextMenu { x, y, items });
+        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
         cx.notify();
     }
 

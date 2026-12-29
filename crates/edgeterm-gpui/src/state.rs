@@ -840,6 +840,9 @@ pub enum ContextAction {
     SenderScope(String, CommandScope),
     SenderRepeat(String),
     SenderSaveWithScope(CommandScope),
+    SenderSetEnding(LineEnding),
+    SenderSetTarget(bool),
+    SenderToggleRepeat,
     OpenLocalShell,
     ProfileConnect(String),
     ProfileEdit(String),
@@ -884,6 +887,13 @@ pub struct ContextItem {
     pub disabled: bool,
     pub action: ContextAction,
     pub separator: bool,
+    /// A quiet caption over the entries that follow, not an action of its own.
+    pub heading: bool,
+    pub danger: bool,
+    /// SVG asset path for the leading icon.
+    pub icon: Option<&'static str>,
+    /// `Some(None)` draws an empty swatch ring; `Some(Some(color))` a filled dot.
+    pub swatch: Option<Option<u32>>,
     pub checked: Option<bool>,
     pub mark: Option<ContextMark>,
     /// Nested items shown in a fly-out submenu when hovered.
@@ -893,18 +903,35 @@ pub struct ContextItem {
 }
 
 impl ContextItem {
-    pub fn separator() -> Self {
+    pub fn blank(action: ContextAction) -> Self {
         Self {
             label: String::new(),
             shortcut: None,
             disabled: false,
-            action: ContextAction::Copy,
-            separator: true,
+            action,
+            separator: false,
+            heading: false,
+            danger: false,
+            icon: None,
+            swatch: None,
             checked: None,
             mark: None,
             children: Vec::new(),
             indent: 0,
         }
+    }
+
+    pub fn separator() -> Self {
+        let mut item = Self::blank(ContextAction::Copy);
+        item.separator = true;
+        item
+    }
+
+    pub fn heading(label: impl Into<String>) -> Self {
+        let mut item = Self::blank(ContextAction::Copy);
+        item.label = label.into();
+        item.heading = true;
+        item
     }
 }
 
@@ -912,7 +939,20 @@ impl ContextItem {
 pub struct ContextMenu {
     pub x: f32,
     pub y: f32,
+    /// `true` when `x` is the menu's right edge (dropdowns off a button).
+    pub align_right: bool,
     pub items: Vec<ContextItem>,
+}
+
+impl ContextMenu {
+    pub fn at(x: f32, y: f32, items: Vec<ContextItem>) -> Self {
+        Self {
+            x,
+            y,
+            align_right: false,
+            items,
+        }
+    }
 }
 
 /// A program's OSC 52 write waiting for the user's yes.
@@ -931,6 +971,8 @@ pub enum FocusKind {
     SenderInput,
     SenderName,
     SenderSearch,
+    SenderEvery,
+    SenderTimes,
     Find,
     SessionFilter,
     FileList(SideRef),
@@ -1182,11 +1224,33 @@ fn split_field_parts(
 }
 
 #[derive(Clone)]
+pub struct ScheduleSpec {
+    pub text: String,
+    pub ending: LineEnding,
+    /// `true` resolves the connected sessions at every tick; `false` pins the
+    /// session that was active when the schedule started.
+    pub target_all: bool,
+    pub session_id: Option<String>,
+    pub every: u64,
+    /// Sends in all; 0 runs until stopped.
+    pub times: u32,
+}
+
+#[derive(Clone)]
 pub struct ScheduleState {
     pub token: u64,
-    pub every: u64,
-    pub times: u32,
+    pub spec: ScheduleSpec,
     pub sent: u32,
+    /// When the next tick is due while waiting between sends.
+    pub next_at: Option<Instant>,
+}
+
+#[derive(Clone)]
+pub struct SenderTooltip {
+    pub text: String,
+    pub details: String,
+    pub x: f32,
+    pub y: f32,
 }
 
 pub struct SenderUi {
@@ -1198,6 +1262,7 @@ pub struct SenderUi {
     pub scope: CommandScope,
     pub target_all: bool,
     pub editing_id: Option<String>,
+    pub selected_id: Option<String>,
     pub page: usize,
     pub sending: bool,
     pub send_stop: Arc<AtomicBool>,
@@ -1210,6 +1275,15 @@ pub struct SenderUi {
     pub error: Option<String>,
     pub more_open: bool,
     pub more_anchor: (f32, f32),
+    pub repeat_open: bool,
+    pub repeat_every: EditableText,
+    pub repeat_times: EditableText,
+    /// Scope picker hanging off Save / Update, at its bottom-right anchor.
+    pub save_picker: Option<(f32, f32)>,
+    pub save_anchor: (f32, f32),
+    pub tooltip: Option<SenderTooltip>,
+    pub tooltip_pending: Option<(String, f32, f32)>,
+    pub tooltip_token: u64,
     /// What the editor held before "Edit" started, restored on cancel.
     pub draft: Option<SenderDraft>,
 }
@@ -1221,8 +1295,6 @@ pub struct SenderDraft {
     pub input: EditableText,
     pub name: EditableText,
     pub ending: LineEnding,
-    pub color: Option<String>,
-    pub scope: CommandScope,
 }
 
 impl Default for SenderUi {
@@ -1236,6 +1308,7 @@ impl Default for SenderUi {
             scope: CommandScope::Global,
             target_all: false,
             editing_id: None,
+            selected_id: None,
             page: 0,
             sending: false,
             send_stop: Arc::new(AtomicBool::new(false)),
@@ -1247,6 +1320,14 @@ impl Default for SenderUi {
             error: None,
             more_open: false,
             more_anchor: (0.0, 0.0),
+            repeat_open: false,
+            repeat_every: EditableText::new("60"),
+            repeat_times: EditableText::new("0"),
+            save_picker: None,
+            save_anchor: (0.0, 0.0),
+            tooltip: None,
+            tooltip_pending: None,
+            tooltip_token: 0,
             draft: None,
         }
     }
@@ -1492,6 +1573,8 @@ impl EdgeTermApp {
         let window_size = (f32::from(viewport.width), f32::from(viewport.height));
         let window_scale_factor = window.scale_factor();
         let saved_level = settings.sender_save_level.clone();
+        let repeat_every = settings.sender_repeat_every;
+        let repeat_times = settings.sender_repeat_times;
         let initial_cell_w = (settings.font_size * 0.60).max(4.0);
         let root_pane = "pane-1".to_string();
         let mut panes = BTreeMap::new();
@@ -1616,6 +1699,8 @@ impl EdgeTermApp {
                     },
                     _ => CommandScope::Global,
                 },
+                repeat_every: EditableText::new(repeat_every.to_string()),
+                repeat_times: EditableText::new(repeat_times.to_string()),
                 ..SenderUi::default()
             },
             find: FindUi::default(),
@@ -1761,16 +1846,35 @@ impl EdgeTermApp {
         }
         match self.focus_kind.clone() {
             FocusKind::SenderInput => {
+                if self.sender.editing_id.is_none() {
+                    self.sender.selected_id = None;
+                }
                 self.sender.input.insert(text);
                 true
             }
             FocusKind::SenderName => {
-                self.sender.name.insert(&text.replace(['\r', '\n'], " "));
+                let cleaned = crate::sender::clean_sender_name(text);
+                if !cleaned.is_empty() && self.sender.name.value.chars().count() < 80 {
+                    self.sender.name.insert(&cleaned);
+                }
                 true
             }
             FocusKind::SenderSearch => {
                 self.sender.search.insert(&text.replace(['\r', '\n'], " "));
-                self.sender.page = 0;
+                true
+            }
+            FocusKind::SenderEvery => {
+                let digits: String = text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                if !digits.is_empty() && self.sender.repeat_every.value.chars().count() < 6 {
+                    self.sender.repeat_every.insert(&digits);
+                }
+                true
+            }
+            FocusKind::SenderTimes => {
+                let digits: String = text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                if !digits.is_empty() && self.sender.repeat_times.value.chars().count() < 6 {
+                    self.sender.repeat_times.insert(&digits);
+                }
                 true
             }
             FocusKind::Find if self.find.open => {
@@ -1986,8 +2090,6 @@ impl EdgeTermApp {
                 self.sender.input = draft.input;
                 self.sender.name = draft.name;
                 self.sender.ending = draft.ending;
-                self.sender.color = draft.color;
-                self.sender.scope = draft.scope;
             } else {
                 self.sender.name.clear();
             }
@@ -3947,18 +4049,12 @@ impl EdgeTermApp {
         // Sender text fields.
         if matches!(
             self.focus_kind,
-            FocusKind::SenderInput | FocusKind::SenderName | FocusKind::SenderSearch
+            FocusKind::SenderInput
+                | FocusKind::SenderName
+                | FocusKind::SenderSearch
+                | FocusKind::SenderEvery
+                | FocusKind::SenderTimes
         ) {
-            if key == "escape" && !mods.modified() {
-                if self.sender.more_open {
-                    self.sender.more_open = false;
-                    self.sender.search.clear();
-                    self.sender.page = 0;
-                }
-                self.focus_kind = FocusKind::Terminal;
-                cx.notify();
-                return;
-            }
             if self.handle_sender_key(event, cx) {
                 cx.notify();
                 return;
@@ -5743,7 +5839,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.1,
                     shortcut: Some(paste_key),
@@ -5755,7 +5852,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.2,
                     shortcut: Some(self.settings.shortcuts.label("selectAll")),
@@ -5767,7 +5865,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.3,
                     shortcut: Some(self.settings.shortcuts.label("clear")),
@@ -5779,7 +5878,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.4,
                     shortcut: Some(self.settings.shortcuts.label("revealCwd")),
@@ -5791,7 +5891,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.5,
                     shortcut: Some(self.settings.shortcuts.label("closeSession")),
@@ -5803,7 +5904,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.6,
                     shortcut: Some(self.settings.shortcuts.label("splitRight")),
@@ -5815,7 +5917,8 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
                 ContextItem {
                     label: labels.7,
                     shortcut: Some(self.settings.shortcuts.label("splitDown")),
@@ -5827,8 +5930,10 @@ impl EdgeTermApp {
                     mark: None,
                     children: Vec::new(),
                     indent: 0,
-                },
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        },
             ],
+            align_right: false,
         });
         cx.notify();
     }
@@ -5876,6 +5981,15 @@ impl EdgeTermApp {
             }
             ContextAction::SenderSaveWithScope(scope) => {
                 self.save_sender_command_with_scope(scope, cx);
+            }
+            ContextAction::SenderSetEnding(ending) => {
+                self.set_sender_ending(ending, cx);
+            }
+            ContextAction::SenderSetTarget(target_all) => {
+                self.set_sender_target(target_all, cx);
+            }
+            ContextAction::SenderToggleRepeat => {
+                self.toggle_sender_repeat(cx);
             }
             ContextAction::OpenLocalShell => self.open_quick_local_shell(cx),
             ContextAction::ProfileConnect(id) => self.open_profile_by_id(&id, cx),

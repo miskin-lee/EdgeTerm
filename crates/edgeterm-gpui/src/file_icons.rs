@@ -6690,6 +6690,46 @@ static ICON_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/ui/download.svg"),
     ),
     ("ui/sort.svg", include_bytes!("../assets/ui/sort.svg")),
+    ("ui/send.svg", include_bytes!("../assets/ui/send.svg")),
+    (
+        "ui/run-compact.svg",
+        include_bytes!("../assets/ui/run-compact.svg"),
+    ),
+    (
+        "ui/debug-stop.svg",
+        include_bytes!("../assets/ui/debug-stop.svg"),
+    ),
+    ("ui/close.svg", include_bytes!("../assets/ui/close.svg")),
+    ("ui/add.svg", include_bytes!("../assets/ui/add.svg")),
+    (
+        "ui/chevron-down.svg",
+        include_bytes!("../assets/ui/chevron-down.svg"),
+    ),
+    (
+        "ui/chevron-left.svg",
+        include_bytes!("../assets/ui/chevron-left.svg"),
+    ),
+    (
+        "ui/chevron-right.svg",
+        include_bytes!("../assets/ui/chevron-right.svg"),
+    ),
+    ("ui/search.svg", include_bytes!("../assets/ui/search.svg")),
+    ("ui/edit.svg", include_bytes!("../assets/ui/edit.svg")),
+    (
+        "ui/symbol-color.svg",
+        include_bytes!("../assets/ui/symbol-color.svg"),
+    ),
+    ("ui/newline.svg", include_bytes!("../assets/ui/newline.svg")),
+    ("ui/target.svg", include_bytes!("../assets/ui/target.svg")),
+    ("ui/watch.svg", include_bytes!("../assets/ui/watch.svg")),
+    (
+        "ui/arrow-up.svg",
+        include_bytes!("../assets/ui/arrow-up.svg"),
+    ),
+    (
+        "ui/arrow-down.svg",
+        include_bytes!("../assets/ui/arrow-down.svg"),
+    ),
     (
         "icons/adonis.png",
         include_bytes!("../assets/icons/adonis.png"),

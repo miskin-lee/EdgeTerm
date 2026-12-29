@@ -887,7 +887,8 @@ impl EdgeTermApp {
                 mark: Some(crate::state::ContextMark::Radio),
                 children: Vec::new(),
                 indent: 0,
-            });
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
+        });
         }
         items.push(ContextItem {
             label: self.tr_args("Hide {panel}", &[("panel", self.tr(panel.label()))]),
@@ -900,8 +901,9 @@ impl EdgeTermApp {
             mark: None,
             children: Vec::new(),
             indent: 0,
+            ..crate::state::ContextItem::blank(crate::state::ContextAction::Copy),
         });
-        self.context_menu = Some(ContextMenu { x, y, items });
+        self.context_menu = Some(ContextMenu { x, y, items, align_right: false });
         cx.notify();
     }
 
