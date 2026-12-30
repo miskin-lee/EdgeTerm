@@ -466,11 +466,7 @@ impl EdgeTermApp {
                 .py(px(2.0))
                 .text_size(px(12.0))
                 .text_color(rgb(name_color))
-                .bg(rgb(if selected {
-                    theme.bg_active
-                } else {
-                    theme.bg_panel
-                }))
+                .when(selected, |d| d.bg(rgb(theme.bg_active)))
                 .cursor_pointer()
                 .hover(move |style| style.bg(rgb(theme.bg_hover)))
                 .tooltip(tip(tooltip_text, theme))
@@ -656,7 +652,6 @@ impl EdgeTermApp {
             .flex_grow(1.0)
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .bg(theme.surface(theme.bg_panel, self.background_image_path.is_some()))
             .border_1()
             .border_color(rgb(theme.border))
             .child(self.render_browser_toolbar(side, browser, theme, compact, cx))
@@ -696,7 +691,6 @@ impl EdgeTermApp {
             .flex_shrink_0()
             .border_t_1()
             .border_color(rgb(theme.border))
-            .bg(rgb(theme.bg_panel_alt))
             .text_size(px(10.0));
         if let Some((id, transfer)) = transfer {
             let status = if transfer.done {
@@ -824,8 +818,8 @@ impl EdgeTermApp {
                     .flex_row()
                     .items_center()
                     .gap_1()
+                    .h(px(28.0))
                     .px_2()
-                    .py_1()
                     .border_b_1()
                     .border_color(rgb(theme.border))
                     .on_mouse_down(

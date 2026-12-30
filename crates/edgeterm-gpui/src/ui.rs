@@ -1666,7 +1666,7 @@ impl EdgeTermApp {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .h(px(36.0))
+                    .h(px(28.0))
                     .px(px(10.0))
                     .border_b_1()
                     .border_color(rgb(theme.border))

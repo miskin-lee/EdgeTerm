@@ -342,7 +342,7 @@ impl EdgeTermApp {
             .h(px(24.0))
             .flex_shrink_0()
             .size_full()
-            .bg(rgb(theme.bg_panel))
+            .bg(theme.surface(theme.bg_panel, self.background_image_path.is_some()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -812,7 +812,6 @@ impl EdgeTermApp {
             .flex_shrink_0()
             .px(px(10.0))
             .py(px(9.0))
-            .bg(wash(theme.bg_panel_alt, 0x6B))
             .child(tools);
         if let Some(error) = &self.sender.error {
             compose = compose.child(
@@ -841,7 +840,6 @@ impl EdgeTermApp {
             .flex_shrink_0()
             .border_t_1()
             .border_color(rgb(theme.border))
-            .bg(wash(theme.bg_panel_alt, 0x6B))
             .child(
                 gpui::svg()
                     .path("ui/watch.svg")
