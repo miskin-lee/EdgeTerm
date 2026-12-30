@@ -241,15 +241,6 @@ impl EdgeTermApp {
     ) -> AnyElement {
         let remote = self.side_is_remote(side);
         let path = browser.display_path().to_string();
-        let mut bar = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .px_1()
-            .py_1()
-            .border_b_1()
-            .border_color(rgb(theme.border));
         let icon = |path: &'static str, label: &str, action: ContextAction| {
             crate::ui::icon_button(path, theme)
                 .id(crate::ui::next_click_id())
@@ -258,7 +249,65 @@ impl EdgeTermApp {
                     this.perform_context_action(action.clone(), cx);
                 }))
         };
-        bar = bar
+        let mut actions = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1();
+        actions = actions
+            .child(icon(
+                "ui/file-plus.svg",
+                self.tr("New File"),
+                ContextAction::FileNewFile(side.clone()),
+            ))
+            .child(icon(
+                "ui/folder-plus.svg",
+                self.tr("New Folder"),
+                ContextAction::FileMkdir(side.clone()),
+            ))
+            .child(icon(
+                "ui/pencil.svg",
+                self.tr("Rename"),
+                ContextAction::FileRename(side.clone()),
+            ))
+            .child(icon(
+                "ui/trash.svg",
+                self.tr("Delete"),
+                ContextAction::FileDelete(side.clone()),
+            ));
+        if remote {
+            actions = actions
+                .child(icon(
+                    "ui/upload.svg",
+                    self.tr("Upload"),
+                    ContextAction::FileUpload(side.clone()),
+                ))
+                .child(icon(
+                    "ui/download.svg",
+                    self.tr("Download"),
+                    ContextAction::FileDownload(side.clone()),
+                ));
+        }
+        actions = actions.child(icon(
+            "ui/refresh.svg",
+            self.tr("Refresh"),
+            ContextAction::FileRefresh(side.clone()),
+        ));
+        if compact {
+            actions = actions.child(icon(
+                "ui/sort.svg",
+                self.tr("Sort by"),
+                ContextAction::FileToggleSort(side.clone()),
+            ));
+        }
+        let mut navigation = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .min_w(px(0.0));
+        navigation = navigation
             .child(icon(
                 "ui/up.svg",
                 self.tr("Up"),
@@ -281,49 +330,12 @@ impl EdgeTermApp {
                         theme,
                     ))
                     .clickable(cx.listener(|this, _, _, cx| this.reveal_cwd(cx))),
-            )
-            .child(icon(
-                "ui/refresh.svg",
-                self.tr("Refresh"),
-                ContextAction::FileRefresh(side.clone()),
-            ))
-            .child(icon(
-                "ui/folder-plus.svg",
-                self.tr("New Folder"),
-                ContextAction::FileMkdir(side.clone()),
-            ));
-        bar = bar.child(icon(
-            "ui/file-plus.svg",
-            self.tr("New File"),
-            ContextAction::FileNewFile(side.clone()),
-        ));
-        bar = bar.child(icon(
-            "ui/pencil.svg",
-            self.tr("Rename"),
-            ContextAction::FileRename(side.clone()),
-        ));
-        bar = bar.child(icon(
-            "ui/trash.svg",
-            self.tr("Delete"),
-            ContextAction::FileDelete(side.clone()),
-        ));
-        if remote {
-            bar = bar.child(icon(
-                "ui/upload.svg",
-                self.tr("Upload"),
-                ContextAction::FileUpload(side.clone()),
-            ));
-            bar = bar.child(icon(
-                "ui/download.svg",
-                self.tr("Download"),
-                ContextAction::FileDownload(side.clone()),
-            ));
-        }
+            );
         let path_side = side.clone();
         let editing_path = self.focus_kind == FocusKind::FilerPath(side.clone());
         if editing_path {
             if let Some((_, edit)) = self.filer_path_edit.as_ref() {
-                bar = bar.child(
+                navigation = navigation.child(
                     div()
                         .flex_grow(1.0)
                         .min_w(px(0.0))
@@ -339,7 +351,7 @@ impl EdgeTermApp {
                 );
             }
         } else {
-            bar = bar.child(
+            navigation = navigation.child(
                 div()
                     .id(crate::ui::next_click_id())
                     .flex_grow(1.0)
@@ -360,14 +372,15 @@ impl EdgeTermApp {
                     .child(path),
             );
         }
-        if compact {
-            bar = bar.child(icon(
-                "ui/sort.svg",
-                self.tr("Sort by"),
-                ContextAction::FileToggleSort(side.clone()),
-            ));
-        }
-        bar.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_1()
+            .py_1()
+            .child(actions)
+            .child(navigation)
+            .into_any_element()
     }
 
     fn render_browser_entries(
@@ -652,23 +665,19 @@ impl EdgeTermApp {
             .flex_grow(1.0)
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .border_1()
-            .border_color(rgb(theme.border))
             .child(self.render_browser_toolbar(side, browser, theme, compact, cx))
             .child(self.render_browser_entries(side, browser, theme, compact, cx))
             .child(
                 div()
+                    .min_w(px(0.0))
                     .px_2()
                     .py_1()
-                    .border_t_1()
-                    .border_color(rgb(theme.border))
                     .text_color(rgb(if browser.error.is_some() {
                         theme.red
                     } else {
                         theme.fg_faint
                     }))
                     .text_size(px(10.0))
-                    .truncate()
                     .child(footer),
             )
             .into_any_element()
@@ -689,8 +698,7 @@ impl EdgeTermApp {
             .px_2()
             .py_1()
             .flex_shrink_0()
-            .border_t_1()
-            .border_color(rgb(theme.border))
+            .min_w(px(0.0))
             .text_size(px(10.0));
         if let Some((id, transfer)) = transfer {
             let status = if transfer.done {
@@ -727,7 +735,6 @@ impl EdgeTermApp {
                     div()
                         .flex_grow(1.0)
                         .min_w(px(0.0))
-                        .truncate()
                         .text_color(rgb(theme.fg_dim))
                         .child(format!("{status}: {}", transfer.label)),
                 )
@@ -777,8 +784,8 @@ impl EdgeTermApp {
             if let Some(message) = &transfer.error {
                 footer = footer.child(
                     div()
+                        .min_w(px(0.0))
                         .text_color(rgb(theme.red))
-                        .truncate()
                         .child(self.error_text(message)),
                 );
             }
@@ -792,7 +799,12 @@ impl EdgeTermApp {
                 .tr("Select local items to upload or {protocol} items to download; {modifier}-click or Shift-click selects several.")
                 .replace("{protocol}", protocol_label)
                 .replace("{modifier}", modifier);
-            footer = footer.child(div().text_color(rgb(theme.fg_faint)).truncate().child(hint));
+            footer = footer.child(
+                div()
+                    .min_w(px(0.0))
+                    .text_color(rgb(theme.fg_faint))
+                    .child(hint),
+            );
         }
         footer.into_any_element()
     }
