@@ -6706,6 +6706,10 @@ static ICON_FILES: &[(&str, &[u8])] = &[
     ("ui/trash.svg", include_bytes!("../assets/ui/trash.svg")),
     ("ui/upload.svg", include_bytes!("../assets/ui/upload.svg")),
     (
+        "ui/upload-folder.svg",
+        include_bytes!("../assets/ui/upload-folder.svg"),
+    ),
+    (
         "ui/download.svg",
         include_bytes!("../assets/ui/download.svg"),
     ),

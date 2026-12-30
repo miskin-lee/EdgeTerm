@@ -205,8 +205,13 @@ impl EdgeTermApp {
                 ));
                 if remote {
                     items.push(plain(
-                        "Upload...".into(),
+                        self.tr("Upload Files…").to_string(),
                         ContextAction::FileUpload(side.clone()),
+                        busy,
+                    ));
+                    items.push(plain(
+                        self.tr("Upload Folder…").to_string(),
+                        ContextAction::FileUploadFolder(side.clone()),
                         busy,
                     ));
                 }
@@ -280,8 +285,13 @@ impl EdgeTermApp {
             actions = actions
                 .child(icon(
                     "ui/upload.svg",
-                    self.tr("Upload"),
+                    self.tr("Upload Files…"),
                     ContextAction::FileUpload(side.clone()),
+                ))
+                .child(icon(
+                    "ui/upload-folder.svg",
+                    self.tr("Upload Folder…"),
+                    ContextAction::FileUploadFolder(side.clone()),
                 ))
                 .child(icon(
                     "ui/download.svg",
