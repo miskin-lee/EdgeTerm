@@ -281,23 +281,30 @@ impl EdgeTermApp {
                 self.tr("Delete"),
                 ContextAction::FileDelete(side.clone()),
             ));
-        if remote {
+        if compact || remote {
+            let upload_side = if remote {
+                side.clone()
+            } else {
+                SideRef::FilerRemote
+            };
             actions = actions
                 .child(icon(
                     "ui/upload.svg",
                     self.tr("Upload Files…"),
-                    ContextAction::FileUpload(side.clone()),
+                    ContextAction::FileUpload(upload_side.clone()),
                 ))
                 .child(icon(
                     "ui/upload-folder.svg",
                     self.tr("Upload Folder…"),
-                    ContextAction::FileUploadFolder(side.clone()),
-                ))
-                .child(icon(
-                    "ui/download.svg",
-                    self.tr("Download"),
-                    ContextAction::FileDownload(side.clone()),
+                    ContextAction::FileUploadFolder(upload_side),
                 ));
+        }
+        if remote {
+            actions = actions.child(icon(
+                "ui/download.svg",
+                self.tr("Download"),
+                ContextAction::FileDownload(side.clone()),
+            ));
         }
         actions = actions.child(icon(
             "ui/refresh.svg",
