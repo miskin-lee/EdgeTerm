@@ -520,7 +520,7 @@ impl EdgeTermApp {
 /// (nyaterm `resource_section_card_with_action`).
 fn section_card(
     theme: Theme,
-    has_backdrop: bool,
+    _has_backdrop: bool,
     icon: Option<&'static str>,
     title: impl Into<String>,
     action: Option<AnyElement>,
@@ -547,7 +547,6 @@ fn section_card(
         .rounded_md()
         .border_1()
         .border_color(rgb(theme.border))
-        .bg(theme.surface(theme.bg_panel, has_backdrop))
         .px_3()
         .py(px(10.0))
         .flex()
@@ -590,7 +589,7 @@ fn ring_gauge(
     ratio: f32,
     color: u32,
     theme: Theme,
-    has_backdrop: bool,
+    _has_backdrop: bool,
 ) -> gpui::Div {
     let clamped = ratio.clamp(0.0, 1.0);
     let svg = ring_svg(clamped, color, theme.border);
@@ -598,7 +597,6 @@ fn ring_gauge(
         .relative()
         .size(px(56.0))
         .rounded_full()
-        .bg(theme.surface(theme.bg_panel_alt, has_backdrop))
         .flex_none()
         .flex()
         .items_center()
@@ -726,13 +724,12 @@ fn metric_chip(theme: Theme, label: impl Into<String>, value: impl Into<String>)
 }
 
 /// nyaterm's `resource_load_badge`.
-fn load_badge(theme: Theme, label: &str, value: f32, has_backdrop: bool) -> gpui::Div {
+fn load_badge(theme: Theme, label: &str, value: f32, _has_backdrop: bool) -> gpui::Div {
     div()
         .min_w_0()
         .rounded_md()
         .border_1()
         .border_color(rgb(theme.border))
-        .bg(theme.surface(theme.bg_field, has_backdrop))
         .px_2()
         .py(px(6.0))
         .text_center()
@@ -956,12 +953,11 @@ fn network_metric(
     value: Option<f64>,
     arrow: &'static str,
     color: u32,
-    has_backdrop: bool,
+    _has_backdrop: bool,
 ) -> gpui::Div {
     div()
         .min_w_0()
         .rounded_md()
-        .bg(theme.surface(theme.bg_panel_alt, has_backdrop))
         .p_2()
         .flex()
         .flex_col()

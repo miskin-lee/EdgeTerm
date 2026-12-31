@@ -1517,17 +1517,33 @@ impl EdgeTermApp {
         self.upload_items(local, remote, items, cx);
     }
 
-    /// Asks the system picker for local files or folders and uploads them.
+    /// Asks the system picker for local files and uploads them.
     pub fn pick_upload_paths(&mut self, remote: SideRef, cx: &mut Context<Self>) {
+        self.pick_upload_paths_for(remote, true, false, "Upload Files…", cx);
+    }
+
+    /// Asks the system picker for local folders and uploads them.
+    pub fn pick_upload_folder(&mut self, remote: SideRef, cx: &mut Context<Self>) {
+        self.pick_upload_paths_for(remote, false, true, "Upload Folder…", cx);
+    }
+
+    fn pick_upload_paths_for(
+        &mut self,
+        remote: SideRef,
+        files: bool,
+        directories: bool,
+        prompt_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if self.remote_session_for(&remote).is_none() {
             self.toast("No remote session is connected");
             return;
         }
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: true,
+            files,
+            directories,
             multiple: true,
-            prompt: Some(self.tr("Upload").into()),
+            prompt: Some(self.tr(prompt_key).into()),
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;

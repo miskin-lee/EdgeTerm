@@ -862,6 +862,7 @@ pub enum ContextAction {
     FileUp(SideRef),
     FileHome(SideRef),
     FileUpload(SideRef),
+    FileUploadFolder(SideRef),
     FileDownload(SideRef),
     FileToggleSort(SideRef),
     FileSortBy(SideRef, SortKey, bool),
@@ -2312,10 +2313,6 @@ impl EdgeTermApp {
                 let target_stale = if remote {
                     self.filer.remote_session.as_deref() != Some(session.id.as_str())
                         || self.filer.show_local
-                } else if session.profile.kind == SessionKind::Local
-                    && session.state == ConnState::Connected
-                {
-                    self.filer.remote_session.is_some() || !self.filer.show_local
                 } else {
                     self.filer.remote_session.is_some() || !self.filer.show_local
                 };
@@ -6131,6 +6128,7 @@ impl EdgeTermApp {
             ContextAction::FileUp(side) => self.navigate_side_up(side, cx),
             ContextAction::FileHome(side) => self.navigate_side_home(side, cx),
             ContextAction::FileUpload(side) => self.pick_upload_paths(side, cx),
+            ContextAction::FileUploadFolder(side) => self.pick_upload_folder(side, cx),
             ContextAction::FileDownload(side) => self.download_selected(side, cx),
             ContextAction::FileToggleSort(side) => self.cycle_sort(side, cx),
             ContextAction::FileSortBy(side, key, ascending) => {
