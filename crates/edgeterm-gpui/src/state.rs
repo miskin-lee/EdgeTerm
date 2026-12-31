@@ -2313,10 +2313,6 @@ impl EdgeTermApp {
                 let target_stale = if remote {
                     self.filer.remote_session.as_deref() != Some(session.id.as_str())
                         || self.filer.show_local
-                } else if session.profile.kind == SessionKind::Local
-                    && session.state == ConnState::Connected
-                {
-                    self.filer.remote_session.is_some() || !self.filer.show_local
                 } else {
                     self.filer.remote_session.is_some() || !self.filer.show_local
                 };

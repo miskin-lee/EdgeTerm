@@ -254,12 +254,7 @@ impl EdgeTermApp {
                     this.perform_context_action(action.clone(), cx);
                 }))
         };
-        let mut actions = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap_1();
+        let mut actions = div().flex().flex_row().flex_wrap().items_center().gap_1();
         actions = actions
             .child(icon(
                 "ui/file-plus.svg",
@@ -352,20 +347,17 @@ impl EdgeTermApp {
         let editing_path = self.focus_kind == FocusKind::FilerPath(side.clone());
         if editing_path {
             if let Some((_, edit)) = self.filer_path_edit.as_ref() {
-                navigation = navigation.child(
-                    div()
-                        .flex_grow(1.0)
-                        .min_w(px(0.0))
-                        .child(self.render_text_field(
-                            &edit.value,
-                            edit.cursor,
-                            true,
-                            theme,
-                            self.tr("Path"),
-                            22.0,
-                            false,
-                        )),
-                );
+                navigation = navigation.child(div().flex_grow(1.0).min_w(px(0.0)).child(
+                    self.render_text_field(
+                        &edit.value,
+                        edit.cursor,
+                        true,
+                        theme,
+                        self.tr("Path"),
+                        22.0,
+                        false,
+                    ),
+                ));
             }
         } else {
             navigation = navigation.child(
