@@ -178,7 +178,7 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon
-            platform: macos-15
+            platform: macos-26
             os: darwin
             arch: aarch64
           - name: Windows x64
